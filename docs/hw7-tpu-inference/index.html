@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 7：基于 JAX 的 TPU v5e LLM 推理优化 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="JAX/XLA 编译优化、KV Cache 管理与 Cloud TPU v5e 端到端推理加速" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw7-tpu-inference/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/" class="active"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW7 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 7：基于 JAX 的 TPU v5e LLM 推理优化</h1>
+        <p class="chapter-subtitle">JAX/XLA 编译优化、KV Cache 管理与 Cloud TPU v5e 端到端推理加速</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw7-tpu-inference/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业要求使用纯 JAX 从零构建一套面向单颗 <strong>Google Cloud TPU v5e</strong> 芯片的高性能 <strong>LLaMA 风格仅解码器（Decoder-Only）大语言模型推理引擎</strong>。你需要完整实现核心 Transformer 算子层、静态形状 KV Cache、分组查询注意力（Grouped-Query Attention，GQA）、计算受限（Compute-Bound）的预填充（Prefill）阶段、访存带宽受限（Memory-Bandwidth-Bound）的解码（Decode）单步，以及基于 <code>jax.lax.scan</code> 与 JIT 编译的批量变长自回归生成流水线。</p>
+<blockquote>
+<p>配套理论基础详见 <a href="../lec10-jax-xla-tpu/">Lecture 10：JAX、XLA 编译栈与 TPU 架构</a>、<a href="../lec22-tpu-inference1/">Lecture 22：TPU 上的 LLM 推理优化（上）</a> 与 <a href="../lec23-tpu-inference2/">Lecture 23：TPU 上的 LLM 推理优化（下）</a>；模型架构与解码基础可回顾 <a href="../lec05-llm-architecture/">Lecture 05：大语言模型架构与预训练</a> 及 <a href="../lec07-decoding/">Lecture 07：自回归生成与投机解码</a>。</p>
+</blockquote>
+<h3 id="作业模块总览">作业模块总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模块</th>
+<th style="text-align:left">目标文件</th>
+<th style="text-align:left">实现函数</th>
+<th style="text-align:left">核心技术要点</th>
+<th style="text-align:left">Notebook 校验命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1</strong>（<code>1.1</code>–<code>1.3</code>）</td>
+<td style="text-align:left"><code>model/layers.py</code></td>
+<td style="text-align:left"><code>rms_norm</code>、<code>apply_rope</code>、<code>swiglu_mlp</code></td>
+<td style="text-align:left">纯 JAX 算子、<code>float32</code> 高精度累加、Rotate-Half RoPE</td>
+<td style="text-align:left"><code>run_section(model, &quot;1&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2</strong>（<code>2.1</code>–<code>2.2</code>）</td>
+<td style="text-align:left"><code>model/kv_cache.py</code></td>
+<td style="text-align:left"><code>init_kv_cache</code>、<code>update_kv_cache</code></td>
+<td style="text-align:left">PyTree <code>NamedTuple</code> 缓存、静态形状、<code>jax.lax.dynamic_update_slice</code></td>
+<td style="text-align:left"><code>run_section(model, &quot;2&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3</strong>（<code>3.1</code>–<code>3.2</code>）</td>
+<td style="text-align:left"><code>model/attention.py</code></td>
+<td style="text-align:left"><code>make_attention_mask</code>、<code>gqa_attention</code></td>
+<td style="text-align:left">因果与有效槽位联合掩码、零拷贝 GQA 头部重组、NaN 安全掩码</td>
+<td style="text-align:left"><code>run_section(model, &quot;3&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 4</strong>（<code>4.1</code>–<code>4.3</code>）</td>
+<td style="text-align:left"><code>model/transformer.py</code></td>
+<td style="text-align:left"><code>transformer_block</code>、<code>prefill</code>、<code>decode_step</code></td>
+<td style="text-align:left">Pre-Norm LLaMA 块、Prefill vs Decode、单次 XLA Trace 验证</td>
+<td style="text-align:left"><code>run_section(model, &quot;4&quot;)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 5</strong>（<code>5.1</code>–<code>5.2</code>）</td>
+<td style="text-align:left"><code>model/generate.py</code></td>
+<td style="text-align:left"><code>sample_next_token</code>、<code>generate</code></td>
+<td style="text-align:left">显式 PRNG Key、Top-k 采样、<code>@jax.jit</code> + <code>jax.lax.scan</code>、左填充批处理</td>
+<td style="text-align:left"><code>run_section(model, &quot;5&quot;)</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="背景阅读background-reading">背景阅读（Background Reading）</h2>
+<ul>
+<li><strong>JAX 与 TPU 基础</strong>：<a href="https://developers.googleblog.com/train-gpt2-model-with-jax-on-tpu/">Train a GPT-2 Model with JAX on TPU</a></li>
+<li><strong>推理系统与 Roofline 分析</strong>：Google DeepMind 著 <a href="https://jax-ml.github.io/scaling-book/inference/">How To Scale Your Model — Part 7: All About Transformer Inference</a></li>
+<li><strong>JAX 语法参考手册</strong>：<a href="https://docs.jax.dev/en/latest/key-concepts.html">JAX Key Concepts</a> · <a href="https://docs.jax.dev/en/latest/jax.html">JAX API Reference</a> · <a href="https://docs.jax.dev/en/latest/notebooks/thinking_in_jax.html">Thinking in JAX</a></li>
+</ul>
+<h2 id="环境配置与代码结构setting-up-the-code">环境配置与代码结构（Setting up the Code）</h2>
+<p>初始代码仓库地址为 <a href="https://github.com/llmsystem/llmsys-hw7">llmsys-hw7</a>。</p>
+<blockquote>
+<p><strong>运行环境要求</strong>：本作业必须在 <strong>TPU v5e</strong> Notebook 运行时环境中执行（例如课程提供的 <a href="https://llmsys11868.duckdns.org/hub/home">TPU v5e JupyterHub</a> 环境）。所有评分校验与性能基准测试均在 <code>hw_inference.ipynb</code> 进程内完成。</p>
+</blockquote>
+<p>关于 JupyterHub 的登录与入门操作，请参阅官方 <a href="https://docs.google.com/document/d/1-WfckZnbztSuLM5QEwBHwNPd4SQq9audxvvobouHCS4/edit?tab=t.0">JupyterHub Guide</a>。你可以直接在课程 <a href="https://llmsys11868.duckdns.org/hub/home">TPU v5e JupyterHub</a> 环境中克隆该 Git 仓库。</p>
+<h3 id="仓库目录布局">仓库目录布局</h3>
+<pre><code class="hljs language-text">.
+├── configs/
+│   ├── model_tiny.json             # Default small model config
+│   ├── model_test.json             # Unit-test model config
+│   └── model_benchmark.json        # Roofline benchmark model config
+├── data/
+│   └── test_data.npz               # Precomputed golden test fixtures
+├── figures/
+│   ├── llama_block.png             # Pre-Norm LLaMA Transformer block diagram
+│   ├── kv_cache_left_pad.png       # Left-padded static KV cache layout diagram
+│   └── gqa_grouping.png            # Zero-copy GQA head-grouping diagram
+├── model/
+│   ├── __init__.py                 # Public package exports
+│   ├── config.py                   # ModelConfig (JSON loader) &amp; LayerKVCache / ModelKVCache
+│   ├── layers.py                   # Part 1 (1.1–1.3): rms_norm, apply_rope, swiglu_mlp
+│   ├── kv_cache.py                 # Part 2 (2.1–2.2): init_kv_cache, update_kv_cache
+│   ├── attention.py                # Part 3 (3.1–3.2): make_attention_mask, gqa_attention
+│   ├── transformer.py              # Part 4 (4.1–4.3): transformer_block, prefill, decode_step
+│   ├── generate.py                 # Part 5 (5.1–5.2): sample_next_token, generate
+│   └── utils.py                    # Provided helpers (init, left-pad, roofline, HF loader)
+├── tests/
+│   ├── __init__.py
+│   └── test_inference.py           # Pytest correctness &amp; TPU speedup test suite
+├── hw_inference.ipynb              # Student notebook (specs, illustrations, checks, grading)
+└── README.md
+</code></pre>
+<p>在 <strong>TPU v5e</strong> 运行时中打开 <code>hw_inference.ipynb</code>，依次在 <code>model/</code> 下各文件的 <code># BEGIN Part X.Y</code> 与 <code># END Part X.Y</code> 标记之间完成实现，并运行 Notebook 中对应的分步校验单元与最终评分单元；也可以直接通过命令行运行 <code>pytest</code>：</p>
+<pre><code class="hljs language-bash">pytest -v tests/test_inference.py -k part_1   <span class="hljs-comment"># single part</span>
+pytest -v tests/test_inference.py             <span class="hljs-comment"># full suite (TPU v5e)</span>
+</code></pre>
+<h3 id="预置数据结构与配置约定">预置数据结构与配置约定</h3>
+<p>初始代码在 <code>model/config.py</code> 中定义了不可变模型配置类 <code>ModelConfig</code> 以及静态 KV Cache 容器类型 <code>LayerKVCache</code> 与 <code>ModelKVCache</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@dataclass(<span class="hljs-params">frozen=<span class="hljs-literal">True</span></span>)</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ModelConfig</span>:
+    vocab_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">512</span>
+    n_layers: <span class="hljs-built_in">int</span> = <span class="hljs-number">4</span>
+    d_model: <span class="hljs-built_in">int</span> = <span class="hljs-number">128</span>
+    n_heads: <span class="hljs-built_in">int</span> = <span class="hljs-number">4</span>
+    n_kv_heads: <span class="hljs-built_in">int</span> = <span class="hljs-number">2</span>
+    d_ff: <span class="hljs-built_in">int</span> = <span class="hljs-number">256</span>
+    rms_norm_eps: <span class="hljs-built_in">float</span> = <span class="hljs-number">1e-6</span>
+    rope_theta: <span class="hljs-built_in">float</span> = <span class="hljs-number">10000.0</span>
+    tie_word_embeddings: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">True</span>
+
+<span class="hljs-meta">    @property</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">head_dim</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-built_in">int</span>:
+        <span class="hljs-keyword">assert</span> <span class="hljs-variable language_">self</span>.d_model % <span class="hljs-variable language_">self</span>.n_heads == <span class="hljs-number">0</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.d_model // <span class="hljs-variable language_">self</span>.n_heads
+
+<span class="hljs-meta">    @property</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">n_groups</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-built_in">int</span>:
+        <span class="hljs-keyword">assert</span> <span class="hljs-variable language_">self</span>.n_heads % <span class="hljs-variable language_">self</span>.n_kv_heads == <span class="hljs-number">0</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.n_heads // <span class="hljs-variable language_">self</span>.n_kv_heads
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">LayerKVCache</span>(<span class="hljs-title class_ inherited__">NamedTuple</span>):
+    k: jax.Array  <span class="hljs-comment"># [B, max_seq_len, n_kv_heads, head_dim]</span>
+    v: jax.Array  <span class="hljs-comment"># [B, max_seq_len, n_kv_heads, head_dim]</span>
+
+
+ModelKVCache = <span class="hljs-built_in">tuple</span>[LayerKVCache, ...]
+</code></pre>
+<p>由于 <code>LayerKVCache</code> 继承自 <code>NamedTuple</code>，JAX 会自动将其注册为原生 <strong>PyTree</strong>，从而可以直接作为输入/输出在 <code>jax.jit</code> 与 <code>jax.lax.scan</code> 间无障碍传递。</p>
+<p><code>model/utils.py</code> 中的 <code>init_model_params</code> 与 <code>load_hf_llama_weights</code> 定义了统一的参数 PyTree 字典键名（供 Problem 4 与 Problem 5 读取）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数路径</th>
+<th style="text-align:left">张量形状</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>params[&quot;embed_tokens&quot;]</code></td>
+<td style="text-align:left"><code>[vocab_size, d_model]</code></td>
+<td style="text-align:left">词嵌入权重表</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;attn_norm&quot;]</code></td>
+<td style="text-align:left"><code>[d_model]</code></td>
+<td style="text-align:left">第 <code>i</code> 层注意力前置 RMSNorm 缩放权重</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_q&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, d_model]</code></td>
+<td style="text-align:left">Query 线性投影矩阵（$H \cdot D = d_{\text{model}}$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_k&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, n_kv_heads * head_dim]</code></td>
+<td style="text-align:left">Key 线性投影矩阵</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_v&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, n_kv_heads * head_dim]</code></td>
+<td style="text-align:left">Value 线性投影矩阵</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_o&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, d_model]</code></td>
+<td style="text-align:left">注意力输出投影矩阵 $W_o$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;mlp_norm&quot;]</code></td>
+<td style="text-align:left"><code>[d_model]</code></td>
+<td style="text-align:left">第 <code>i</code> 层前馈网络前置 RMSNorm 缩放权重</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_gate&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, d_ff]</code></td>
+<td style="text-align:left">SwiGLU 门控分支投影矩阵 $W_{\text{gate}}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_up&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, d_ff]</code></td>
+<td style="text-align:left">SwiGLU 上升分支投影矩阵 $W_{\text{up}}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;layers&quot;][i][&quot;w_down&quot;]</code></td>
+<td style="text-align:left"><code>[d_ff, d_model]</code></td>
+<td style="text-align:left">SwiGLU 下降投影矩阵 $W_{\text{down}}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;final_norm&quot;]</code></td>
+<td style="text-align:left"><code>[d_model]</code></td>
+<td style="text-align:left">最终输出层前置 RMSNorm 缩放权重</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>params[&quot;lm_head&quot;]</code></td>
+<td style="text-align:left"><code>[d_model, vocab_size]</code></td>
+<td style="text-align:left">仅当 <code>config.tie_word_embeddings == False</code> 时存在；共享权重时使用 <code>embed_tokens.T</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>仓库内置的三套模型配置文件参数如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">配置文件</th>
+<th style="text-align:center"><code>vocab_size</code></th>
+<th style="text-align:center"><code>n_layers</code></th>
+<th style="text-align:center"><code>d_model</code></th>
+<th style="text-align:center"><code>n_heads</code></th>
+<th style="text-align:center"><code>n_kv_heads</code></th>
+<th style="text-align:center"><code>d_ff</code></th>
+<th style="text-align:left">用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>configs/model_test.json</code></td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">4</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">64</td>
+<td style="text-align:left">单元测试与 Golden Fixture 校验</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>configs/model_tiny.json</code></td>
+<td style="text-align:center">512</td>
+<td style="text-align:center">4</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">4</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">256</td>
+<td style="text-align:left">默认小型模型与 TPU 加速比测试</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>configs/model_benchmark.json</code></td>
+<td style="text-align:center">4096</td>
+<td style="text-align:center">6</td>
+<td style="text-align:center">256</td>
+<td style="text-align:center">8</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">768</td>
+<td style="text-align:left">TPU v5e Roofline 吞吐基准测试</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="问题-1核心-llama-算子层modellayerspy">问题 1：核心 LLaMA 算子层（<code>model/layers.py</code>）</h2>
+<p>在 <code>model/layers.py</code> 中实现 LLaMA 架构的三个基础计算模块（具体张量形状、数据类型及 <code>float32</code> 累加精度约束详见各函数文档字符串）。</p>
+<p><code>model/layers.py</code> 中已预先提供用于生成 <code>float32</code> 精度旋转位置编码（RoPE）余弦/正弦查表的辅助函数 <code>precompute_rope_freqs</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">precompute_rope_freqs</span>(<span class="hljs-params">
+    max_seq_len: <span class="hljs-built_in">int</span>,
+    head_dim: <span class="hljs-built_in">int</span>,
+    theta: <span class="hljs-built_in">float</span> = <span class="hljs-number">10000.0</span>,
+</span>) -&gt; <span class="hljs-built_in">tuple</span>[jax.Array, jax.Array]:
+    <span class="hljs-string">&quot;&quot;&quot;Precompute RoPE cosine and sine tables in float32.
+
+    Returns:
+        (cos, sin), each of shape [max_seq_len, head_dim // 2] in float32.
+    &quot;&quot;&quot;</span>
+    half_dim = head_dim // <span class="hljs-number">2</span>
+    inv_freq = <span class="hljs-number">1.0</span> / (theta ** (jnp.arange(<span class="hljs-number">0</span>, half_dim, dtype=jnp.float32) * <span class="hljs-number">2.0</span> / head_dim))
+    positions = jnp.arange(max_seq_len, dtype=jnp.float32)
+    angles = jnp.outer(positions, inv_freq)  <span class="hljs-comment"># [max_seq_len, head_dim // 2]</span>
+    <span class="hljs-keyword">return</span> jnp.cos(angles), jnp.sin(angles)
+</code></pre>
+<h3 id="11-rmsnormx-weight-eps1e-6">1.1 <code>rms_norm(x, weight, eps=1e-6)</code></h3>
+<p>实现均方根层归一化（Root Mean Square Layer Normalization，RMSNorm）：</p>
+<p>\[
+\text{RMSNorm}(x) = \frac{x}{\sqrt{\frac{1}{d}\sum_{i=1}^{d} x_i^2 + \epsilon}} \odot w
+\]</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">rms_norm</span>(<span class="hljs-params">x: jax.Array, weight: jax.Array, eps: <span class="hljs-built_in">float</span> = <span class="hljs-number">1e-6</span></span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;Root Mean Square Layer Normalization.
+
+    Args:
+        x: Input activations of shape [..., d_model].
+        weight: Scale parameter of shape [d_model].
+        eps: Small constant for numerical stability.
+
+    Returns:
+        Normalized activations of shape [..., d_model] with the same dtype as `x`.
+
+    Constraints:
+        Accumulate normalization in float32 and cast back to `x.dtype` (preserving bfloat16).
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>接口契约</strong>：输入 <code>x</code> 形状为 <code>[..., d_model]</code>，缩放参数 <code>weight</code> 形状为 <code>[d_model]</code>；输出形状与数据类型均与 <code>x</code> 一致。</li>
+<li><strong>数值约束</strong>：必须在 <code>float32</code> 精度下执行平方均值累加与归一化计算，随后再转换回 <code>x.dtype</code>（保证 <code>bfloat16</code> 推理时的数值稳定性且不改变张量类型）。</li>
+</ul>
+<h3 id="12-applyropex-positions-cos-sin">1.2 <code>apply_rope(x, positions, cos, sin)</code></h3>
+<p>采用 <strong>rotate-half</strong> 约定对 Query 或 Key 张量施加旋转位置编码（Rotary Position Embeddings，RoPE）：将每个注意力头向量按前后两半拆分为 $x = [x^{(1)}, x^{(2)}]$，其中 $x^{(1)}, x^{(2)} \in \mathbb{R}^{D/2}$，并按照 token 位置 $p$ 索引查表得到的 $(\cos_p, \sin_p)$ 执行旋转：</p>
+<p>\[
+\text{RoPE}(x, p) = \big[x^{(1)} \odot \cos_p - x^{(2)} \odot \sin_p,\;\; x^{(1)} \odot \sin_p + x^{(2)} \odot \cos_p\big]
+\]</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">apply_rope</span>(<span class="hljs-params">
+    x: jax.Array,
+    positions: jax.Array,
+    cos: jax.Array,
+    sin: jax.Array,
+</span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;Apply Rotary Position Embeddings (rotate-half convention) to Q or K.
+
+    Args:
+        x: Tensor of shape [B, T, H, head_dim].
+        positions: Integer token positions of shape [B, T] (int32).
+        cos: Precomputed cosines of shape [max_seq_len, head_dim // 2] (float32).
+        sin: Precomputed sines of shape [max_seq_len, head_dim // 2] (float32).
+
+    Returns:
+        Rotated tensor of shape [B, T, H, head_dim] with the same dtype as `x`.
+
+    Constraints:
+        Compute rotation in float32; preserve `x.dtype`, vector norms, and
+        relative-position inner products.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>接口契约</strong>：输入 <code>x</code> 形状为 <code>[B, T, H, head_dim]</code>，<code>positions</code> 为 <code>[B, T]</code>（<code>int32</code>），<code>cos</code>/<code>sin</code> 为 <code>[max_seq_len, head_dim // 2]</code>（<code>float32</code>）；返回同形状、同 <code>x.dtype</code> 的旋转后张量。</li>
+<li><strong>数值约束</strong>：在 <code>float32</code> 下完成旋转运算并转回 <code>x.dtype</code>，保持向量模长不变性及相对位置内积不变性。</li>
+</ul>
+<h3 id="13-swiglumlpx-wgate-wup-wdown">1.3 <code>swiglu_mlp(x, w_gate, w_up, w_down)</code></h3>
+<p>实现 LLaMA 门控前馈网络 SwiGLU MLP：</p>
+<p>\[
+\text{SwiGLU}(x) = \big(\text{SiLU}(x W_{\text{gate}}) \odot (x W_{\text{up}})\big) W_{\text{down}}
+\]</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">swiglu_mlp</span>(<span class="hljs-params">
+    x: jax.Array,
+    w_gate: jax.Array,
+    w_up: jax.Array,
+    w_down: jax.Array,
+</span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;SwiGLU feed-forward network: (SiLU(x @ W_gate) * (x @ W_up)) @ W_down.
+
+    Args:
+        x: Input activations of shape [B, T, d_model].
+        w_gate: Gate projection of shape [d_model, d_ff].
+        w_up: Up projection of shape [d_model, d_ff].
+        w_down: Down projection of shape [d_ff, d_model].
+
+    Returns:
+        Output activations of shape [B, T, d_model].
+    &quot;&quot;&quot;</span>
+</code></pre>
+<p>在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;1&quot;)</code>（或执行 <code>pytest -v tests/test_inference.py -k part_1</code>）以验证本部分实现。</p>
+<h2 id="问题-2静态形状-kv-cachemodelkvcachepy">问题 2：静态形状 KV Cache（<code>model/kv_cache.py</code>）</h2>
+<p>在 XLA / TPU 编译器模型下，张量形状在编译期必须静态固定，不能像 PyTorch 动态拼接那样在每个解码步增长 KV 缓冲区的长度。本作业采用 <strong>左填充静态 KV Cache</strong>（Left-Padded Static KV Cache）布局（对应课程示意图 <code>figures/kv_cache_left_pad.png</code>）：</p>
+<blockquote>
+<p><strong>左填充静态 KV Cache 布局示意（$B = 2,\; P = 5,\; S = 8$）</strong>：将每条样本的最后一个真实提示词（Prompt）token 统一对齐到索引 $P - 1$，使批次中所有序列在第 $t$ 个解码步都能写入完全相同的缓存槽位 <code>cache_index = P + t</code>，同时各自独立维护真实的 RoPE 位置编号。</p>
+</blockquote>
+<pre><code class="hljs language-text">缓存槽位索引 s :   0      1      2      3      4  │   5        6        7
+                  ◄──────── Prefill [0, P) ──────►│◄── Decode [P, S) ────►
+Seq 0 (L_0 = 5): [t0]   [t1]   [t2]   [t3]   [t4] │ [d0]     [d1]     [空]
+  RoPE pos     :  0      1      2      3      4   │  5        6        —
+  valid_mask   :  T      T      T      T      T   │  T (t=0)  T (t=1)  F
+
+Seq 1 (L_1 = 3): [PAD]  [PAD]  [t0]   [t1]   [t2] │ [d0]     [d1]     [空]
+  RoPE pos     :  0      0      0      1      2   │  3        4        —
+  valid_mask   :  F      F      T      T      T   │  T (t=0)  T (t=1)  F
+                                              ▲       ▲
+                                            P - 1   cache_index = P + t
+</code></pre>
+<p>在 <code>model/kv_cache.py</code> 中实现以下两个函数：</p>
+<h3 id="21-initkvcacheconfig-batchsize-maxseqlen-dtypejnpfloat32">2.1 <code>init_kv_cache(config, batch_size, max_seq_len, dtype=jnp.float32)</code></h3>
+<p>为全部 Transformer 层分配全零初始化的静态形状 KV Cache。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">init_kv_cache</span>(<span class="hljs-params">
+    config: ModelConfig,
+    batch_size: <span class="hljs-built_in">int</span>,
+    max_seq_len: <span class="hljs-built_in">int</span>,
+    dtype: jnp.dtype = jnp.float32,
+</span>) -&gt; ModelKVCache:
+    <span class="hljs-string">&quot;&quot;&quot;Allocate a zero-initialized, static-shape KV cache for all layers.
+
+    Args:
+        config: ModelConfig specifying n_layers, n_kv_heads, and head_dim.
+        batch_size: Static batch size B.
+        max_seq_len: Maximum total sequence length (prompt + generated tokens).
+        dtype: Data type for cached keys and values (e.g., bfloat16 on TPU).
+
+    Returns:
+        Tuple of `config.n_layers` LayerKVCache entries, each with `k` and `v`
+        zero-initialized to shape [B, max_seq_len, n_kv_heads, head_dim] and `dtype`.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<h3 id="22-updatekvcachelayercache-knew-vnew-cacheindex">2.2 <code>update_kv_cache(layer_cache, k_new, v_new, cache_index)</code></h3>
+<p>以纯函数方式将新计算的 <code>k_new</code> 与 <code>v_new</code> 写入单层缓存的序列槽位 <code>[cache_index, cache_index + T)</code> 中，并且在不同 <code>cache_index</code> 取值之间 <strong>不得触发 XLA 重新编译</strong>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">update_kv_cache</span>(<span class="hljs-params">
+    layer_cache: LayerKVCache,
+    k_new: jax.Array,
+    v_new: jax.Array,
+    cache_index: jax.Array | <span class="hljs-built_in">int</span>,
+</span>) -&gt; LayerKVCache:
+    <span class="hljs-string">&quot;&quot;&quot;Write new K/V tensors into a static-shape layer cache at `cache_index`.
+
+    Args:
+        layer_cache: Existing LayerKVCache with k, v of shape [B, S, n_kv_heads, head_dim].
+        k_new: New keys of shape [B, T, n_kv_heads, head_dim].
+        v_new: New values of shape [B, T, n_kv_heads, head_dim].
+        cache_index: Scalar int32 start offset along the sequence axis (axis 1).
+
+    Returns:
+        Updated LayerKVCache with the same static shapes.
+
+    Constraints:
+        - Functionally write into slots [cache_index, cache_index + T) without mutating
+          the input cache, casting `k_new`/`v_new` to match the cache dtype.
+        - Must trace only once under `@jax.jit` across varying `cache_index` values
+          (e.g., via `jax.lax.dynamic_update_slice`).
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>实现要点</strong>：写入前需将 <code>k_new</code> 与 <code>v_new</code> 转换为与 <code>layer_cache.k.dtype</code> / <code>layer_cache.v.dtype</code> 一致的数据类型；通过 <code>jax.lax.dynamic_update_slice</code> 沿序列轴（axis 1）进行动态偏移写入，避免依赖 Python 静态切片导致 XLA 多次重编译。</li>
+</ul>
+<p>在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;2&quot;)</code>（或执行 <code>pytest -v tests/test_inference.py -k part_2</code>）以验证本部分实现。</p>
+<h2 id="问题-3注意力掩码与分组查询注意力modelattentionpy">问题 3：注意力掩码与分组查询注意力（<code>model/attention.py</code>）</h2>
+<p>在分组查询注意力（Grouped-Query Attention，GQA，对应课程示意图 <code>figures/gqa_grouping.png</code>）中，当查询头数 $H$ 大于键值头数 $H_{\text{kv}}$ 时（例如 $H = 4,\; H_{\text{kv}} = 2,\; G = H / H_{\text{kv}} = 2$），应将 Query 头直接重塑分组为 <code>[B, T, H_kv, G, D]</code>，使每个 KV 头无需复制 <code>k_cache</code> 或 <code>v_cache</code> 即可被同组的 $G$ 个 Query 头零拷贝共享，从而避免不必要的 HBM 显存带宽消耗。</p>
+<pre><code class="hljs language-text">Query 张量 q : [B, T, H=4, D]  ──reshape──►  [B, T, H_kv=2, G=2, D]
+                                                   │          │
+                                    Group 0 (q0, q1) ──共享──► k_cache[:, :, 0, :] / v_cache[:, :, 0, :]
+                                    Group 1 (q2, q3) ──共享──► k_cache[:, :, 1, :] / v_cache[:, :, 1, :]
+</code></pre>
+<p>在 <code>model/attention.py</code> 中实现以下两个函数：</p>
+<h3 id="31-makeattentionmaskcachevalidmask-cacheindex-querylen">3.1 <code>make_attention_mask(cache_valid_mask, cache_index, query_len)</code></h3>
+<p>构造结合「缓存有效槽位」与「自回归因果顺序」的布尔注意力掩码：位置 <code>(b, 0, t, s)</code> 为 <code>True</code> 当且仅当键槽位 <code>s</code> 是有效 token（即 <code>cache_valid_mask[b, s]</code> 为 <code>True</code>）<strong>并且</strong>满足因果约束 $s \le \text{cache\_index} + t$。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">make_attention_mask</span>(<span class="hljs-params">
+    cache_valid_mask: jax.Array,
+    cache_index: jax.Array | <span class="hljs-built_in">int</span>,
+    query_len: <span class="hljs-built_in">int</span>,
+</span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;Build a combined causal + valid-token boolean attention mask.
+
+    Args:
+        cache_valid_mask: Boolean mask of shape [B, max_seq_len] indicating which
+            KV cache slots hold valid (non-pad, already-written) tokens.
+        cache_index: Scalar int32 starting cache slot of the current queries.
+        query_len: Static Python int T (number of query tokens in this step).
+
+    Returns:
+        Boolean attention mask of shape [B, 1, query_len, max_seq_len] where
+        entry (b, 0, t, s) is True iff `cache_valid_mask[b, s]` is True and
+        `s &lt;= cache_index + t`.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<h3 id="32-gqaattentionq-kcache-vcache-attnmask">3.2 <code>gqa_attention(q, k_cache, v_cache, attn_mask)</code></h3>
+<p>基于静态形状 KV Cache 计算分组查询注意力：</p>
+<p>\[
+\text{Attn}(Q, K, V) = \text{softmax}\!\left(\frac{Q K^\top}{\sqrt{D}} + M\right) V
+\]</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">gqa_attention</span>(<span class="hljs-params">
+    q: jax.Array,
+    k_cache: jax.Array,
+    v_cache: jax.Array,
+    attn_mask: jax.Array,
+</span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;Grouped-Query Attention over a static-shape KV cache.
+
+    Args:
+        q: Query tensor of shape [B, T, n_heads, head_dim].
+        k_cache: Key cache of shape [B, max_seq_len, n_kv_heads, head_dim].
+        v_cache: Value cache of shape [B, max_seq_len, n_kv_heads, head_dim].
+        attn_mask: Boolean mask of shape [B, 1, T, max_seq_len] (True = attend).
+
+    Returns:
+        Attention output of shape [B, T, n_heads, head_dim] with dtype `q.dtype`.
+
+    Constraints:
+        - Group query heads so each KV head serves `n_heads // n_kv_heads` query heads
+          without copying `k_cache` or `v_cache`.
+        - Compute attention scores and softmax in float32.
+        - Masked-out slots must have zero effect on outputs, and all-masked query rows
+          (from left-padding) must produce finite values (no NaN/Inf).
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>实现约束</strong>：
+<ol>
+<li>将 Query 头按 <code>n_kv_heads</code> 与 <code>n_heads // n_kv_heads</code> 分组，直接与 <code>k_cache</code>、<code>v_cache</code> 计算点积与加权和，禁止通过 <code>jnp.repeat</code> 复制扩展 KV Cache。</li>
+<li>注意力打分（logits）与 Softmax 必须在 <code>float32</code> 精度下执行，最终输出转换回 <code>q.dtype</code>。</li>
+<li>被掩码屏蔽的槽位不得对输出产生任何贡献；特别注意左填充（Left-Padding）位置对应的查询行可能整行均为 <code>False</code>（全掩码行），必须确保输出为有限数值（不得产生 <code>NaN</code> 或 <code>Inf</code>）。</li>
+</ol>
+</li>
+</ul>
+<p>在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;3&quot;)</code>（或执行 <code>pytest -v tests/test_inference.py -k part_3</code>）以验证本部分实现。</p>
+<h2 id="问题-4transformer-块prefill-与-decode-单步modeltransformerpy">问题 4：Transformer 块、Prefill 与 Decode 单步（<code>model/transformer.py</code>）</h2>
+<p>本作业采用 <strong>Pre-Norm LLaMA Transformer 解码器块</strong> 结构（对应课程示意图 <code>figures/llama_block.png</code>）：输入隐藏状态 <code>x</code>（<code>[B, T, d_model]</code>）经过两段带残差连接的子层，输出更新后的隐藏状态（<code>[B, T, d_model]</code>）以及更新后的单层缓存 <code>LayerKVCache</code>。</p>
+<pre><code class="hljs language-text">x [B, T, d_model]
+  ├─► RMSNorm (attn_norm)
+  │     ├─► W_q ──► reshape [B, T, H, D]    ──► apply_rope ───────────────────────┐
+  │     ├─► W_k ──► reshape [B, T, H_kv, D] ──► apply_rope ──► update_kv_cache ──►┼─► gqa_attention
+  │     └─► W_v ──► reshape [B, T, H_kv, D] ─────────────────► (new_layer_cache) ─┘        │
+  │                                                                                        ▼
+  └───────────────────────────────────────────────────────── (+) ◄── W_o ◄── reshape [B, T, d_model]
+                                                              │
+                                                              ▼ h
+  ┌───────────────────────────────────────────────────────────┘
+  ├─► RMSNorm (mlp_norm) ──► SwiGLU (w_gate, w_up, w_down) ──► (+) ──► out [B, T, d_model]
+  └─────────────────────────────────────────────────────────────▲
+</code></pre>
+<p>在 <code>model/transformer.py</code> 中实现以下三个函数：</p>
+<h3 id="41-transformerblockx-layerparams-layercache-positions-cos-sin-ca">4.1 <code>transformer_block(x, layer_params, layer_cache, positions, cos, sin, cache_index, attn_mask, config)</code></h3>
+<p>实现上述 Pre-Norm LLaMA 解码器块完整数据流：$\text{RMSNorm} \rightarrow \text{QKV} + \text{RoPE} \rightarrow \text{KV Cache 更新} \rightarrow \text{GQA} + W_o + \text{残差连接} \rightarrow \text{RMSNorm} \rightarrow \text{SwiGLU} + \text{残差连接}$。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">transformer_block</span>(<span class="hljs-params">
+    x: jax.Array,
+    layer_params: <span class="hljs-built_in">dict</span>[<span class="hljs-built_in">str</span>, jax.Array],
+    layer_cache: LayerKVCache,
+    positions: jax.Array,
+    cos: jax.Array,
+    sin: jax.Array,
+    cache_index: jax.Array | <span class="hljs-built_in">int</span>,
+    attn_mask: jax.Array,
+    config: ModelConfig,
+</span>) -&gt; <span class="hljs-built_in">tuple</span>[jax.Array, LayerKVCache]:
+    <span class="hljs-string">&quot;&quot;&quot;Run one pre-norm LLaMA Transformer block with KV cache update.
+
+    Args:
+        x: Hidden states of shape [B, T, d_model].
+        layer_params: Dictionary of weights for this layer.
+        layer_cache: Existing LayerKVCache for this layer.
+        positions: Token RoPE positions of shape [B, T] (int32).
+        cos, sin: RoPE tables of shape [max_seq_len, head_dim // 2].
+        cache_index: Scalar int32 start offset in the KV cache.
+        attn_mask: Boolean mask of shape [B, 1, T, max_seq_len].
+        config: ModelConfig.
+
+    Returns:
+        (out, new_layer_cache) where `out` has shape [B, T, d_model].
+    &quot;&quot;&quot;</span>
+</code></pre>
+<h3 id="42-prefillparams-promptids-promptmask-config-maxseqlen-cos-sin">4.2 <code>prefill(params, prompt_ids, prompt_mask, config, max_seq_len, cos, sin)</code></h3>
+<p>对左填充的提示词批次执行计算受限的 Prefill 前向传播，填充 KV Cache 的 <code>[0, P)</code> 槽位，并返回输出 logits、已填充的 <code>ModelKVCache</code>、有效槽位掩码 <code>cache_valid_mask</code> 以及每条序列首个解码 token 对应的下一个 RoPE 位置 <code>next_positions</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">prefill</span>(<span class="hljs-params">
+    params: <span class="hljs-built_in">dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-type">Any</span>],
+    prompt_ids: jax.Array,
+    prompt_mask: jax.Array,
+    config: ModelConfig,
+    max_seq_len: <span class="hljs-built_in">int</span>,
+    cos: jax.Array,
+    sin: jax.Array,
+</span>) -&gt; <span class="hljs-built_in">tuple</span>[jax.Array, ModelKVCache, jax.Array, jax.Array]:
+    <span class="hljs-string">&quot;&quot;&quot;Run the compute-bound prefill phase over a left-padded prompt batch.
+
+    Args:
+        params: Model parameter PyTree.
+        prompt_ids: Left-padded prompt token IDs of shape [B, P] (int32).
+        prompt_mask: Boolean/int mask of shape [B, P] (True/1 for real tokens).
+        config: ModelConfig.
+        max_seq_len: Static maximum sequence length for the KV cache.
+        cos, sin: RoPE tables of shape [max_seq_len, head_dim // 2].
+
+    Returns:
+        logits: Output logits of shape [B, P, vocab_size].
+        cache: Populated ModelKVCache with prompts written to slots [0, P).
+        cache_valid_mask: Boolean mask of shape [B, max_seq_len].
+        next_positions: True RoPE position for the first decode token, shape [B, 1] (int32).
+
+    Constraints:
+        - Support left-padded prompts: real tokens of sequence b receive RoPE positions
+          0, 1, ..., L_b - 1 (pad tokens receive 0), and `next_positions[b, 0] == L_b`.
+        - Support both tied (`embed_tokens.T`) and untied (`lm_head`) output projections.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>实现约束</strong>：
+<ul>
+<li>正确支持左填充提示词：对于第 $b$ 条包含 $L_b$ 个真实 token 的序列，其真实 token 获得的 RoPE 位置依次为 $0, 1, \dots, L_b - 1$（左侧填充位置均置为 <code>0</code>），且返回的 <code>next_positions[b, 0] == L_b</code>。</li>
+<li>同时兼容词嵌入共享（<code>config.tie_word_embeddings == True</code>，使用 <code>params[&quot;embed_tokens&quot;].T</code>）与独立语言模型头（<code>config.tie_word_embeddings == False</code>，使用 <code>params[&quot;lm_head&quot;]</code>）两种输出投影方式。</li>
+</ul>
+</li>
+</ul>
+<h3 id="43-decodestepparams-tokenids-positions-cache-cachevalidmask-cach">4.3 <code>decode_step(params, token_ids, positions, cache, cache_valid_mask, cache_index, cos, sin, config)</code></h3>
+<p>执行单 token（$T = 1$）访存带宽受限的自回归解码步：将当前步的 K/V 写入 <code>cache_index</code> 槽位，并返回下一 token 的 logits、更新后的 <code>ModelKVCache</code> 以及更新后的 <code>cache_valid_mask</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">decode_step</span>(<span class="hljs-params">
+    params: <span class="hljs-built_in">dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-type">Any</span>],
+    token_ids: jax.Array,
+    positions: jax.Array,
+    cache: ModelKVCache,
+    cache_valid_mask: jax.Array,
+    cache_index: jax.Array | <span class="hljs-built_in">int</span>,
+    cos: jax.Array,
+    sin: jax.Array,
+    config: ModelConfig,
+</span>) -&gt; <span class="hljs-built_in">tuple</span>[jax.Array, ModelKVCache, jax.Array]:
+    <span class="hljs-string">&quot;&quot;&quot;Run one memory-bandwidth-bound autoregressive decode step (T = 1).
+
+    Args:
+        params: Model parameter PyTree.
+        token_ids: Current input token IDs of shape [B, 1] (int32).
+        positions: Per-sequence true RoPE positions of shape [B, 1] (int32).
+        cache: Current ModelKVCache.
+        cache_valid_mask: Boolean mask of shape [B, max_seq_len].
+        cache_index: Scalar int32 write slot in the KV cache (P + step).
+        cos, sin: RoPE tables of shape [max_seq_len, head_dim // 2].
+        config: ModelConfig.
+
+    Returns:
+        logits: Next-token logits of shape [B, 1, vocab_size].
+        new_cache: Updated ModelKVCache.
+        new_cache_valid_mask: Updated boolean mask of shape [B, max_seq_len].
+
+    Constraints:
+        Marks column `cache_index` valid, writes single-token K/V at `cache_index`,
+        and must trace only once under `@jax.jit` across consecutive decode steps.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>实现约束</strong>：将 <code>cache_valid_mask</code> 的第 <code>cache_index</code> 列标记为有效（<code>True</code>），向 <code>cache_index</code> 槽位写入单步 K/V，并且在 <code>@jax.jit</code> 装饰下跨连续解码步执行时 <strong>只能触发一次 XLA Trace</strong>。</li>
+</ul>
+<p>在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;4&quot;)</code>（或执行 <code>pytest -v tests/test_inference.py -k part_4</code>）以验证本部分实现。</p>
+<h2 id="问题-5采样策略与批量自回归生成modelgeneratepy">问题 5：采样策略与批量自回归生成（<code>model/generate.py</code>）</h2>
+<p>在 <code>model/generate.py</code> 中实现以下两个函数：</p>
+<h3 id="51-samplenexttokenlogits-rngkey-temperature00-topk0">5.1 <code>sample_next_token(logits, rng_key, temperature=0.0, top_k=0)</code></h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">sample_next_token</span>(<span class="hljs-params">
+    logits: jax.Array,
+    rng_key: jax.Array,
+    temperature: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.0</span>,
+    top_k: <span class="hljs-built_in">int</span> = <span class="hljs-number">0</span>,
+</span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;Sample the next token ID for each sequence in the batch.
+
+    Args:
+        logits: Unnormalized logits of shape [B, vocab_size].
+        rng_key: JAX PRNG key.
+        temperature: Sampling temperature. If &lt;= 0.0, perform greedy argmax.
+        top_k: If &gt; 0 (and temperature &gt; 0), restrict sampling to the top-k logits.
+
+    Returns:
+        Sampled token IDs of shape [B] (int32).
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>接口契约</strong>：输入 <code>logits: [B, V]</code>，输出形状 <code>[B]</code>、数据类型为 <code>int32</code> 的采样 token ID。</li>
+<li><strong>采样语义</strong>：当 <code>temperature &lt;= 0.0</code> 时执行贪婪解码 <code>argmax</code>；否则执行按温度缩放的分类分布采样（Temperature-Scaled Categorical Sampling），且当 <code>0 &lt; top_k &lt; V</code> 时，仅在概率最高的 <code>top_k</code> 个 logits 候选中进行采样。</li>
+</ul>
+<h3 id="52-generateparams-promptids-promptmask-config-maxnewtokens-rngke">5.2 <code>generate(params, prompt_ids, prompt_mask, config, max_new_tokens, rng_key, temperature=0.0, top_k=0)</code></h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@functools.partial(<span class="hljs-params">
+    jax.jit,
+    static_argnames=(<span class="hljs-params"><span class="hljs-string">&quot;config&quot;</span>, <span class="hljs-string">&quot;max_new_tokens&quot;</span>, <span class="hljs-string">&quot;temperature&quot;</span>, <span class="hljs-string">&quot;top_k&quot;</span></span>),
+</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">generate</span>(<span class="hljs-params">
+    params: <span class="hljs-built_in">dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-type">Any</span>],
+    prompt_ids: jax.Array,
+    prompt_mask: jax.Array,
+    config: ModelConfig,
+    max_new_tokens: <span class="hljs-built_in">int</span>,
+    rng_key: jax.Array,
+    temperature: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.0</span>,
+    top_k: <span class="hljs-built_in">int</span> = <span class="hljs-number">0</span>,
+</span>) -&gt; jax.Array:
+    <span class="hljs-string">&quot;&quot;&quot;End-to-end JIT-compiled prefill + jax.lax.scan batched decode.
+
+    Args:
+        params: Model parameter PyTree.
+        prompt_ids: Left-padded prompt token IDs of shape [B, P] (int32).
+        prompt_mask: Boolean/int mask of shape [B, P] (True/1 for real tokens).
+        config: ModelConfig (static).
+        max_new_tokens: Number of new tokens to generate (static, &gt;= 1).
+        rng_key: JAX PRNG key.
+        temperature: Sampling temperature (static; &lt;= 0.0 for greedy).
+        top_k: Top-k cutoff (static; 0 disables top-k filtering).
+
+    Returns:
+        Generated token IDs of shape [B, max_new_tokens] (int32), excluding the prompt.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>接口契约</strong>：输入 <code>prompt_ids</code>、<code>prompt_mask</code>（形状 <code>[B, P]</code>），输出 <code>generated_ids</code>（形状 <code>[B, max_new_tokens]</code>，<code>int32</code>，不包含原始提示词部分）。</li>
+<li><strong>核心约束</strong>：
+<ul>
+<li>使用 <code>@jax.jit</code> 编译，静态参数为 <code>config</code>、<code>max_new_tokens</code>、<code>temperature</code>、<code>top_k</code>；自回归解码循环必须使用 <code>jax.lax.scan</code> 实现（禁止编写 Python 解码 <code>for</code> 循环，以免展开庞大计算图并大幅拖慢 XLA 编译）。</li>
+<li>必须正确处理 <code>max_new_tokens == 1</code> 的边界情形（此时仅需 Prefill 与一次采样即可产出全部新 token）。</li>
+<li>每一步解码显式切分（split）PRNG key，确保相同随机种子下的随机采样完全可复现。</li>
+<li>左填充变长批量提示词的生成结果必须与逐条无填充 <code>B = 1</code> 独立运行的结果逐 token 完全一致。</li>
+</ul>
+</li>
+</ul>
+<p>在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;5&quot;)</code>（或执行 <code>pytest -v tests/test_inference.py -k part_5</code>）以验证本部分实现。</p>
+<h2 id="完整评分测试集与-tpu-v5e-roofline-基准测试full-grading-suite-amp-tpu-v5e-roo">完整评分测试集与 TPU v5e Roofline 基准测试（Full Grading Suite &amp; TPU v5e Roofline Benchmark）</h2>
+<p>完成全部 5 个部分后，在 <strong>TPU v5e</strong> 运行时中执行 <code>hw_inference.ipynb</code> 底部的最终评分单元：</p>
+<pre><code class="hljs language-python">exit_code = run_all(model, benchmark=<span class="hljs-literal">True</span>)
+<span class="hljs-keyword">assert</span> exit_code == <span class="hljs-number">0</span>, <span class="hljs-string">&quot;Some tests failed! See output above.&quot;</span>
+</code></pre>
+<p>该评分流程会自动校验以下四类指标：</p>
+<ul>
+<li><strong>全量正确性校验</strong>：将全部 5 个模块的输出与 <code>data/test_data.npz</code> 中预计算的参考基准（Golden Fixtures）逐项比对。</li>
+<li><strong>单次 XLA Trace 校验</strong>：验证 <code>update_kv_cache</code> 与 <code>decode_step</code> 在 <code>@jax.jit</code> 下跨越不同 <code>cache_index</code> 步进时仅触发一次 XLA 编译追踪。</li>
+<li><strong>TPU v5e KV Cache 加速比测试</strong>：基于 <code>configs/model_tiny.json</code>（$B = 2,\; P = 16,\; \text{max\_new\_tokens} = 12$），要求 JIT + <code>jax.lax.scan</code> 的 KV Cache 生成实现不仅在输出 token 上与无缓存逐步重算完全一致，还必须在 TPU v5e 上达到 <strong>$\ge 100\times$</strong> 的实测加速比。</li>
+<li><strong>批大小 Roofline 基准测试</strong>：在 <code>bfloat16</code> 精度下测试不同批大小（<code>B = 1, 4, 16, 32</code>）的实测单 token 生成延迟（Time Per Output Token，TPOT）与系统吞吐量（<code>tok/s</code>），并与 TPU v5e HBM/MXU 理论 Roofline 边界进行对比。</li>
+</ul>
+<h3 id="tpu-v5e-单芯片-roofline-理论建模参考">TPU v5e 单芯片 Roofline 理论建模参考</h3>
+<p><code>model/utils.py</code> 中的 <code>estimate_tpu_v5e_roofline</code> 依据单颗 Google Cloud TPU v5e 芯片的硬件规格建立单步解码性能界限：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件参数</th>
+<th style="text-align:left">TPU v5e 单芯片规格</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">BF16 MXU 峰值算力</td>
+<td style="text-align:left">$197\text{ TFLOP/s}$ ($1.97 \times 10^{14}\text{ FLOP/s}$)</td>
+</tr>
+<tr>
+<td style="text-align:left">HBM 峰值访存带宽</td>
+<td style="text-align:left">$819\text{ GB/s}$ ($8.19 \times 10^{11}\text{ bytes/s}$)</td>
+</tr>
+<tr>
+<td style="text-align:left">临界计算强度（Critical Arithmetic Intensity）</td>
+<td style="text-align:left">$\approx 240.5\text{ FLOP/byte}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>单步解码的访存时间下界与计算时间下界由模型权重读取、KV Cache 读取以及线性层/注意力 FLOPs 共同决定：</p>
+<p>\[
+T_{\text{mem}} = \frac{\text{Bytes}_{\text{weight}} + \text{Bytes}_{\text{KV}}}{819\text{ GB/s}}, \qquad
+T_{\text{math}} = \frac{\text{FLOPs}_{\text{linear}} + \text{FLOPs}_{\text{attn}}}{197\text{ TFLOP/s}}, \qquad
+\text{TPOT}_{\text{roofline}} = \max(T_{\text{mem}}, T_{\text{math}})
+\]</p>
+<h3 id="自动化测试用例索引teststestinferencepy">自动化测试用例索引（<code>tests/test_inference.py</code>）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">测试函数</th>
+<th style="text-align:center">对应模块</th>
+<th style="text-align:left">校验内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>test_part_1_1_rms_norm</code></td>
+<td style="text-align:center">Part 1.1</td>
+<td style="text-align:left"><code>rms_norm</code> 数值精度、<code>float32</code> 累加与 <code>bfloat16</code> 类型保持</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_1_2_apply_rope</code></td>
+<td style="text-align:center">Part 1.2</td>
+<td style="text-align:left"><code>apply_rope</code> 旋转结果、模长不变性与相对位置内积不变性</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_1_3_swiglu_mlp</code></td>
+<td style="text-align:center">Part 1.3</td>
+<td style="text-align:left"><code>swiglu_mlp</code> 输出与参考基准比对</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_2_1_init_kv_cache</code></td>
+<td style="text-align:center">Part 2.1</td>
+<td style="text-align:left"><code>init_kv_cache</code> 层数、全零初始化、静态形状与 PyTree 结构</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_2_2_update_kv_cache</code></td>
+<td style="text-align:center">Part 2.2</td>
+<td style="text-align:left"><code>update_kv_cache</code> 函数式切片写入、类型转换与单次 XLA Trace 验证</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_3_1_make_attention_mask</code></td>
+<td style="text-align:center">Part 3.1</td>
+<td style="text-align:left"><code>make_attention_mask</code> 因果 + 有效槽位联合布尔掩码</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_3_2_gqa_attention</code></td>
+<td style="text-align:center">Part 3.2</td>
+<td style="text-align:left"><code>gqa_attention</code> 零拷贝分组计算、掩码隔离与全掩码行无 NaN/Inf</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_4_2_prefill</code></td>
+<td style="text-align:center">Part 4.1 / 4.2</td>
+<td style="text-align:left">左填充提示词 Prefill（覆盖 tied 与 untied 输出头）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_4_3_decode_step</code></td>
+<td style="text-align:center">Part 4.1 / 4.3</td>
+<td style="text-align:left">单步自回归解码输出、掩码更新与单次 XLA Trace 验证</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_5_1_sample_next_token</code></td>
+<td style="text-align:center">Part 5.1</td>
+<td style="text-align:left">贪婪解码与温度 / Top-k 采样契约</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_part_5_2_generate</code></td>
+<td style="text-align:center">Part 5.2</td>
+<td style="text-align:left">变长批处理与 <code>B = 1</code> 逐 token 一致性、<code>max_new_tokens == 1</code>、确定性随机采样</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>test_tpu_kv_cache_speedup</code></td>
+<td style="text-align:center">全链路性能</td>
+<td style="text-align:left">TPU v5e 上 KV Cache + JIT + <code>jax.lax.scan</code> 达到 $\ge 100\times$ 加速比</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="提交要求submission">提交要求（Submission）</h2>
+<p>将整个 <code>llmsys-hw7</code> 文件夹打包为 ZIP 压缩包并提交至 Canvas，需满足以下要求：</p>
+<ul>
+<li>包含你已完成修改的全部 <code>model/</code> 源码文件。</li>
+<li>包含保留完整评分校验与基准测试输出结果的 <code>hw_inference.ipynb</code>。</li>
+<li>打包时排除所有隐藏目录与缓存目录（<code>.git</code>、<code>__pycache__</code>、<code>.ipynb_checkpoints</code>）。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw6-rlhf/"><span class="pager-dir">← 上一节 (HW6)</span><span class="pager-title">HW6 · RLHF 对齐系统</span></a>
+        <div></div>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#作业模块总览">作业模块总览</a></li><li class="toc-h2"><a href="#背景阅读background-reading">背景阅读（Background Reading）</a></li><li class="toc-h2"><a href="#环境配置与代码结构setting-up-the-code">环境配置与代码结构（Setting up the Code）</a></li><li class="toc-h3"><a href="#仓库目录布局">仓库目录布局</a></li><li class="toc-h3"><a href="#预置数据结构与配置约定">预置数据结构与配置约定</a></li><li class="toc-h2"><a href="#问题-1核心-llama-算子层modellayerspy">问题 1：核心 LLaMA 算子层（model/layers.py）</a></li><li class="toc-h3"><a href="#11-rmsnormx-weight-eps1e-6">1.1 rms_norm(x, weight, eps=1e-6)</a></li><li class="toc-h3"><a href="#12-applyropex-positions-cos-sin">1.2 apply_rope(x, positions, cos, sin)</a></li><li class="toc-h3"><a href="#13-swiglumlpx-wgate-wup-wdown">1.3 swiglu_mlp(x, w_gate, w_up, w_down)</a></li><li class="toc-h2"><a href="#问题-2静态形状-kv-cachemodelkvcachepy">问题 2：静态形状 KV Cache（model/kv_cache.py）</a></li><li class="toc-h3"><a href="#21-initkvcacheconfig-batchsize-maxseqlen-dtypejnpfloat32">2.1 init_kv_cache(config, batch_size, max_seq_len, dtype=jnp.float32)</a></li><li class="toc-h3"><a href="#22-updatekvcachelayercache-knew-vnew-cacheindex">2.2 update_kv_cache(layer_cache, k_new, v_new, cache_index)</a></li><li class="toc-h2"><a href="#问题-3注意力掩码与分组查询注意力modelattentionpy">问题 3：注意力掩码与分组查询注意力（model/attention.py）</a></li><li class="toc-h3"><a href="#31-makeattentionmaskcachevalidmask-cacheindex-querylen">3.1 make_attention_mask(cache_valid_mask, cache_index, query_len)</a></li><li class="toc-h3"><a href="#32-gqaattentionq-kcache-vcache-attnmask">3.2 gqa_attention(q, k_cache, v_cache, attn_mask)</a></li><li class="toc-h2"><a href="#问题-4transformer-块prefill-与-decode-单步modeltransformerpy">问题 4：Transformer 块、Prefill 与 Decode 单步（model/transformer.py）</a></li><li class="toc-h3"><a href="#41-transformerblockx-layerparams-layercache-positions-cos-sin-ca">4.1 transformer_block(x, layer_params, layer_cache, positions, cos, sin, cache_index, attn_mask, config)</a></li><li class="toc-h3"><a href="#42-prefillparams-promptids-promptmask-config-maxseqlen-cos-sin">4.2 prefill(params, prompt_ids, prompt_mask, config, max_seq_len, cos, sin)</a></li><li class="toc-h3"><a href="#43-decodestepparams-tokenids-positions-cache-cachevalidmask-cach">4.3 decode_step(params, token_ids, positions, cache, cache_valid_mask, cache_index, cos, sin, config)</a></li><li class="toc-h2"><a href="#问题-5采样策略与批量自回归生成modelgeneratepy">问题 5：采样策略与批量自回归生成（model/generate.py）</a></li><li class="toc-h3"><a href="#51-samplenexttokenlogits-rngkey-temperature00-topk0">5.1 sample_next_token(logits, rng_key, temperature=0.0, top_k=0)</a></li><li class="toc-h3"><a href="#52-generateparams-promptids-promptmask-config-maxnewtokens-rngke">5.2 generate(params, prompt_ids, prompt_mask, config, max_new_tokens, rng_key, temperature=0.0, top_k=0)</a></li><li class="toc-h2"><a href="#完整评分测试集与-tpu-v5e-roofline-基准测试full-grading-suite-amp-tpu-v5e-roo">完整评分测试集与 TPU v5e Roofline 基准测试（Full Grading Suite &amp;amp; TPU v5e Roofline Benchmark）</a></li><li class="toc-h3"><a href="#tpu-v5e-单芯片-roofline-理论建模参考">TPU v5e 单芯片 Roofline 理论建模参考</a></li><li class="toc-h3"><a href="#自动化测试用例索引teststestinferencepy">自动化测试用例索引（tests/test_inference.py）</a></li><li class="toc-h2"><a href="#提交要求submission">提交要求（Submission）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

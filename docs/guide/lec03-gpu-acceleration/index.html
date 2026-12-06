@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 03：GPU 性能加速（GPU Acceleration） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="Shared Memory 分块、归约、Warp 同步、合并访存与计算访存比优化" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec03-gpu-acceleration/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/" class="active"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L03 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 03：GPU 性能加速（GPU Acceleration）</h1>
+        <p class="chapter-subtitle">Shared Memory 分块、归约、Warp 同步、合并访存与计算访存比优化</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec03-gpu-acceleration/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 计算访存比与 Roofline 瓶颈</div>
+    <p>量化 A100 上朴素矩阵乘法的 0.25 FLOP/B 访存瓶颈，建立算术强度与硬件带宽的定量模型。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · 共享内存分块（Tiling）</div>
+    <p>利用片上 Shared Memory 将全局访存量降低 $T$ 倍，并通过双阶段同步与资源占用分析确定最优分块。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · 访存并行与 Bank 冲突消除</div>
+    <p>剖析 DRAM Burst 合并访存机制，以矩阵转置为例演示共享内存中转与 <code>+1</code> 填充消除 32-way Bank 冲突。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · 稀疏矩阵 CSR 与 cuBLAS</div>
+    <p>掌握 CSR 格式下的 SpMV CUDA 核函数及其瓶颈，以及生产级线性代数库 cuBLAS 的核心 API 与列主序约定。</p>
+  </div>
+</div>
+<p>本讲聚焦 GPU 算子性能优化的四项核心技术：<strong>分块计算</strong>（Tiling）、<strong>内存并行性优化</strong>（Memory Parallelism）、<strong>稀疏矩阵乘法</strong>（Sparse Matrix Multiplication）以及 <strong>cuBLAS</strong> 高性能线性代数库。前序基础见 <a href="../lec02-gpu-programming/">Lecture 02 · GPU 编程基础</a>，配套编码实战见 <a href="../hw1-cuda/">Assignment 1 · CUDA 编程</a>。</p>
+<hr>
+<h2 id="一为什么-gpu-算子常受限于显存带宽">一、为什么 GPU 算子常受限于显存带宽？</h2>
+<p>GPU 具备极高的峰值浮点算力，但实际吞吐量往往并非由计算单元决定，而是受制于从全局显存（Global Memory / HBM）搬运数据的速率。以 <strong>NVIDIA A100 80G PCIe</strong> 为基准，其核心硬件指标如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件指标（A100 80G PCIe）</th>
+<th style="text-align:left">峰值规格</th>
+<th style="text-align:left">换算基准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FP32 峰值算力</td>
+<td style="text-align:left">19.5 TFLOPS</td>
+<td style="text-align:left">$19{,}500\text{ GFLOP/s}$</td>
+</tr>
+<tr>
+<td style="text-align:left">Tensor Float 32（TF32）峰值算力</td>
+<td style="text-align:left">156 TFLOPS</td>
+<td style="text-align:left">$156{,}000\text{ GFLOP/s}$</td>
+</tr>
+<tr>
+<td style="text-align:left">全局显存带宽（Global Memory Bandwidth）</td>
+<td style="text-align:left">1,935 GB/s</td>
+<td style="text-align:left">$1.935\text{ TB/s}$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="1-计算访存比cgma与-roofline-模型">1. 计算访存比（CGMA）与 Roofline 模型</h3>
+<p>衡量一个核函数是受限于算力还是显存带宽的核心指标是 <strong>计算访存比</strong>（Compute-to-Global-Memory-Access Ratio，简称 CGMA，亦称算术强度 Arithmetic Intensity）：</p>
+<div class="formula-card">
+<div class="box-label">核心指标 · 计算访存比与 Roofline 上界</div>
+<p>\[
+\text{CGMA} = \frac{\text{总浮点运算次数（FLOPs）}}{\text{全局显存读写总字节数（Bytes）}} \quad [\text{FLOP/B}]
+\]</p>
+<p>\[
+P_{\text{attainable}} = \min\!\left(P_{\text{peak}},\; \text{BW}_{\text{mem}} \times \text{CGMA}\right)
+\]</p>
+<p>当 $\text{CGMA} < I_{\text{ridge}} = \dfrac{P_{\text{peak}}}{\text{BW}_{\text{mem}}}$ 时，程序处于 <strong>访存受限区间</strong>（Memory-Bound）；只有当 $\text{CGMA} \ge I_{\text{ridge}}$ 时，程序才可能进入 <strong>计算受限区间</strong>（Compute-Bound）。</p>
+</div>
+<details class="details-box"><summary>展开推导：A100 80G PCIe 的 Roofline 拐点（Ridge Point）计算</summary><div class="details-body"><p>硬件拐点 $I_{\text{ridge}}$ 表示每从全局显存搬运 1 字节数据，至少需要完成多少次浮点运算才能喂饱计算单元：</p>
+<ol>
+<li><strong>FP32 标量算力拐点</strong>：
+\[
+   I_{\text{ridge}}^{\text{FP32}} = \frac{19.5 \times 10^{12}\text{ FLOP/s}}{1935 \times 10^{9}\text{ B/s}} = \frac{19500}{1935} \approx 10.08\text{ FLOP/B}
+   \]</li>
+<li><strong>TF32 Tensor Core 算力拐点</strong>：
+\[
+   I_{\text{ridge}}^{\text{TF32}} = \frac{156 \times 10^{12}\text{ FLOP/s}}{1935 \times 10^{9}\text{ B/s}} = \frac{156000}{1935} \approx 80.62\text{ FLOP/B}
+   \]</li>
+</ol>
+<p>这意味着在 A100 PCIe 上，一个 FP32 核函数的 CGMA 若低于 $10.08\text{ FLOP/B}$，无论指令调度多么完美，其有效算力都不可能打满 19.5 TFLOPS；若目标是 TF32 Tensor Core，则需达到 $80.62\text{ FLOP/B}$ 以上。</p>
+</div></details>
+<h3 id="2-案例诊断朴素矩阵乘法naive-matmul">2. 案例诊断：朴素矩阵乘法（Naive MatMul）</h3>
+<p>考虑两个 $N \times N$ 单精度浮点矩阵相乘 $C = A \times B$（课件中结果矩阵亦记作 $P$）。采用最直接的 2D 网格映射，每个线程独立计算输出矩阵的一个元素，例如使用 $2 \times 2$ 个线程块、每块 $2 \times 2$ 个线程覆盖 $4 \times 4$ 的输出矩阵：</p>
+<pre><code class="hljs">dim3 dimBlock(2, 2);
+dim3 dimGrid(2, 2);
+</code></pre>
+<p>对应的朴素 CUDA 核函数实现如下：</p>
+<pre><code class="hljs">__global__ void MatMulKernel(float *a, float *b, float *c, int N) {
+    // Compute each thread's global row and col index -&gt; output: (i, j)
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row &gt;= N || col &gt;= N) return;
+
+    float Pvalue = 0.0;
+    for (int k = 0; k &lt; N; k++) {
+        Pvalue += a[row * N + k] * b[k * N + col];
+    }
+    c[row * N + col] = Pvalue;
+}
+</code></pre>
+<p>逐行审视内层循环 <code>Pvalue += a[row * N + k] * b[k * N + col];</code> 的单次迭代开销：</p>
+<ul>
+<li><strong>浮点运算</strong>：1 次 FP32 乘法 + 1 次 FP32 加法 = <strong>2 FLOPs</strong>。</li>
+<li><strong>全局显存读取</strong>：读取 <code>a[row * N + k]</code>（4 B）和 <code>b[k * N + col]</code>（4 B）= <strong>8 Bytes</strong>。</li>
+<li><strong>计算访存比</strong>：
+\[
+  \text{CGMA}_{\text{naive}} = \frac{2\text{ FLOPs}}{2 \times 4\text{ Bytes}} = 0.25\text{ FLOP/B}
+  \]</li>
+</ul>
+<p>将这一数值代入 A100 80G PCIe 的显存带宽上界，即可得出朴素实现的理论性能天花板：</p>
+<p>\[
+P_{\text{naive}} = 1935\text{ GB/s} \times 0.25\text{ FLOP/B} = 483.75\text{ GFLOP/s}
+\]</p>
+<ul>
+<li>仅占 A100 FP32 峰值算力（19.5 TFLOPS）的 <strong>2.48%</strong>（$483.75 / 19500 \approx 2.48\%$）。</li>
+<li>仅占 A100 TF32 峰值算力（156 TFLOPS）的 <strong>0.3%</strong>（$483.75 / 156000 \approx 0.31\%$）。</li>
+</ul>
+<details class="details-box"><summary>展开推导：计入结果写回后的全局精确 CGMA</summary><div class="details-body"><p>对完整的 $N \times N$ 矩阵乘法：</p>
+<ul>
+<li><strong>总计算量</strong>：输出有 $N^2$ 个元素，每个元素执行 $N$ 次乘加，共 $2N^3$ 次浮点运算。</li>
+<li><strong>总全局显存访存量</strong>（不计 L1/L2 缓存命中）：每个线程读 $2N$ 个 <code>float</code>（$8N$ 字节）并写回 1 个 <code>float</code>（4 字节），全部 $N^2$ 个线程合计读写 $8N^3 + 4N^2$ 字节。</li>
+<li><strong>精确 CGMA</strong>：
+\[
+  \text{CGMA}_{\text{exact}}(N) = \frac{2N^3}{8N^3 + 4N^2} = \frac{1}{4 + 2/N} \xrightarrow{N \to \infty} 0.25\text{ FLOP/B}
+  \]</li>
+</ul>
+<p>当 $N$ 较大时，最终写回 $C$ 的 $4N^2$ 字节可忽略不计，全局 CGMA 严格收敛至 $0.25\text{ FLOP/B}$。</p>
+</div></details>
+<h3 id="3-硬件根源存储层次与指令延迟鸿沟">3. 硬件根源：存储层次与指令延迟鸿沟</h3>
+<p>朴素核函数算力利用率不足 2.5% 的底层原因，在于 GPU 内部不同存储层级的访问延迟相差两个数量级：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">存储层级</th>
+<th style="text-align:left">硬件位置</th>
+<th style="text-align:left">典型访问延迟</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>寄存器</strong>（Registers）</td>
+<td style="text-align:left">SM 片上</td>
+<td style="text-align:left">$\approx 1$ cycle</td>
+<td style="text-align:left">速度最快，线程私有</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>共享内存</strong>（Shared Memory）</td>
+<td style="text-align:left">SM 片上</td>
+<td style="text-align:left">$\approx 5$ cycles</td>
+<td style="text-align:left">线程块内共享，软件可显式控制</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L1 缓存 / 常量缓存</strong>（L1 / Constant Cache）</td>
+<td style="text-align:left">SM 片上</td>
+<td style="text-align:left">$\approx 5$ cycles</td>
+<td style="text-align:left">硬件自动管理（常量缓存针对只读广播优化）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L2 缓存</strong>（L2 Cache）</td>
+<td style="text-align:left">跨 SM 芯片共享</td>
+<td style="text-align:left">数十至上百 cycles</td>
+<td style="text-align:left">所有 SM 共享的片上缓存层</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>全局显存</strong>（Global Memory / HBM）</td>
+<td style="text-align:left">片外显存</td>
+<td style="text-align:left">$\approx 500$ cycles</td>
+<td style="text-align:left">容量大（如 80 GB），延迟最高</td>
+</tr>
+</tbody>
+</table></div>
+<p>从 PTX 汇编视角观察一行最简单的向量加法 <code>C[i] = A[i] + B[i];</code>：</p>
+<pre><code class="hljs">ld.global.f32 %f1, [%rd1];   // 读取 A[i]：约 500 cycles
+ld.global.f32 %f2, [%rd2];   // 读取 B[i]：约 500 cycles
+add.f32       %f3, %f1, %f2; // 执行 FP32 加法：约 1 cycle
+st.global.f32 [%rd3], %f3;   // 写回 C[i]
+</code></pre>
+<p>两次全局显存加载各自消耗约 500 个时钟周期，而真正的浮点加法仅耗时约 1 个时钟周期。数据搬运耗时远超算术运算本身。</p>
+<h3 id="4-cuda-设备内存模型与变量声明规范">4. CUDA 设备内存模型与变量声明规范</h3>
+<p>CUDA 将上述硬件存储层级抽象为五类变量作用域与生命周期模型：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">CUDA 变量声明</th>
+<th style="text-align:left">存储位置（Memory）</th>
+<th style="text-align:left">作用域（Scope）</th>
+<th style="text-align:left">生命周期（Lifetime）</th>
+<th style="text-align:left">典型用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>int var;</code></td>
+<td style="text-align:left">Register（寄存器）</td>
+<td style="text-align:left">Thread（单线程）</td>
+<td style="text-align:left">Grid（核函数执行期）</td>
+<td style="text-align:left">循环计数器、累加器 <code>Pvalue</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>int varArr[N];</code></td>
+<td style="text-align:left">Local（局部内存）</td>
+<td style="text-align:left">Thread（单线程）</td>
+<td style="text-align:left">Grid（核函数执行期）</td>
+<td style="text-align:left">寄存器溢出或动态索引的私有数组（物理位于全局显存/缓存）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ __shared__ int SharedVar;</code></td>
+<td style="text-align:left">Shared（共享内存）</td>
+<td style="text-align:left">Block（线程块）</td>
+<td style="text-align:left">Grid（线程块执行期）</td>
+<td style="text-align:left">分块缓存 <code>As</code>/<code>Bs</code>、块内数据交换</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ int GlobalVar;</code></td>
+<td style="text-align:left">Global（全局内存）</td>
+<td style="text-align:left">Grid（全网格）</td>
+<td style="text-align:left">Application（整个应用）</td>
+<td style="text-align:left">输入/输出张量与模型权重</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ __constant__ int constVar;</code></td>
+<td style="text-align:left">Constant（常量内存）</td>
+<td style="text-align:left">Grid（全网格）</td>
+<td style="text-align:left">Application（整个应用）</td>
+<td style="text-align:left">只读超参数与卷积核等全网格广播数据</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：在核函数内部声明共享内存时，<code>__shared__</code> 已隐含设备端属性，通常简写为 <code>__shared__ float As[...]</code>。</p>
+</blockquote>
+<hr>
+<h2 id="二核心加速技术一共享内存分块tiling">二、核心加速技术一：共享内存分块（Tiling）</h2>
+<p>观察 $C = A \times B$ 的访存模式可以发现巨大的 <strong>数据复用机会</strong>（Data Reuse）：计算输出矩阵 $C$ 同一行的 $N$ 个线程，全部重复读取了 $A$ 的同一行；计算 $C$ 同一列的 $N$ 个线程，全部重复读取了 $B$ 的同一列。朴素实现中，每个线程各自从延迟高达 500 cycles 的全局显存重复拉取这些完全相同的数据。</p>
+<h3 id="1-分块矩阵乘法的分阶段执行机制">1. 分块矩阵乘法的分阶段执行机制</h3>
+<p><strong>分块</strong>（Tiling）的核心思想是将矩阵划分为边长为 $T = \text{TILE\_WIDTH}$ 的子块（Tile），让一个 $T \times T$ 的线程块协同完成对应 $T \times T$ 输出子块的计算，将内积维度 $N$ 切分为 $N / T$ 个连续阶段（Phase）：</p>
+<ol>
+<li><strong>阶段加载（Load Tile）</strong>：线程块内所有 $T \times T$ 个线程并发协作，每个线程从全局显存加载 1 个 $A$ 子块元素到共享内存 <code>As</code>，加载 1 个 $B$ 子块元素到共享内存 <code>Bs</code>。</li>
+<li><strong>加载后同步（Barrier 1）</strong>：调用 <code>__syncthreads()</code>，确保整个线程块所需的 <code>As</code> 与 <code>Bs</code> 元素全部写入共享内存，避免 <strong>写后读（RAW）数据竞争</strong>。</li>
+<li><strong>块内乘积累加（Compute Partial Sum）</strong>：每个线程仅访问片上共享内存（约 5 cycles），执行长度 $T$ 的点积并将结果累加到线程私有寄存器 <code>Cvalue</code> 中。</li>
+<li><strong>计算后同步（Barrier 2）</strong>：再次调用 <code>__syncthreads()</code>，确保所有线程都已读完当前 <code>As</code> 与 <code>Bs</code>，防止跑得快的线程进入下一阶段覆盖共享内存，避免 <strong>读后写（WAR）数据竞争</strong>。</li>
+<li><strong>沿 $k$ 维滑窗迭代</strong>：重复步骤 1–4 共 $N / T$ 次，最后每个线程将寄存器中的最终结果 <code>Cvalue</code> 一次性写回全局显存 <code>d_C</code>。</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">工程关键点 · 为什么循环内必须有两次 __syncthreads()？</div>
+<ul>
+<li><strong>第一次同步（加载之后、计算之前）</strong>：防止线程 $u$ 开始读取 <code>As[ty][k]</code> 时，负责加载该元素的线程 $v$ 尚未完成全局内存读取（RAW 冒险）。</li>
+<li><strong>第二次同步（计算之后、下一轮加载之前）</strong>：防止已算完当前子块的线程 $u$ 提前进入下一轮 <code>ph + 1</code> 并覆写 <code>As</code>/<code>Bs</code>，导致滞后的线程 $v$ 在当前轮次读到下一轮的新数据（WAR 冒险）。</li>
+</ul>
+<p>去掉任意一个 <code>__syncthreads()</code> 都会导致竞态错误。</p>
+</div>
+<h3 id="2-分块矩阵乘法完整-cuda-实现">2. 分块矩阵乘法完整 CUDA 实现</h3>
+<p>以下为课程直播编码示范的核心内核（参考仓库代码：<code>cuda_acceleration_demo/matmul_tile.cu</code>，<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/cuda_acceleration_demo/matmul_tile.cu">GitHub 源码</a>）：</p>
+<pre><code class="hljs">#define TILE_WIDTH 2
+
+__global__ void MatMulTiledKernel(float* d_A, float* d_B, float* d_C, int N) {
+    __shared__ float As[TILE_WIDTH][TILE_WIDTH];
+    __shared__ float Bs[TILE_WIDTH][TILE_WIDTH];
+
+    // Determine the row and col of the C element to be calculated for the thread
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    float Cvalue = 0;
+
+    for (int ph = 0; ph &lt; N / TILE_WIDTH; ++ph) {
+        // 协同加载当前阶段的 Tile 到共享内存
+        As[threadIdx.y][threadIdx.x] = d_A[row * N + ph * TILE_WIDTH + threadIdx.x];
+        Bs[threadIdx.y][threadIdx.x] = d_B[(ph * TILE_WIDTH + threadIdx.y) * N + col];
+        __syncthreads();
+
+        // 在片上共享内存中完成局部乘积累加
+        for (int k = 0; k &lt; TILE_WIDTH; ++k) {
+            Cvalue += As[threadIdx.y][k] * Bs[k][threadIdx.x];
+        }
+        __syncthreads();
+    }
+
+    d_C[row * N + col] = Cvalue;
+}
+</code></pre>
+<blockquote>
+<p><strong>工程边界说明</strong>：上述教学代码假设 $N$ 能被 <code>TILE_WIDTH</code> 整除（且演示时设 <code>TILE_WIDTH = 2</code>）。在通用生产内核中，循环上界应写作 <code>(N + TILE_WIDTH - 1) / TILE_WIDTH</code>，并在加载 <code>As</code>/<code>Bs</code> 时对越界坐标填 <code>0.0f</code>，写回 <code>d_C</code> 前检查 <code>row &lt; N &amp;&amp; col &lt; N</code>。</p>
+</blockquote>
+<h3 id="3-分块带来的计算访存比提升推导">3. 分块带来的计算访存比提升推导</h3>
+<div class="formula-card">
+<div class="box-label">核心定理 · Tiling 的流量压缩与 CGMA 放大公式</div>
+<p>设分块边长为 $T = \text{TILE\_WIDTH}$，则单阶段内整个线程块执行：</p>
+<ul>
+<li><strong>全局显存读取量</strong>：加载 <code>As</code>（$T^2$ 个 <code>float</code>）和 <code>Bs</code>（$T^2$ 个 <code>float</code>），共 $2T^2 \times 4 = 8T^2\text{ Bytes}$。</li>
+<li><strong>浮点运算量</strong>：$T^2$ 个线程各执行 $T$ 次乘加（$2T$ FLOPs），共 $2T^3\text{ FLOPs}$。</li>
+</ul>
+<p>因此，分块后的计算访存比严格放大了 $T$ 倍：</p>
+<p>\[
+\text{CGMA}_{\text{tiled}} = \frac{2T^3\text{ FLOPs}}{8T^2\text{ Bytes}} = 0.25\,T \quad [\text{FLOP/B}]
+\]</p>
+</div>
+<details class="details-box"><summary>展开推导：需要多大的 TILE_WIDTH 才能脱离 A100 显存瓶颈？</summary><div class="details-body"><ol>
+<li>
+<p><strong>全局总访存对比</strong>：输出矩阵共有 $(N/T)^2$ 个线程块，每个线程块经历 $N/T$ 个阶段，每阶段读取 $8T^2$ 字节：
+\[
+   \text{Total Global Reads}_{\text{tiled}} = \left(\frac{N}{T}\right)^2 \cdot \frac{N}{T} \cdot 8T^2 = \frac{8N^3}{T}\text{ Bytes}
+   \]
+相比朴素版本的 $8N^3$ 字节，全局显存读取量精确缩减为原来的 $1/T$。</p>
+</li>
+<li>
+<p><strong>A100 80G PCIe 达峰所需分块尺寸</strong>：</p>
+<ul>
+<li>令 $0.25T \ge I_{\text{ridge}}^{\text{FP32}} \approx 10.08 \implies T \ge 40.3$。</li>
+<li>若取常见线程块上限 $T = 32$（每块 $32 \times 32 = 1024$ 线程），则：
+\[
+     \text{CGMA}_{T=32} = 0.25 \times 32 = 8\text{ FLOP/B}
+     \]
+此时带宽上界吞吐跃升至 $1935 \times 8 = 15.48\text{ TFLOPS}$（达到 FP32 峰值的 <strong>79.4%</strong>，相比朴素版本的 2.48% 提升 <strong>32 倍</strong>）。</li>
+<li>若要进一步跨越 FP32（10.08 FLOP/B）甚至 TF32（80.62 FLOP/B）拐点，单纯扩大单线程负责 1 个元素的 2D 线程块已触及每块最大 1024 线程的硬件限制，工程上需结合 <strong>线程粗化</strong>（Thread Coarsening / Register Tiling，每线程计算 $m_r \times n_r$ 微子块）与 Tensor Core 矩阵指令。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="三硬件资源限制与占用率权衡memory-restrictions">三、硬件资源限制与占用率权衡（Memory Restrictions）</h2>
+<p>能否无限制增大 <code>TILE_WIDTH</code> 来换取更高的 CGMA？答案是否定的。每个流式多处理器（SM）上的 <strong>寄存器文件</strong>（Register File）与 <strong>共享内存</strong>（Shared Memory）容量严格有限，决定了并发驻留线程块数量（Occupancy）。</p>
+<h3 id="1-nvidia-a100-与-h100-片上资源对比">1. NVIDIA A100 与 H100 片上资源对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件参数</th>
+<th style="text-align:left">NVIDIA H100</th>
+<th style="text-align:left">NVIDIA A100</th>
+<th style="text-align:left">架构演进意义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FP32 峰值算力</td>
+<td style="text-align:left">67 TFLOPS</td>
+<td style="text-align:left">19.5 TFLOPS</td>
+<td style="text-align:left">FP32 吞吐提升约 $3.44\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">显存规格</td>
+<td style="text-align:left">80 GB HBM3</td>
+<td style="text-align:left">80 GB HBM2e</td>
+<td style="text-align:left">HBM 代际升级</td>
+</tr>
+<tr>
+<td style="text-align:left">显存带宽</td>
+<td style="text-align:left">3.35 TB/s</td>
+<td style="text-align:left">2 TB/s（注：SXM4 约 2 TB/s，PCIe 为 1,935 GB/s）</td>
+<td style="text-align:left">带宽提升约 $1.68\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">SM 数量</td>
+<td style="text-align:left">132</td>
+<td style="text-align:left">104（注：课件标注值；完整 GA100 SXM4 商用 SKU 为 108）</td>
+<td style="text-align:left">并行计算阵列扩大</td>
+</tr>
+<tr>
+<td style="text-align:left">单 SM 共享内存</td>
+<td style="text-align:left">256 KB（含 L1 统一片上缓存池）</td>
+<td style="text-align:left">192 KB（含 L1 统一片上缓存池）</td>
+<td style="text-align:left">支持更大 Tile 与更深流水线</td>
+</tr>
+<tr>
+<td style="text-align:left">单 SM 寄存器数量</td>
+<td style="text-align:left">64K（65,536 个 32-bit 寄存器）</td>
+<td style="text-align:left">64K（65,536 个 32-bit 寄存器）</td>
+<td style="text-align:left">单 SM 寄存器总量保持 256 KB</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注意 H100 的算力增幅（$3.44\times$）显著快于显存带宽增幅（$1.68\times$），其 FP32 Roofline 拐点进一步攀升至 $67000 / 3350 = 20.0\text{ FLOP/B}$，这意味着在更新代际的 GPU 上，数据复用与片上分块优化愈发关键。</p>
+</blockquote>
+<h3 id="2-寄存器预算与共享内存预算定量分析">2. 寄存器预算与共享内存预算定量分析</h3>
+<p>一个 SM 上的并发驻留线程块数 $B_{\text{active}}$ 同时受限于三类硬性配额：</p>
+<div class="formula-card">
+<div class="box-label">占用率约束 · SM 并发块数上界公式</div>
+<p>\[
+B_{\text{active}} = \min\!\left(B_{\text{max/SM}},\; \left\lfloor \frac{T_{\text{max/SM}}}{T_{\text{block}}} \right\rfloor,\; \left\lfloor \frac{R_{\text{SM}}}{R_{\text{thread}} \cdot T_{\text{block}}} \right\rfloor,\; \left\lfloor \frac{M_{\text{SM}}}{M_{\text{block}}} \right\rfloor\right)
+\]</p>
+</div>
+<p>结合讲义给出的典型数值进行核算：</p>
+<ol>
+<li><strong>寄存器约束示例</strong>：
+<ul>
+<li>假设某分区/调度配额下，1,024 个并发线程共享 16,384 个 32-bit 寄存器，则平均每个线程最多只能分配：
+\[
+     \frac{16{,}384}{1{,}024} = 16\text{ registers/thread}
+     \]</li>
+<li>若单线程使用的寄存器超过该阈值，编译器要么将多余变量 <strong>溢出</strong>（Register Spilling）至极慢的 Local Memory，要么迫使 SM 减少同时驻留的活跃线程块数量（降低 Occupancy，削弱延迟隐藏能力）。</li>
+</ul>
+</li>
+<li><strong>共享内存约束示例</strong>：
+<ul>
+<li>在 A100 上，单 SM 共享内存总量上限为 <strong>192 KB</strong>（每个块最多可配置使用该配额上限）。</li>
+<li>对于 <code>TILE_WIDTH = 32</code> 的单精度分块矩阵乘：
+<ul>
+<li><code>As</code> 占用：$32 \times 32 \times 4\text{ B} = 4{,}096\text{ B} = \mathbf{4\text{ KB}}$</li>
+<li><code>Bs</code> 占用：$32 \times 32 \times 4\text{ B} = 4{,}096\text{ B} = \mathbf{4\text{ KB}}$</li>
+<li>单个线程块总共享内存消耗仅 <strong>8 KB</strong>。</li>
+</ul>
+</li>
+<li>仅从共享内存角度，单 SM 可容纳 $\lfloor 192 / 8 \rfloor = 24$ 个线程块；但因每个 $32 \times 32$ 线程块含 1,024 个线程，而 A100 单 SM 最大驻留线程数为 2,048，因此实际并发驻留上限由线程槽位决定，为 <strong>2 个线程块</strong>（共 2,048 线程，仅消耗 16 KB 共享内存）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="四核心加速技术二访存并行合并访问与-bank-冲突消除">四、核心加速技术二：访存并行、合并访问与 Bank 冲突消除</h2>
+<p>提高算术强度只是第一维度；即使总访存字节数相同，<strong>访存的物理地址分布模式</strong> 仍可能导致数倍至数十倍的实测带宽差距。</p>
+<h3 id="1-dram-burst-与-warp-合并访存coalesced-memory-access">1. DRAM Burst 与 Warp 合并访存（Coalesced Memory Access）</h3>
+<p>GPU 全局显存按固定粒度的缓存扇区 / 突发传输单元组织（每次访问以 <strong>32 字节</strong> 为基本扇区粒度，对应 8 个连续 FP32 浮点数），同时 C 与 CUDA 均采用 <strong>行主序</strong>（Row-Major）在内存中展平多维数组：</p>
+<ul>
+<li><strong>合并访存</strong>（Coalesced Access，快）：当同一个 Warp（32 个线程）在同一条内存指令中访问一段 <strong>地址连续</strong> 的内存区域时，内存控制器会将这些请求合并为最少次数的 32 字节（或 128 字节缓存行）突发传输（DRAM Burst），单次访存事务即可服务多个线程，总线利用率接近 100%。</li>
+<li><strong>非合并访存</strong>（Uncoalesced Access，慢）：如果同一 Warp 内相邻线程访问的地址相距 32 字节及以上（例如跨列访问矩阵），即使每个线程只取 4 字节，硬件仍必须为不同扇区发起多次独立的 32 字节事务——两个线程相隔 32 字节就需要两次独立加载，大量读入总线的数据被直接丢弃，有效带宽暴跌至 $1/8$（甚至按 128 B 缓存行衡量跌至 $1/32$）。</li>
+</ul>
+<h3 id="2-经典实战矩阵转置matrix-transpose的三步演进">2. 经典实战：矩阵转置（Matrix Transpose）的三步演进</h3>
+<p>以 $m \times m$ 方阵转置 $C = A^T$（即 $C[j, i] = A[i, j]$）为例，行主序下标映射宏定义为：</p>
+<pre><code class="hljs">/* macro to index a 1D memory array with 2D indices in row-major order */
+/* ld is the leading dimension, i.e. the number of columns in the matrix */
+#define INDX( row, col, ld ) ( ( (row) * (ld) ) + (col) )
+</code></pre>
+<p>对于二维网格中的任意线程 <code>(blockIdx.x, blockIdx.y, threadIdx.x, threadIdx.y)</code>：</p>
+<ul>
+<li><strong>当前行号</strong>（上方已有行数）：$\text{myRow} = \text{blockDim.y} \cdot \text{blockIdx.y} + \text{threadIdx.y}$</li>
+<li><strong>当前列号</strong>（左侧已有列数）：$\text{myCol} = \text{blockDim.x} \cdot \text{blockIdx.x} + \text{threadIdx.x}$</li>
+<li><strong>原矩阵一维位置</strong>：$\text{myRow} \times m + \text{myCol}$</li>
+<li><strong>转置矩阵一维位置</strong>：$\text{myCol} \times m + \text{myRow}$</li>
+</ul>
+<h4>版本 1：朴素转置（读合并，写非合并）</h4>
+<pre><code class="hljs">__global__ void naive_cuda_transpose(int m, float *a, float *c) {
+    int myCol = blockDim.x * blockIdx.x + threadIdx.x;
+    int myRow = blockDim.y * blockIdx.y + threadIdx.y;
+    if (myRow &lt; m &amp;&amp; myCol &lt; m) {
+        c[INDX(myCol, myRow, m)] = a[INDX(myRow, myCol, m)];
+    } /* end if */
+    return;
+}
+</code></pre>
+<p><strong>访存诊断</strong>：CUDA 将线程块内线性 ID 映射为 <code>tid = threadIdx.y * blockDim.x + threadIdx.x</code>，因此同一 Warp 内相邻线程的 <code>threadIdx.x</code> 连续递增而 <code>threadIdx.y</code> 保持不变：</p>
+<ul>
+<li><strong>读取 <code>a[myRow * m + myCol]</code></strong>：相邻线程访问地址步长为 $1$（4 字节），<strong>合并访存</strong>。</li>
+<li><strong>写入 <code>c[myCol * m + myRow]</code></strong>：相邻线程的 <code>myCol</code> 递增 1，导致写入地址步长为 $m$（$4m$ 字节），<strong>严重非合并访存</strong>。</li>
+</ul>
+<h4>版本 2：共享内存中转（全局读写全合并，但存在 Bank 冲突）</h4>
+<p>消除写非合并的关键思路是 <strong>将转置动作留在片上共享内存完成</strong>：先让线程块以合并方式将 $A$ 的子块读入共享内存，同步后重新映射线程坐标，再以合并方式写出到 $C$ 的转置子块位置。</p>
+<pre><code class="hljs">__global__ void smem_cuda_transpose(int m, float *a, float *c) {
+    __shared__ float smemArray[THREADS_PER_BLOCK_X][THREADS_PER_BLOCK_Y];
+    const int tileCol = blockDim.x * blockIdx.x;
+    const int tileRow = blockDim.y * blockIdx.y;
+
+    // 1. 全局读合并；共享内存按列写入 -&gt; 存在 Bank 冲突！
+    smemArray[threadIdx.x][threadIdx.y] =
+        a[INDX(tileRow + threadIdx.y, tileCol + threadIdx.x, m)];
+    __syncthreads();
+
+    // 2. 共享内存按行读取（无冲突）；全局写合并
+    c[INDX(tileCol + threadIdx.y, tileRow + threadIdx.x, m)] =
+        smemArray[threadIdx.y][threadIdx.x];
+    return;
+}
+</code></pre>
+<details class="details-box"><summary>展开证明：为什么版本 2 同时保证数学转置正确性与全局读写全合并？</summary><div class="details-body"><p>记 $tx = \text{threadIdx.x}$，$ty = \text{threadIdx.y}$，线程块左上角坐标为 $(R, K) = (\text{tileRow}, \text{tileCol})$：</p>
+<ol>
+<li><strong>写入共享内存</strong>：线程 $(tx, ty)$ 执行
+\[
+   \text{smemArray}[tx][ty] \leftarrow A[R + ty,\; K + tx]
+   \]
+注意在此步中，$a$ 的列坐标是 $K + tx$，随 $tx$ 连续变化（步长 1），故 <strong>全局读合并</strong>。</li>
+<li><strong>从共享内存写出到 $C$</strong>：<code>__syncthreads()</code> 后，线程 $(tx, ty)$ 执行
+\[
+   C[K + ty,\; R + tx] \leftarrow \text{smemArray}[ty][tx]
+   \]
+把第一步的赋值关系中变量名 $(tx, ty)$ 对调代入右边，立得：
+\[
+   \text{smemArray}[ty][tx] = A[R + tx,\; K + ty]
+   \]
+因此：
+\[
+   C[K + ty,\; R + tx] = A[R + tx,\; K + ty]
+   \]
+令行号 $r' = K + ty$、列号 $c' = R + tx$，即精确满足 $C[r', c'] = A[c', r']$，完整实现了转置！同时 $c$ 的列坐标为 $R + tx$，随 $tx$ 步长为 1，故 <strong>全局写同样完全合并</strong>。</li>
+</ol>
+</div></details>
+<h4>3. 共享内存 Bank 冲突机制与 <code>+1</code> 填充（Padding）解法</h4>
+<p>片上 Shared Memory 并非一整块单端口存储，而是由 <strong>32 个独立的存储体（Bank）</strong> 并行组成，每个 Bank 的宽度为 <strong>4 字节（32 bits）</strong>，连续的 32-bit 字按轮询方式依次映射到 Bank $0, 1, \dots, 31$：</p>
+<p>\[
+\text{BankID}(\text{word\_index}) = \text{word\_index} \bmod 32
+\]</p>
+<ul>
+<li><strong>无冲突（No Bank Conflict）</strong>：一个 Warp 的 32 个线程访问 32 个互不相同的 Bank（或访问同一个 Bank 中的 <strong>完全同一地址</strong>，触发硬件广播），所有请求在单周期并行完成。</li>
+<li><strong>Bank 冲突（Bank Conflict）</strong>：若同一 Warp 中有 $k$ 个线程同时访问 <strong>同一个 Bank 里的不同地址</strong>，硬件被迫将这 $k$ 次访问串行化为 $k$ 个事务，共享内存吞吐降至 $1/k$。</li>
+</ul>
+<p>假设块维度为常见的 $32 \times 32$（<code>THREADS_PER_BLOCK_X = THREADS_PER_BLOCK_Y = 32</code>），审查版本 2 中两次共享内存访问的 Bank 映射：</p>
+<div class="compare-grid">
+  <div class="compare-card">
+    <h4>写入 smemArray[tx][ty]：32-way 冲突</h4>
+    <p>展平字索引 $k = 32 \cdot tx + ty$。由于 $32 \equiv 0 \pmod{32}$，有：</p>
+    <p>\(k \bmod 32 = ty\)</p>
+    <p>同一 Warp 内 $ty$ 固定、$tx \in \{0,\dots,31\}$，32 个线程全部撞向 <strong>同一个 Bank</strong> <code>ty</code> 的 32 个不同地址，触发最严重的 <strong>32-way Bank 冲突</strong>。</p>
+  </div>
+  <div class="compare-card">
+    <h4>读取 smemArray[ty][tx]：零冲突</h4>
+    <p>展平字索引 $k = 32 \cdot ty + tx$，取模得：</p>
+    <p>\(k \bmod 32 = tx\)</p>
+    <p>随 $tx$ 遍历 $0\dots 31$，32 个线程精确一对一命中 32 个不同 Bank，<strong>无 Bank 冲突</strong>。</p>
+  </div>
+</div>
+<h4>版本 3：列宽 <code>+1</code> 填充（全局全合并 + 零 Bank 冲突）</h4>
+<p>只需将共享内存声明的第二维增加 1 个冗余列（Padding）：</p>
+<pre><code class="hljs">__global__ void smem_cuda_transpose(int m, float *a, float *c) {
+    // 关键改动：第二维 +1 填充，打破 32 的倍数字节对齐
+    __shared__ float smemArray[THREADS_PER_BLOCK_X][THREADS_PER_BLOCK_Y + 1];
+    const int tileCol = blockDim.x * blockIdx.x;
+    const int tileRow = blockDim.y * blockIdx.y;
+
+    // 全局读合并 + 共享内存无 Bank 冲突
+    smemArray[threadIdx.x][threadIdx.y] =
+        a[INDX(tileRow + threadIdx.y, tileCol + threadIdx.x, m)];
+    __syncthreads();
+
+    // 共享内存无 Bank 冲突 + 全局写合并
+    c[INDX(tileCol + threadIdx.y, tileRow + threadIdx.x, m)] =
+        smemArray[threadIdx.y][threadIdx.x];
+    return;
+}
+</code></pre>
+<div class="formula-card">
+<div class="box-label">数论证明 · 为什么 +1 填充能彻底消除 Bank 冲突？</div>
+<p>声明 <code>smemArray[32][33]</code> 后，每行跨度（Stride）由 $32$ 变为 $33$：</p>
+<ol>
+<li>
+<p><strong>按列写入 <code>smemArray[tx][ty]</code></strong>：
+\[
+   \text{BankID} = (33 \cdot tx + ty) \bmod 32 = \bigl((32 + 1)\cdot tx + ty\bigr) \bmod 32 = (tx + ty) \bmod 32
+   \]
+由于 $\gcd(33, 32) = 1$，当 $ty$ 固定、$tx$ 遍历 $\{0, 1, \dots, 31\}$ 时，$(tx + ty) \bmod 32$ 构成 $\{0, 1, \dots, 31\}$ 上的 <strong>双射（一一映射）</strong>——32 个线程访问 32 个互不相同的 Bank，<strong>零冲突</strong>。</p>
+</li>
+<li>
+<p><strong>按行读取 <code>smemArray[ty][tx]</code></strong>：
+\[
+   \text{BankID} = (33 \cdot ty + tx) \bmod 32 = (ty + tx) \bmod 32
+   \]
+同样随 $tx$ 遍历全部 32 个不同 Bank，<strong>零冲突</strong>。仅多付出 $32 \times 4 = 128\text{ B}$（约 3.1%）的片上共享内存，即彻底消除了 32 倍的串行惩罚。</p>
+</li>
+</ol>
+</div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">矩阵转置版本</th>
+<th style="text-align:left">全局内存读</th>
+<th style="text-align:left">全局内存写</th>
+<th style="text-align:left">共享内存写</th>
+<th style="text-align:left">共享内存读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">版本 1：<code>naive_cuda_transpose</code></td>
+<td style="text-align:left">合并</td>
+<td style="text-align:left"><strong>非合并</strong>（步长 $m$）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left">版本 2：<code>smem[32][32]</code></td>
+<td style="text-align:left">合并</td>
+<td style="text-align:left">合并</td>
+<td style="text-align:left"><strong>32-way Bank 冲突</strong></td>
+<td style="text-align:left">无冲突</td>
+</tr>
+<tr>
+<td style="text-align:left">版本 3：<code>smem[32][33]</code>（+1 填充）</td>
+<td style="text-align:left"><strong>合并</strong></td>
+<td style="text-align:left"><strong>合并</strong></td>
+<td style="text-align:left"><strong>无冲突</strong></td>
+<td style="text-align:left"><strong>无冲突</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="五核心加速技术三稀疏矩阵压缩csr与-gpu-spmv">五、核心加速技术三：稀疏矩阵压缩（CSR）与 GPU SpMV</h2>
+<p>当矩阵中绝大多数元素为零（如剪枝权重、图邻接矩阵、块稀疏注意力掩码）时，采用稠密格式存储和计算会浪费大量显存带宽与算力。压缩稀疏行（Compressed Sparse Row，<strong>CSR</strong>）是最标准的稀疏矩阵表示格式。</p>
+<h3 id="1-csr-压缩稀疏行表示法">1. CSR 压缩稀疏行表示法</h3>
+<p>对于一个 $m \times n$、包含 $\text{nnz}$ 个非零元素的稀疏矩阵 $A$，CSR 仅使用三个一维数组即可无损重构矩阵：</p>
+<ul>
+<li><strong><code>data</code>（长度 $\text{nnz}$）</strong>：按行主序连续存储所有非零元素的值。</li>
+<li><strong><code>col_index</code>（长度 $\text{nnz}$）</strong>：与 <code>data</code> 一一对应，记录每个非零元素所在的列索引。</li>
+<li><strong><code>row_ptr</code>（长度 $m + 1$）</strong>：<code>row_ptr[r]</code> 指向第 $r$ 行第一个非零元素在 <code>data</code> 中的起始偏移，<code>row_ptr[r + 1]</code> 为结束位置（左闭右开区间 <code>[row_ptr[r], row_ptr[r+1])</code>），其中 <code>row_ptr[0] = 0</code> 且 <code>row_ptr[m] = nnz</code>。</li>
+</ul>
+<details class="details-box"><summary>展开示例：4×4 稀疏矩阵的 CSR 编码与压缩率推导</summary><div class="details-body"><p>考虑如下 $4 \times 4$ 稀疏矩阵（共 $\text{nnz} = 7$ 个非零元素）：
+\[
+A = \begin{pmatrix}
+1 & 0 & 7 & 0 \\
+0 & 2 & 0 & 0 \\
+5 & 0 & 3 & 9 \\
+0 & 0 & 0 & 4
+\end{pmatrix}
+\]</p>
+<p>对应的 CSR 三个数组为：</p>
+<ul>
+<li><code>data</code>      $= [1,\; 7,\; 2,\; 5,\; 3,\; 9,\; 4]$</li>
+<li><code>col_index</code> $= [0,\; 2,\; 1,\; 0,\; 2,\; 3,\; 3]$</li>
+<li><code>row_ptr</code>   $= [0,\; 2,\; 3,\; 6,\; 7]$</li>
+</ul>
+<p><strong>存储节省条件</strong>（假设 <code>float</code> 与 <code>int</code> 均为 4 字节）：</p>
+<ul>
+<li>稠密存储：$4mn$ 字节。</li>
+<li>CSR 存储：$4 \cdot \text{nnz} + 4 \cdot \text{nnz} + 4(m + 1) = 8\,\text{nnz} + 4(m + 1)$ 字节。</li>
+<li>当 $\text{nnz} / (mn) < 0.5 - \dfrac{m+1}{2mn} \approx 50\%$（即零元素比例超过 50%）时，CSR 即可严格节省显存空间。</li>
+</ul>
+</div></details>
+<h3 id="2-稀疏矩阵-向量乘法spmv从-cpu-串行到-cuda-并行">2. 稀疏矩阵-向量乘法（SpMV）：从 CPU 串行到 CUDA 并行</h3>
+<p>计算 $y \leftarrow y + A x$ 时，CPU 串行版本遍历每一行，并在 <code>[row_start, row_end)</code> 区间内完成稀疏点积：</p>
+<pre><code class="hljs language-c"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> row = <span class="hljs-number">0</span>; row &lt; n; row++) {
+    <span class="hljs-type">float</span> dot = <span class="hljs-number">0</span>;
+    <span class="hljs-type">int</span> row_start = row_ptr[row];
+    <span class="hljs-type">int</span> row_end = row_ptr[row + <span class="hljs-number">1</span>];
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> el = row_start; el &lt; row_end; el++) {
+        dot += x[col_index[el]] * data[el];
+    }
+    y[row] += dot;
+}
+</code></pre>
+<p>将外层行循环映射到 GPU 线程（<strong>CSR-Scalar</strong> 策略：每个线程负责计算输出向量 $y$ 的一个分量），即可得到基础的 CUDA SpMV 核函数：</p>
+<pre><code class="hljs">__global__ void SpMVCSRKernel(float *data, int *col_index, int *row_ptr,
+                              float *x, float *y, int num_rows) {
+    int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row &lt; num_rows) {
+        float dot = 0;
+        int row_start = row_ptr[row];
+        int row_end = row_ptr[row + 1];
+        for (int elem = row_start; elem &lt; row_end; elem++) {
+            dot += x[col_index[elem]] * data[elem];
+        }
+        y[row] += dot;
+    }
+}
+</code></pre>
+<h3 id="3-csr-scalar-gpu-核函数的三大性能瓶颈">3. CSR-Scalar GPU 核函数的三大性能瓶颈</h3>
+<p>相比规则的稠密分块矩阵乘，直接逐行分配单线程的 <code>SpMVCSRKernel</code> 在硬件层面面临三个固有挑战：</p>
+<ol>
+<li><strong>极低的计算访存比（严格 Memory-Bound）</strong>：每处理一个非零元素仅执行 2 次 FLOPs（1 乘 + 1 加），却需从显存读取 <code>data[elem]</code>（4 B）、<code>col_index[elem]</code>（4 B）以及间接寻址的 <code>x[col_index[elem]]</code>（缓存未命中时 4 B）。即便 <code>x</code> 完全命中缓存，其算术强度上限也仅 $2 / 8 = 0.25\text{ FLOP/B}$；若 <code>x</code> 发生缓存缺失则进一步跌至 $2 / 12 \approx 0.167\text{ FLOP/B}$。</li>
+<li><strong>全局访存非合并</strong>：同一 Warp 中的相邻线程处理不同行，它们在第 <code>elem</code> 步读取的 <code>data[elem]</code> 与 <code>col_index[elem]</code> 在内存中相隔整行的非零元数量，无法合并成连续的 DRAM Burst 事务。</li>
+<li><strong>Warp 分化与负载不均（Warp Divergence）</strong>：若矩阵各行非零元素数量差异悬殊（例如图计算中的幂律分布），同一 Warp 内行长较短的线程完成循环后只能空等最长行执行完毕，SM 计算槽位严重空转。</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">工程进阶方向 · 生产级 SpMV 如何破解上述瓶颈？</div>
+<p>在 cuSPARSE 等工业库中，通常采用三类改进：</p>
+<ul>
+<li><strong>CSR-Vector</strong>：不再是 1 个线程算 1 行，而是分配整组 Warp（或 Sub-Warp）协同扫描同一行的连续 <code>data</code>/<code>col_index</code>，恢复合并访存后通过 Warp Shuffle 归约求和。</li>
+<li><strong>ELLPACK / Hybrid（ELL+COO）与 2:4 结构化稀疏</strong>：通过补齐或分离极长离群行来消除分支分化；现代 NVIDIA GPU（Ampere/Hopper）的 Tensor Core 还提供硬件级 2:4 半结构化稀疏加速。</li>
+<li><strong>Merge-based SpMV</strong>：沿行偏移与非零元总数构建二维合并路径，确保每个线程承担严格相等的工作量，彻底消除长尾行引起的负载不均。</li>
+</ul>
+</div>
+<hr>
+<h2 id="六核心加速技术四cublas-生产级线性代数库">六、核心加速技术四：cuBLAS 生产级线性代数库</h2>
+<p>手写共享内存分块虽然能将性能大幅提升，但要榨干现代 GPU 的 Tensor Core、异步拷贝（<code>cp.async</code> / TMA）、双缓冲流水线与寄存器级指令排布，维护成本极高。在绝大多数深度学习框架与大模型系统中，通用矩阵乘法（GEMM）直接委托给 NVIDIA 官方的 <strong>cuBLAS</strong>（CUDA Basic Linear Algebra Subroutine library）——一个专注向量、矩阵-向量与矩阵-矩阵运算的轻量级高性能库。</p>
+<h3 id="1-上下文生命周期管理">1. 上下文生命周期管理</h3>
+<p>调用任何 cuBLAS 计算 API 之前必须创建句柄，结束后必须显式销毁以释放设备端关联资源：</p>
+<pre><code class="hljs language-c"><span class="hljs-comment">// 调用计算接口前必须初始化句柄</span>
+cublasStatus_t <span class="hljs-title function_">cublasCreate</span><span class="hljs-params">(cublasHandle_t *handle)</span>;
+
+<span class="hljs-comment">// 使用完毕后必须销毁句柄</span>
+cublasStatus_t <span class="hljs-title function_">cublasDestroy</span><span class="hljs-params">(cublasHandle_t handle)</span>;
+</code></pre>
+<h3 id="2-三大核心计算级别与-api-签名">2. 三大核心计算级别与 API 签名</h3>
+<p>BLAS 接口按计算复杂度与算术强度分为三个层级（前缀 <code>S</code> 表示单精度 <code>float</code>，<code>D</code> 为 <code>double</code>，<code>H</code> 为 <code>FP16</code>）：</p>
+<h4>Level 1 · 向量点积（$O(n)$ 计算，$O(n)$ 访存）</h4>
+<p>计算两个单精度向量的内积 $\text{result} = \sum_{i=0}^{n-1} x[i \cdot \text{incx}] \cdot y[i \cdot \text{incy}]$：</p>
+<pre><code class="hljs language-c">cublasStatus_t <span class="hljs-title function_">cublasSdot</span><span class="hljs-params">(
+    cublasHandle_t handle, <span class="hljs-type">int</span> n,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *x, <span class="hljs-type">int</span> incx,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *y, <span class="hljs-type">int</span> incy,
+    <span class="hljs-type">float</span> *result
+)</span>;
+</code></pre>
+<h4>Level 2 · 矩阵-向量乘加 GEMV（$O(mn)$ 计算，$O(mn)$ 访存）</h4>
+<p>计算 $y = \alpha\,\text{op}(A)\,x + \beta\,y$（与大模型 Decode 阶段 Batch Size = 1 的权重矩阵乘高度对应）：</p>
+<pre><code class="hljs language-c">cublasStatus_t <span class="hljs-title function_">cublasSgemv</span><span class="hljs-params">(
+    cublasHandle_t handle,
+    cublasOperation_t trans,
+    <span class="hljs-type">int</span> m, <span class="hljs-type">int</span> n,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *alpha,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *A, <span class="hljs-type">int</span> lda,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *x, <span class="hljs-type">int</span> incx,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *beta,
+    <span class="hljs-type">float</span> *y, <span class="hljs-type">int</span> incy
+)</span>;
+</code></pre>
+<h4>Level 3 · 矩阵-矩阵乘加 GEMM（$O(mnk)$ 计算，$O(mk + kn + mn)$ 访存）</h4>
+<p>计算 $C = \alpha\,\text{op}(A)\,\text{op}(B) + \beta\,C$（大模型 Prefill 与训练的核心算子，具备高算术强度）：</p>
+<pre><code class="hljs language-c">cublasStatus_t <span class="hljs-title function_">cublasSgemm</span><span class="hljs-params">(
+    cublasHandle_t handle,
+    cublasOperation_t transa,
+    cublasOperation_t transb,
+    <span class="hljs-type">int</span> m, <span class="hljs-type">int</span> n, <span class="hljs-type">int</span> k,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *alpha,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *A, <span class="hljs-type">int</span> lda,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *B, <span class="hljs-type">int</span> ldb,
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> *beta,
+    <span class="hljs-type">float</span> *C, <span class="hljs-type">int</span> ldc
+)</span>;
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">BLAS 层级</th>
+<th style="text-align:left">代表 API</th>
+<th style="text-align:left">运算公式</th>
+<th style="text-align:left">计算量 / 访存量阶数</th>
+<th style="text-align:left">典型瓶颈特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Level 1</td>
+<td style="text-align:left"><code>cublasSdot</code></td>
+<td style="text-align:left">$r = x^T y$</td>
+<td style="text-align:left">$O(n) / O(n)$</td>
+<td style="text-align:left">极度 Memory-Bound</td>
+</tr>
+<tr>
+<td style="text-align:left">Level 2</td>
+<td style="text-align:left"><code>cublasSgemv</code></td>
+<td style="text-align:left">$y = \alpha A x + \beta y$</td>
+<td style="text-align:left">$O(mn) / O(mn)$</td>
+<td style="text-align:left">Memory-Bound（如 $B=1$ 自回归解码）</td>
+</tr>
+<tr>
+<td style="text-align:left">Level 3</td>
+<td style="text-align:left"><code>cublasSgemm</code></td>
+<td style="text-align:left">$C = \alpha A B + \beta C$</td>
+<td style="text-align:left">$O(mnk) / O(mk + kn + mn)$</td>
+<td style="text-align:left">Compute-Bound（当 $m,n,k$ 足够大时）</td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>工程避坑：在 C/C++ 行主序内存中无拷贝调用列主序 cuBLAS GEMM</summary><div class="details-body"><p>cuBLAS 沿袭 Fortran BLAS 传统，默认所有矩阵按 <strong>列主序</strong>（Column-Major）存储，其中 <code>lda</code>/<code>ldb</code>/<code>ldc</code> 表示矩阵在内存中的主维跨度（Leading Dimension，列主序下即行数）。而 C/C++ 与 PyTorch 张量默认为 <strong>行主序</strong>（Row-Major）。</p>
+<p><strong>数学恒等式（零拷贝技巧）</strong>：一个行主序存储的 $m \times k$ 矩阵 $A_{\text{row}}$，其底层一维内存字节序列与列主序存储的 $k \times m$ 矩阵 $A_{\text{col}}^T$ <strong>完全一致</strong>。因此，若要在行主序下计算 $C_{m \times n} = A_{m \times k} B_{k \times n}$，只需利用矩阵转置律：</p>
+<p>\[
+C^T = (A B)^T = B^T A^T
+\]</p>
+<p>直接以列主序视角调用 <code>cublasSgemm</code> 计算 $C_{\text{col}}^T = B_{\text{col}}^T \cdot A_{\text{col}}^T$：</p>
+<ul>
+<li>交换参数中 $A$ 与 $B$ 的传入顺序（先传 <code>B</code>，后传 <code>A</code>）；</li>
+<li>将维度参数 <code>(m, n, k)</code> 对应传入 <code>(n, m, k)</code>，主维分别传 <code>ldb = n</code>、<code>lda = k</code>、<code>ldc = n</code>；</li>
+<li>运算标志保持 <code>CUBLAS_OP_N, CUBLAS_OP_N</code>。</li>
+</ul>
+<p>最终写入指针 <code>C</code> 的列主序结果 $C^T$，在行主序视角下即为所求的 $C = A B$，全程零转置拷贝开销。</p>
+</div></details>
+<hr>
+<h2 id="七全讲总结与核心参考">七、全讲总结与核心参考</h2>
+<div class="takeaway">
+<p><strong>GPU 加速四支柱速览</strong></p>
+<ol>
+<li><strong>分块计算（Tiling）</strong>：借助片上 Shared Memory 复用输入子块，将矩阵乘法的计算访存比从 $0.25\text{ FLOP/B}$ 提升 $T$ 倍至 $0.25T\text{ FLOP/B}$，但分块规模受限于 SM 的寄存器配额、共享内存容量与线程上限。</li>
+<li><strong>访存并行优化</strong>：通过保证 Warp 内相邻线程访问连续地址触发 32 字节 DRAM Burst <strong>合并访存</strong>；在共享内存转置等场景下，利用 <code>+1</code> 列填充打破 32-Bank 模对齐，消除 <strong>Bank 冲突</strong>。</li>
+<li><strong>稀疏矩阵表示与计算</strong>：采用 <strong>CSR</strong>（<code>data</code>、<code>col_index</code>、<code>row_ptr</code>）压缩存储非零元素并实现 GPU SpMV，同时需关注其低 CGMA、非合并访存与长尾行分化问题。</li>
+<li><strong>cuBLAS 库调用</strong>：优先使用 <code>cublasSdot</code> / <code>cublasSgemv</code> / <code>cublasSgemm</code>（及混合精度 Tensor Core 接口）替代手写通用线性代数核函数，并将工程精力聚焦于框架无法覆盖的算子融合（参见 <a href="../lec08-transformer-acc/">Lecture 08 · Transformer GPU 加速</a> 与 <a href="../lec19-flashattention/">Lecture 19 · FlashAttention 1–4</a>）。</li>
+</ol>
+</div>
+<h3 id="课程推荐参考资料">课程推荐参考资料</h3>
+<ul>
+<li><strong>核心教材</strong>：<em>Programming Massively Parallel Processors (4th Edition)</em> — 第 5 章（Memory Architecture and Data Locality）与第 6 章（Performance Considerations），<a href="https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu">O'Reilly 教材链接</a>。</li>
+<li><strong>官方文档</strong>：<a href="https://docs.nvidia.com/cuda/cuda-programming-guide">NVIDIA CUDA Programming Guide</a>。</li>
+<li><strong>课堂代码</strong>：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/cuda_acceleration_demo/matmul_tile.cu">tiled matrix multiplication (<code>matmul_tile.cu</code>)</a>。</li>
+</ul>
+<hr>
+<h2 id="八课后工程自测quiz">八、课后工程自测（Quiz）</h2>
+<details class="details-box"><summary>自测题 1：在 H100 上运行朴素 FP32 矩阵乘法，理论最高算力利用率是多少？</summary><div class="details-body"><p><strong>计算过程</strong>：</p>
+<ul>
+<li>朴素矩阵乘法的计算访存比固定为 $\text{CGMA} = 0.25\text{ FLOP/B}$。</li>
+<li>查表知 NVIDIA H100 显存带宽为 $3.35\text{ TB/s} = 3350\text{ GB/s}$，FP32 峰值算力为 $67\text{ TFLOPS} = 67000\text{ GFLOPS}$。</li>
+<li>带宽限制下的最大吞吐量：
+\[
+  P = 3350 \times 0.25 = 837.5\text{ GFLOPS}
+  \]</li>
+<li>占 FP32 峰值算力比例：
+\[
+  \frac{837.5}{67000} \approx \mathbf{1.25\%}
+  \]</li>
+</ul>
+<p><strong>结论</strong>：H100 的峰值算力相比 A100 翻了 3.4 倍，但朴素矩阵乘法的利用率反而从 2.48% 进一步跌至 1.25%，印证了算力-带宽剪刀差持续扩大的趋势。</p>
+</div></details>
+<details class="details-box"><summary>自测题 2：如果将分块矩阵乘法中 <code>TILE_WIDTH</code> 改为 64，会发生什么问题？</summary><div class="details-body"><p>从两个硬件硬约束审查：</p>
+<ol>
+<li><strong>每块最大线程数超限</strong>：若仍保持每线程计算 1 个输出元素，则需要 $64 \times 64 = 4096$ 个线程/块，远超 CUDA 架构单线程块最大 <strong>1,024 线程</strong> 的硬限制，核函数启动（Kernel Launch）将直接报错失败。</li>
+<li><strong>共享内存开销翻 4 倍</strong>：<code>As</code> 与 <code>Bs</code> 各自需要 $64 \times 64 \times 4 = 16\text{ KB}$，单块合计 $32\text{ KB}$。</li>
+</ol>
+<p>因此，要实现 64×64 乃至 128×128 的大 Tile，必须采用 <strong>线程粗化</strong>（例如用 $16 \times 16 = 256$ 个线程，每个线程在寄存器中负责计算 $4 \times 4$ 或 $8 \times 8$ 的输出微子块），而非简单扩大 <code>dimBlock</code>。</p>
+</div></details>
+<details class="details-box"><summary>自测题 3：在 32×32 共享内存转置中，若将列宽改为 +2 填充（smemArray[32][34]），能否完全消除 Bank 冲突？</summary><div class="details-body"><p><strong>不能完全消除，仍存在 2-way Bank 冲突。</strong></p>
+<p><strong>数论验证</strong>：列宽为 $34$ 时，写入 <code>smemArray[tx][ty]</code> 的 Bank 映射为：
+\[
+\text{BankID} = (34 \cdot tx + ty) \bmod 32 = (2 \cdot tx + ty) \bmod 32
+\]
+因为 $\gcd(34, 32) = 2 \neq 1$，当 $tx$ 与 $tx + 16$ 取值不同时：
+\[
+2(tx + 16) + ty = 2tx + ty + 32 \equiv 2tx + ty \pmod{32}
+\]
+线程 $tx$ 与线程 $tx + 16$ 必然撞向同一个 Bank（不同地址），产生 <strong>2-way Bank 冲突</strong>。只有当填充后的跨度 $S$ 满足 <strong>$\gcd(S, 32) = 1$</strong>（即 $S$ 为奇数，最小开销为 $+1$）时，才能彻底消除冲突。</p>
+</div></details>
+<details class="details-box"><summary>自测题 4：为什么 MatMulTiledKernel 的内层循环里 <code>As[threadIdx.y][k]</code> 不会产生共享内存 Bank 冲突？</summary><div class="details-body"><p>在计算阶段 <code>for (int k = 0; k &lt; TILE_WIDTH; ++k)</code> 的固定迭代 <code>k</code> 中：</p>
+<ul>
+<li><strong><code>As[threadIdx.y][k]</code></strong>：同一个 Warp 内的 32 个线程具有 <strong>完全相同的 <code>threadIdx.y</code> 和 <code>k</code></strong>，它们读取的是同一个 Bank 中的 <strong>完全相同的内存地址</strong>。GPU 共享内存硬件对此执行 <strong>广播</strong>（Broadcast），单周期内同时分发给全部 32 个线程，<strong>无 Bank 冲突</strong>。</li>
+<li><strong><code>Bs[k][threadIdx.x]</code></strong>：<code>k</code> 固定而 <code>threadIdx.x</code> 遍历 $0 \dots 31$，32 个线程访问连续的 32 个不同 Bank，同样 <strong>无 Bank 冲突</strong>。</li>
+</ul>
+<p>因此，与需要转置按列读写的矩阵转置不同，分块矩阵乘法即使不对 <code>As</code>/<code>Bs</code> 做 <code>+1</code> 填充，内层乘加循环也不存在 Bank 冲突。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec02-gpu-programming/"><span class="pager-dir">← 上一节 (L02)</span><span class="pager-title">L02 · GPU 编程基础</span></a>
+        <a class="pager-card next" href="../lec04-dlframework/"><span class="pager-dir">下一节 (L04) →</span><span class="pager-title">L04 · 深度学习框架与自动微分</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一为什么-gpu-算子常受限于显存带宽">一、为什么 GPU 算子常受限于显存带宽？</a></li><li class="toc-h3"><a href="#1-计算访存比cgma与-roofline-模型">1. 计算访存比（CGMA）与 Roofline 模型</a></li><li class="toc-h3"><a href="#2-案例诊断朴素矩阵乘法naive-matmul">2. 案例诊断：朴素矩阵乘法（Naive MatMul）</a></li><li class="toc-h3"><a href="#3-硬件根源存储层次与指令延迟鸿沟">3. 硬件根源：存储层次与指令延迟鸿沟</a></li><li class="toc-h3"><a href="#4-cuda-设备内存模型与变量声明规范">4. CUDA 设备内存模型与变量声明规范</a></li><li class="toc-h2"><a href="#二核心加速技术一共享内存分块tiling">二、核心加速技术一：共享内存分块（Tiling）</a></li><li class="toc-h3"><a href="#1-分块矩阵乘法的分阶段执行机制">1. 分块矩阵乘法的分阶段执行机制</a></li><li class="toc-h3"><a href="#2-分块矩阵乘法完整-cuda-实现">2. 分块矩阵乘法完整 CUDA 实现</a></li><li class="toc-h3"><a href="#3-分块带来的计算访存比提升推导">3. 分块带来的计算访存比提升推导</a></li><li class="toc-h2"><a href="#三硬件资源限制与占用率权衡memory-restrictions">三、硬件资源限制与占用率权衡（Memory Restrictions）</a></li><li class="toc-h3"><a href="#1-nvidia-a100-与-h100-片上资源对比">1. NVIDIA A100 与 H100 片上资源对比</a></li><li class="toc-h3"><a href="#2-寄存器预算与共享内存预算定量分析">2. 寄存器预算与共享内存预算定量分析</a></li><li class="toc-h2"><a href="#四核心加速技术二访存并行合并访问与-bank-冲突消除">四、核心加速技术二：访存并行、合并访问与 Bank 冲突消除</a></li><li class="toc-h3"><a href="#1-dram-burst-与-warp-合并访存coalesced-memory-access">1. DRAM Burst 与 Warp 合并访存（Coalesced Memory Access）</a></li><li class="toc-h3"><a href="#2-经典实战矩阵转置matrix-transpose的三步演进">2. 经典实战：矩阵转置（Matrix Transpose）的三步演进</a></li><li class="toc-h2"><a href="#五核心加速技术三稀疏矩阵压缩csr与-gpu-spmv">五、核心加速技术三：稀疏矩阵压缩（CSR）与 GPU SpMV</a></li><li class="toc-h3"><a href="#1-csr-压缩稀疏行表示法">1. CSR 压缩稀疏行表示法</a></li><li class="toc-h3"><a href="#2-稀疏矩阵-向量乘法spmv从-cpu-串行到-cuda-并行">2. 稀疏矩阵-向量乘法（SpMV）：从 CPU 串行到 CUDA 并行</a></li><li class="toc-h3"><a href="#3-csr-scalar-gpu-核函数的三大性能瓶颈">3. CSR-Scalar GPU 核函数的三大性能瓶颈</a></li><li class="toc-h2"><a href="#六核心加速技术四cublas-生产级线性代数库">六、核心加速技术四：cuBLAS 生产级线性代数库</a></li><li class="toc-h3"><a href="#1-上下文生命周期管理">1. 上下文生命周期管理</a></li><li class="toc-h3"><a href="#2-三大核心计算级别与-api-签名">2. 三大核心计算级别与 API 签名</a></li><li class="toc-h2"><a href="#七全讲总结与核心参考">七、全讲总结与核心参考</a></li><li class="toc-h3"><a href="#课程推荐参考资料">课程推荐参考资料</a></li><li class="toc-h2"><a href="#八课后工程自测quiz">八、课后工程自测（Quiz）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

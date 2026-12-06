@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 11：Pallas 内核编程与 Splash Attention · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="TPU VMEM/DMA 异步流水线、Mosaic 编译器与块稀疏注意力内核" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec11-pallas-splash-attention/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/" class="active"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L11 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 11：Pallas 内核编程与 Splash Attention</h1>
+        <p class="chapter-subtitle">TPU VMEM/DMA 异步流水线、Mosaic 编译器与块稀疏注意力内核</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec11-pallas-splash-attention/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 超越 XLA 融合与自定义内核动机</div>
+    <p>量化拆解 TPU Ironwood 上 XLA 三核融合的 HBM 内存墙与 VPU 算力塌陷，厘清 Pallas 在训练（Splash / Ring / MoE）与推理（PagedAttention）中的工程定位。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · Pallas 编程模型、3D 分块与手动流水</div>
+    <p>贯穿 HBM / VMEM / SMEM / SEMAPHORE 四级存储、<code>Grid + BlockSpec</code>、1D→2D→3D 矩阵乘演化、Roofline 屋顶线推导、Mosaic→LLO 编译链与异步 DMA 双缓冲。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · TPU 上的 Flash Attention 微架构调优</div>
+    <p>严格推导 Online Softmax 与延迟归一化，借助 Pacchetto LLO Trace 定位寄存器溢出，结合双 256×256 MXU、微块切分与最大 Logit 估计将 MFU 从 33.4% 推至 50.3%。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · Splash Attention 块稀疏注意力全剖析</div>
+    <p>解析 <code>MaskInfo</code> 稀疏映射压缩与 SMEM 预取、Segment ID 联合掩码、<code>bounds_start/end</code> 状态机、Logit Soft Cap、128-lane 向量对齐与五步实战调优。</p>
+  </div>
+</div>
+<p>本讲由 Google CoreML Frameworks 团队的 <strong>Srinath Mandalapu</strong> 主讲，紧接 <a href="../lec10-jax-xla-tpu/">Lecture 10 · JAX、XLA 编译栈与 TPU 架构</a>，继续下探到 TPU 自定义内核层：<strong>Pallas</strong> 编程语言与 <strong>Splash Attention</strong>（Sparse + Flash Attention）。内容聚焦如何绕过通用 HLO 编译器的抽象天花板，直接编排 TPU 的片上存储层次、异步 DMA 流水线与块稀疏注意力执行。相关 GPU 侧对照见 <a href="../lec19-flashattention/">Lecture 19 · FlashAttention 1–4</a> 与 <a href="../lec20-pagedattention/">Lecture 20 · PagedAttention / vLLM</a>，TPU 端到端推理优化见 <a href="../lec22-tpu-inference1/">Lecture 22</a> 与 <a href="../lec23-tpu-inference2/">Lecture 23</a>。</p>
+<hr>
+<h2 id="一超越-xla-自动融合为什么需要自定义-pallas-内核">一、超越 XLA 自动融合：为什么需要自定义 Pallas 内核？</h2>
+<h3 id="11-标准注意力机制与-xla-三核融合的实测剖析">1.1 标准注意力机制与 XLA 三核融合的实测剖析</h3>
+<p>标准缩放点积注意力定义为：</p>
+<p>\[O = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right) V\]</p>
+<p>在自回归解码器中，还需在 Softmax 之前施加 <strong>因果掩码</strong>（Causal Mask）：若查询位置 $i$ 与键位置 $j$ 满足 $\text{mask}[i, j] = 0$（即 $j > i$，未来 token），则将对应相似度置为 $(QK^\top)[i, j] = -\infty$；训练期还会对 Softmax 概率施加 Dropout 正则化：</p>
+<p>\[O = \text{dropout}\!\left(\text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right),\, p\right) V\]</p>
+<p>在 <strong>TPU Ironwood</strong> 上，单个 TensorCore 的关键硬件规格如下（换算采用 $1\text{ GiB} = 2^{30}\text{ B} \approx 1.07374\text{ GB}$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件指标（TPU Ironwood 单 TensorCore）</th>
+<th style="text-align:left">峰值数值</th>
+<th style="text-align:left">工程含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>峰值算力</strong>（Peak FLOP Rate）</td>
+<td style="text-align:left"><strong>1028.75 TFLOP/s</strong></td>
+<td style="text-align:left">由双 $256 \times 256$ MXU 脉动阵列主导</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HBM 峰值带宽</strong>（Peak HBM BW）</td>
+<td style="text-align:left"><strong>3433 GiB/s</strong>（$\approx 3685.5\text{ GB/s}$）</td>
+<td style="text-align:left">片外高带宽显存，容量大（$10\text{–}100\text{ GiB}$）但带宽受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>VMEM 读取带宽</strong>（Peak VMEM Read BW）</td>
+<td style="text-align:left"><strong>27180 GiB/s</strong>（$\approx 29.18\text{ TB/s}$）</td>
+<td style="text-align:left">约为 HBM 带宽的 <strong>7.9 倍</strong>，直接紧邻向量/矩阵单元</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>VMEM 写入带宽</strong>（Peak VMEM Write BW）</td>
+<td style="text-align:left"><strong>19932 GiB/s</strong>（$\approx 21.40\text{ TB/s}$）</td>
+<td style="text-align:left">片上 SRAM，容量仅约 $0.1\text{ GiB}$ 级（单核局部常限 $32\text{ MiB}$ 级）</td>
+</tr>
+</tbody>
+</table></div>
+<p>当我们使用标准 <code>jax.jit</code> 编译一个较小规模的注意力计算（$Q, K, V \in \mathbb{R}^{1024 \times 512}$，$\text{Mask} \in \{0,1\}^{1024 \times 1024}$）时，XLA 会自动将其融合为 <strong>三个独立的融合核</strong>（Fusion）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:left">Fusion 1：Logit 与最大值<br><code>%fused_computation.7</code></th>
+<th style="text-align:left">Fusion 2：Softmax 分母<br><code>%fused_computation.3</code></th>
+<th style="text-align:left">Fusion 3：注意力输出<br><code>%fused_computation</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心计算任务</strong></td>
+<td style="text-align:left">$Q \times K^\top$、施加 Mask、行最大值 Row-Max</td>
+<td style="text-align:left">$e^{x - \max}$（硬件原生 base-2 指数）与行求和 Row-Sum</td>
+<td style="text-align:left">重算 $e^{x-\max}$、除以分母得 $P$、执行 $P \times V$ 投影</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>主要输入</strong></td>
+<td style="text-align:left">$Q\,[1024, 512]$、$K\,[1024, 512]$、$\text{Mask}\,[1024, 1024]$</td>
+<td style="text-align:left">Masked Logits $[1024, 1024]$、Max Logits $[1024]$</td>
+<td style="text-align:left">$V\,[1024, 512]$、Masked Logits、Max Logits、Sum</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>主要输出</strong></td>
+<td style="text-align:left">Max Logits $[1024]$、Masked Logits $[1024, 1024]$</td>
+<td style="text-align:left">Sum of Exponentials $[1024]$</td>
+<td style="text-align:left">Context Vector $[1024, 512]$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>计算量（FLOPs）</strong></td>
+<td style="text-align:left">$2 \times 1024 \times 512 \times 1024 \approx 1.074\text{ GFLOPs}$</td>
+<td style="text-align:left">逐元素指数与归约（极少）</td>
+<td style="text-align:left">$2 \times 1024 \times 1024 \times 512 \approx 1.074\text{ GFLOPs}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>平均执行时间</strong></td>
+<td style="text-align:left"><strong>3.04 μs</strong></td>
+<td style="text-align:left"><strong>636.25 ns</strong></td>
+<td style="text-align:left"><strong>2.92 μs</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FLOPs 利用率</strong></td>
+<td style="text-align:left"><strong>34.45%</strong>（354.36 TFLOP/s）</td>
+<td style="text-align:left"><strong>0.32%</strong>（3.29 TFLOP/s）</td>
+<td style="text-align:left"><strong>35.82%</strong>（368.49 TFLOP/s）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HBM 带宽利用率</strong></td>
+<td style="text-align:left">18.74%</td>
+<td style="text-align:left"><strong>0.00%</strong>（完全驻留片上 VMEM）</td>
+<td style="text-align:left">19.49%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>片上 VMEM 读利用率</strong></td>
+<td style="text-align:left">3.55%</td>
+<td style="text-align:left"><strong>22.61%</strong>（$\approx 6.60\text{ TB/s}$）</td>
+<td style="text-align:left">7.39%</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">从这组 Profiler 数据读出 XLA 自动融合的四重局限</div>
+<ol>
+<li><strong>短序列尚可片上驻留，长序列立即撞上 HBM 内存墙</strong>：在 $1024 \times 1024$ 下，Logit 矩阵仅占 $4\text{ MiB}$，XLA 得以在 Fusion 2 中实现 <code>0.00%</code> HBM 访存；但当序列长度扩展至 $4096+$ 并叠加 128 个注意力头后，$O(S^2)$ 矩阵瞬间暴涨至数 GiB，远远超出 VMEM 容量，迫使 Fusion 1/2/3 之间反复读写 HBM。</li>
+<li><strong>向量单元空转拖垮 MXU 利用率</strong>：在 Fusion 2 执行指数与行求和期间，所有计算移交 <strong>向量处理单元</strong>（VPU），此时 <strong>矩阵执行单元</strong>（MXU）完全闲置，FLOPs 利用率暴跌至 <code>0.32%</code>，而片上读带宽飙升至 <code>6.60 TB/s</code>（$27180\text{ GiB/s} \times 1.07374 \times 22.61\% \approx 6.60\text{ TB/s}$）。即便在 Fusion 1 和 Fusion 3 中，MXU 利用率也仅徘徊在 <code>~35%</code>。</li>
+<li><strong>缺少循环级控制，无法自动合成 Online Softmax</strong>：XLA 的通用 HLO 融合无法自动推导出跨分块维护递推统计量的 Online Softmax 算法，只能先物化完整注意力分数再归约。</li>
+<li><strong>Pallas 的破局点 —— 绕过 HLO，经由 LLO 掌握时间调度权</strong>：Pallas 将内核直接下沉为 <code>Pallas Custom Call → MLIR (Mosaic) → LLO</code>，彻底绕过 HLO 的全局重排，防止编译器撤销或打乱工程师手工编排的分块与流水；同时 <strong>用户负责时间流</strong>（Temporal Flow，控制何时搬运与计算），<strong>编译器后端负责空间布局</strong>（Spatial Layout，如硬件原生的 <code>T(8, 128)</code> 物理平铺）。</li>
+</ol>
+</div>
+<h3 id="12-pallas-内核在-llm-训练与推理中的四大核心战场">1.2 Pallas 内核在 LLM 训练与推理中的四大核心战场</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">阶段</th>
+<th style="text-align:left">代表性 Pallas 内核</th>
+<th style="text-align:left">解决的 XLA 痛点与核心机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>LLM 训练</strong></td>
+<td style="text-align:left"><strong>Splash Attention</strong>（融合 + 稀疏）</td>
+<td style="text-align:left">将 $QK^\top \to \text{Mask/Softmax} \to PV$ 融合成单核消除 HBM 往返；利用块级稀疏感知跳过全零掩码与填充区域，提升长上下文吞吐。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLM 训练</strong></td>
+<td style="text-align:left"><strong>Ring Attention</strong>（分布式长上下文）</td>
+<td style="text-align:left">在设备网格间以环形流水传递 KV 分块，突破单节点 TPU HBM 容量上限，支撑超长序列训练。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLM 训练</strong></td>
+<td style="text-align:left"><strong>MoE 优化</strong>（Ragged All-to-All 与 GMM）</td>
+<td style="text-align:left">用不规则全交换（Ragged All-to-All）处理各专家不等长的 token 路由，并用 <strong>分组矩阵乘法</strong>（GMM）单次并行执行多个专家，彻底消除填充浪费与 Token Dropping。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLM 推理</strong></td>
+<td style="text-align:left"><strong>Paged Attention</strong>（分页内存映射）</td>
+<td style="text-align:left">将 KV Cache 划分为固定大小的物理页，允许不规则（ragged）批次的逻辑序列以非连续方式存入全局页池，逼近 100% 显存利用率；由于标准 XLA 无法遍历非连续页表，Pallas 内核手工编排 <strong>指针间接寻址</strong>（Page Indirection），让 TPU 满速加载碎片化页面。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="二pallas-内核编程核心与-tpu-存储执行模型">二、Pallas 内核编程核心与 TPU 存储/执行模型</h2>
+<h3 id="21-tpu-存储层次算术强度与四大-pallas-内存空间">2.1 TPU 存储层次、算术强度与四大 Pallas 内存空间</h3>
+<p>硬件性能的本质取决于 <strong>算术强度</strong>（Arithmetic Intensity, AI）与存储带宽的匹配：</p>
+<p>\[\text{Arithmetic Intensity} = \frac{\text{总浮点运算量（FLOPs）}}{\text{搬运的数据字节数（Bytes）}}\]</p>
+<ul>
+<li><strong>计算受限</strong>（Compute-Bound）：当算子算术强度高于硬件屋顶线拐点时，MXU 满载运行，执行时间由峰值算力决定。</li>
+<li><strong>访存受限</strong>（Memory-Bound）：当算术强度低于拐点时，MXU 大量空转等待数据从内存搬入。</li>
+</ul>
+<p>由于 <strong>VMEM</strong> 的带宽接近 HBM 的 8 倍，哪怕是算术强度仅 <code>10–20 FLOPs/Byte</code> 的访存密集算子，只要工作集能常驻 VMEM，就足以打满峰值 FLOPs。代价在于 VMEM 容量极小（约 $0.1\text{ GiB}$ 级，相比 HBM 的 $10\text{–}100\text{ GiB}$ 小三个数量级）。Pallas 通过四个显式内存空间枚举暴露 TPU 的完整片上层次：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Pallas 枚举</th>
+<th style="text-align:left">对应 TPU 物理内存空间</th>
+<th style="text-align:left">职责与适用数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>pltpu.MemorySpace.HBM</code></td>
+<td style="text-align:left">HBM（默认，或由编译器回退至 VMEM）</td>
+<td style="text-align:left">大容量片外显存，存放全局输入/输出张量与大权重矩阵</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>pltpu.MemorySpace.VMEM</code></td>
+<td style="text-align:left">向量内存（Vector Memory）</td>
+<td style="text-align:left">紧邻 VPU/MXU 的高速片上 SRAM，用于存放当前正在计算的矩阵/向量分块及局部累加器</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>pltpu.MemorySpace.SMEM</code></td>
+<td style="text-align:left">标量内存（Scalar Memory）</td>
+<td style="text-align:left">紧邻标量处理单元（Scalar Unit）的高速 SRAM，存放循环索引、双缓冲下标、稀疏元数据表等小标量与控制流数据</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>pltpu.MemorySpace.SEMAPHORE</code></td>
+<td style="text-align:left">信号量内存（Semaphore Memory）</td>
+<td style="text-align:left">极小的专用 SRAM 区域，用于 DMA 异步传输完成信号以及跨核心同步与加锁</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-从朴素内核到-vmem-oom再到异步流水线-api">2.2 从朴素内核到 VMEM OOM，再到异步流水线 API</h3>
+<p>Pallas 提供 Pythonic 数组抽象：编写单个核函数，操作的是已搬入 VMEM 的引用（<code>Ref</code>），再经由 <code>pl.pallas_call</code> 统一调度。先看最简单的矩阵加法内核：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+<span class="hljs-keyword">from</span> jax.experimental <span class="hljs-keyword">import</span> pallas <span class="hljs-keyword">as</span> pl
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_matrices_kernel</span>(<span class="hljs-params">x_vmem_ref, y_vmem_ref, z_vmem_ref</span>):
+  <span class="hljs-comment"># 从 VMEM 加载分块到向量寄存器（VREGs）</span>
+  x_regs = x_vmem_ref[:, :]
+  y_regs = y_vmem_ref[:, :]
+  <span class="hljs-comment"># 在 VPU 上执行向量加法</span>
+  z_regs = x_regs + y_regs
+  <span class="hljs-comment"># 将结果从寄存器写回 VMEM</span>
+  z_vmem_ref[:, :] = z_regs
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_matrices</span>(<span class="hljs-params">x: jax.Array, y: jax.Array</span>) -&gt; jax.Array:
+  <span class="hljs-comment"># pallas_call 会自动在 VMEM 分配缓冲区，完成 HBM -&gt; VMEM 与 VMEM -&gt; HBM 拷贝</span>
+  z = pl.pallas_call(
+      add_matrices_kernel,
+      out_shape=jax.ShapeDtypeStruct(x.shape, x.dtype),
+  )(x, y)
+  <span class="hljs-keyword">return</span> z
+
+x, y = jnp.ones((<span class="hljs-number">512</span>, <span class="hljs-number">512</span>)), jnp.ones((<span class="hljs-number">512</span>, <span class="hljs-number">512</span>))
+add_matrices(x, y)
+</code></pre>
+<p><strong>VMEM OOM 的直接根因</strong>：不带 <code>BlockSpec</code> 的 <code>pallas_call</code> 会试图一次性把整张输入与输出张量全部塞进 VMEM。如果将矩阵放大到 <code>2048 × 2048</code>（FP32，每张矩阵 $2048 \times 2048 \times 4\text{ B} = 16\text{ MiB}$），则输入 <code>x</code>、<code>y</code> 与输出 <code>z</code> 合计占用 $3 \times 16\text{ MiB} = \mathbf{48\text{ MiB}}$，立刻超过单核 <code>32.00 MiB</code> 的作用域 VMEM 上限，抛出如下运行时错误：</p>
+<pre><code class="hljs language-text">XlaRuntimeError: RESOURCE_EXHAUSTED: Ran out of memory in memory space vmem while allocating on stack
+for %tpu_custom_call.1 = f32[2048,2048]{1,0:T(8,128)} custom-call(%args_0_.1, %args_1_.1)...
+Scoped allocation with size 48.01M and limit 32.00M exceeded scoped vmem limit by 16.01M.
+</code></pre>
+<p>为了突破 VMEM 容量上限并隐藏缓慢的 HBM 延迟，Pallas 引入 <strong>分块与软件流水线</strong>（Tiling + Software Pipelining），通过 <strong>乒乓双缓冲</strong>（Ping-Pong Buffering）让数据搬运与计算完全重叠：</p>
+<ol>
+<li>预分配输出缓冲区与双份 VMEM 临时缓冲槽（槽 0：<code>x0, y0, z0</code>；槽 1：<code>x1, y1, z1</code>）。</li>
+<li>从 HBM 异步拷贝 <code>x0, y0</code> 到 VMEM；完成后立即启动 <code>x1, y1</code> 的后台预取。</li>
+<li>同时将 <code>x0, y0</code> 加载进 VREGs，由 VPU 计算 <code>z0 = x0 + y0</code> 并写回 VMEM，再启动 <code>z0</code> 写回 HBM。</li>
+<li>等待 <code>x1, y1</code> 就绪后无缝切换至槽 1 计算，保证计算单元几乎零空等。</li>
+</ol>
+<p>Pallas 将上述流水机制封装为四个正交原语：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">组件</th>
+<th style="text-align:left">在流水线中的角色</th>
+<th style="text-align:left">核心机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>Grid</code></strong></td>
+<td style="text-align:left">定义流水线迭代空间</td>
+<td style="text-align:left">以元组 <code>(N, M, ...)</code> 声明嵌套循环边界，共调用核函数 $\prod \text{grid}$ 次；TPU 按字典序遍历该网格并可跨核并行。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>pl.BlockSpec</code></strong></td>
+<td style="text-align:left">声明 HBM $\leftrightarrow$ VMEM 切片映射</td>
+<td style="text-align:left">通过 <code>block_shape</code> 与 <code>index_map</code> 指定每个网格坐标对应的全局张量块，Pallas 自动据此生成异步 DMA 预取与写回。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>Kernel</code></strong></td>
+<td style="text-align:left">定义单块计算逻辑</td>
+<td style="text-align:left">直接在 VMEM 缓冲区上运算，可通过 <code>pl.program_id(axis)</code> 获取当前所处的网格坐标。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>pl.pallas_call</code></strong></td>
+<td style="text-align:left">流水线总编排器</td>
+<td style="text-align:left">绑定 Kernel、Grid 与 BlockSpec，像高性能嵌套循环调度器一样自动生成 HBM$\leftrightarrow$VMEM 异步重叠流水；若相邻迭代的 <code>in_specs</code> / <code>out_specs</code> 指向同一块，<strong>直接复用 VMEM 缓冲区</strong>避免冗余拷贝。</td>
+</tr>
+</tbody>
+</table></div>
+<p>改写为带流水线的分块加法内核仅需增加几行声明：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">add_matrices_pipelined_param</span>(<span class="hljs-params">
+    x: jax.Array, y: jax.Array, *, bm: <span class="hljs-built_in">int</span> = <span class="hljs-number">256</span>, bn: <span class="hljs-built_in">int</span> = <span class="hljs-number">256</span>
+</span>) -&gt; jax.Array:
+  m, n = x.shape
+  block_spec = pl.BlockSpec((bm, bn), <span class="hljs-keyword">lambda</span> i, j: (i, j))
+  <span class="hljs-keyword">return</span> pl.pallas_call(
+      add_matrices_kernel,
+      out_shape=x,
+      in_specs=[block_spec, block_spec],
+      out_specs=block_spec,
+      grid=(m // bm, n // bn),
+  )(x, y)
+</code></pre>
+<p>此外，若输出可直接覆盖某个输入（例如原地累加 <code>out[...] = out[...] + x[...]</code>），可通过 <strong>输入输出别名</strong>（Input-Output Aliasing，如 <code>input_output_aliases={2: 0}</code> 将输出 0 映射到输入 2 的 HBM 缓冲区）指示 XLA 复用原内存，实现真正的 <strong>零拷贝原地更新</strong>（Zero-Copy In-Place Update），削减 HBM 占用与带宽消耗。</p>
+<h3 id="23-两级分块物理布局-t8-128-与-vpu-三级流水">2.3 两级分块、物理布局 <code>T(8, 128)</code> 与 VPU 三级流水</h3>
+<p>TPU 上的高效算子天然采用 <strong>两级分块策略</strong>（Two-Level Tiling），在用户与编译器之间划清职责边界：</p>
+<p>\[\text{HBM} \xleftrightarrow[\text{DMA（用户控制，如 }1024\times 1024\text{）}]{\text{宏分块 Macro-Tiling}} \text{VMEM} \xleftrightarrow[\text{Vector Load/Store（编译器自动，}8\times 128\text{）}]{\text{微分块 Micro-Tiling}} \text{VREGs} \longrightarrow \text{VPU / MXU}\]</p>
+<ul>
+<li><strong>宏分块</strong>（Macro-Tiling，Pallas / 用户层）：面向 HBM $\leftrightarrow$ VMEM 边界，选择大块（如 <code>1024 × 1024</code>）以摊销高延迟的 DMA 启动开销，并用 Pallas 流水线隐藏访存延迟。</li>
+<li><strong>微分块</strong>（Micro-Tiling，MLIR / 硬件后端层）：面向 VMEM $\leftrightarrow$ VPU 边界。MLIR 编译器用高层的 <code>vector.load</code> 将大宏块视作统一对象，后端再将其自动拆解为 TPU 物理原生尺寸 <strong><code>8 × 128</code></strong>（对应物理布局 <code>T(8, 128)</code>）的微指令循环；对非对齐边界自动做 <strong>统一零填充</strong>（Uniform Padding），避免硬件中代价高昂的 <code>if-else</code> 控制流分支。</li>
+</ul>
+<p>在 VPU 内部，向量加法 <code>O = X + Y</code> 按 <code>8 × 128</code> 分块执行 <strong>三级软件流水</strong>：</p>
+<ul>
+<li><strong><code>VLOAD</code></strong>（Chunk $N+1$）：从 VMEM 预取下一微块的 $X, Y$ 至向量寄存器 VREGs。</li>
+<li><strong><code>VALU</code></strong>（Chunk $N$）：在向量算术逻辑单元上对当前微块执行 <code>X + Y</code>。</li>
+<li><strong><code>VSTORE</code></strong>（Chunk $N-1$）：将上一微块算完的结果 $O$ 从 VREGs 写回 VMEM。</li>
+</ul>
+<details class="details-box"><summary>展开推导：为什么向量加法 O = X + Y 在 VMEM 上依然严重受限于访存带宽？</summary><div class="details-body"><p>对单精度浮点（FP32，每元素 4 Bytes）逐元素加法 $O_i = X_i + Y_i$，每个输出元素需要：</p>
+<ul>
+<li><strong>计算量</strong>：1 次浮点加法 $= 1\text{ FLOP}$；</li>
+<li><strong>VMEM 访存量</strong>：读取 $X_i$（4 B）+ 读取 $Y_i$（4 B）+ 写入 $O_i$（4 B）$= 12\text{ Bytes}$（两读一写）。</li>
+</ul>
+<p>因此其操作强度（Operational Intensity）仅为：</p>
+<p>\[\text{OI}_{\text{add}} = \frac{1\text{ FLOP}}{12\text{ Bytes}} \approx 0.0833\text{ FLOPs/Byte}\]</p>
+<p>对照 TPU Ironwood 的 VMEM 带宽与算力，哪怕数据全部驻留在片上 VMEM，极低的算术强度也会导致 <code>VLOAD</code> 和 <code>VSTORE</code> 单元利用率直接打满至 <strong>100%</strong>，反过来让 <code>VALU</code> 处于“饥饿”状态，利用率被压低在 <strong>30%–50%</strong>。这从第一性原理说明了为什么逐元素算子必须与矩阵乘法融合，绝不能单独落盘。</p>
+</div></details>
+<h3 id="24-分块矩阵乘法演进1d-to-2d-to-3d-grid-与-megacore">2.4 分块矩阵乘法演进：1D $\to$ 2D $\to$ 3D Grid 与 MegaCore</h3>
+<p>将大矩阵乘法 $Z = X \cdot Y$（形状 $(m, k) \times (k, n) \to (m, n)$）分解为分块计算的标准嵌套顺序是：<strong>外层遍历输出行块 $M$</strong>、<strong>中层遍历输出列块 $N$</strong>、<strong>内层遍历规约累加轴 $K$</strong>，从而使当前输出块 $Z_{i,j}$ 在整个 $K$ 轴累加周期内始终驻留高速 VMEM：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">block_matmul</span>(<span class="hljs-params">x, y, *, bm=<span class="hljs-number">256</span>, bk=<span class="hljs-number">256</span>, bn=<span class="hljs-number">256</span></span>):
+  m, k = x.shape
+  _, n = y.shape
+  z = np.zeros((m, n), dtype=x.dtype)
+  <span class="hljs-keyword">for</span> m_i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(m // bm):
+    <span class="hljs-keyword">for</span> n_i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(n // bn):
+      <span class="hljs-keyword">for</span> k_i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k // bk):
+        m_s = <span class="hljs-built_in">slice</span>(m_i * bm, (m_i + <span class="hljs-number">1</span>) * bm)
+        k_s = <span class="hljs-built_in">slice</span>(k_i * bk, (k_i + <span class="hljs-number">1</span>) * bk)
+        n_s = <span class="hljs-built_in">slice</span>(n_i * bn, (n_i + <span class="hljs-number">1</span>) * bn)
+        z[m_s, n_s] += np.matmul(x[m_s, k_s], y[k_s, n_s])
+  <span class="hljs-keyword">return</span> z
+</code></pre>
+<p>在 Pallas 中，将这一思想映射到硬件网格经历了三级演进：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">网格维度</th>
+<th style="text-align:left">Grid 定义</th>
+<th style="text-align:left">切分轴</th>
+<th style="text-align:left">优势</th>
+<th style="text-align:left">致命瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1D Grid</strong></td>
+<td style="text-align:left"><code>grid=(num_blocks,)</code></td>
+<td style="text-align:left">仅切分规约轴 $K$</td>
+<td style="text-align:left">写法最简，演示 <code>out_ref</code> 跨迭代复用的累加语义</td>
+<td style="text-align:left">整个输出矩阵 $Z(M, N)$ 必须常驻 VMEM（大矩阵直接 OOM）；输出平面 $(M, N)$ <strong>零并行度</strong>，无法分发到多个 TensorCore。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2D Grid</strong></td>
+<td style="text-align:left"><code>grid=(m//bm, n//bn)</code>（如 <code>(2, 2)</code>）</td>
+<td style="text-align:left">切分输出平面 $M, N$</td>
+<td style="text-align:left">4 个独立输出块可跨核并行计算，大幅提升并行度</td>
+<td style="text-align:left">假设整条共享规约维度 $K$（整行条带 $X_{i,\text{full}}$ 与整列条带 $Y_{\text{full},j}$）能一次装进 VMEM；大 $K$ 场景立即 <strong>VMEM 溢出</strong>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3D Grid（标准可扩展方案）</strong></td>
+<td style="text-align:left"><code>grid=(m//bm, n//bn, k//bk)</code></td>
+<td style="text-align:left">同时切分 $M, N, K$ 三维</td>
+<td style="text-align:left"><strong>满载输出并行 + VMEM 安全容量 + 单次最终写回 HBM</strong>；配合 <code>dimension_semantics=(&quot;parallel&quot;, &quot;parallel&quot;, &quot;arbitrary&quot;)</code> 自动调度至多核 MegaCore</td>
+<td style="text-align:left">需在 <code>pl.program_id(2) == 0</code> 时显式零初始化输出累加器，并合理调优 $(b_m, b_n, b_k)$ 平衡开销与容量。</td>
+</tr>
+</tbody>
+</table></div>
+<p>下面给出讲义中完整的 <strong>1D Grid</strong> 教学示例与生产标准的 <strong>3D Grid</strong> Pallas 矩阵乘实现：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 1D Grid 示例：仅切分规约维度 K（教学对照）</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">pallas_matmul_1d</span>(<span class="hljs-params">x, y</span>):
+  <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">x_ref, y_ref, out_ref</span>):
+    <span class="hljs-comment"># x_ref: [m, k // num_blocks], y_ref: [k // num_blocks, n], out_ref: [m, n]</span>
+    out_ref[...] = out_ref[...] + jnp.dot(x_ref[...], y_ref[...])
+
+  m, k, n = x.shape[<span class="hljs-number">0</span>], x.shape[<span class="hljs-number">1</span>], y.shape[<span class="hljs-number">1</span>]
+  num_blocks = <span class="hljs-number">4</span>
+  <span class="hljs-keyword">return</span> pl.pallas_call(
+      kernel,
+      grid=(num_blocks,),
+      in_specs=[
+          pl.BlockSpec(index_map=<span class="hljs-keyword">lambda</span> i: (<span class="hljs-number">0</span>, i), block_shape=(m, k // num_blocks)),
+          pl.BlockSpec(index_map=<span class="hljs-keyword">lambda</span> i: (i, <span class="hljs-number">0</span>), block_shape=(k // num_blocks, n)),
+      ],
+      out_shape=jax.ShapeDtypeStruct(shape=(m, n), dtype=x.dtype),
+      out_specs=pl.BlockSpec(index_map=<span class="hljs-keyword">lambda</span> i: (<span class="hljs-number">0</span>, <span class="hljs-number">0</span>), block_shape=(m, n)),
+  )(x, y)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 3D Grid 生产级实现：M/N 并行分布，K 轴核内串行累加</span>
+<span class="hljs-keyword">from</span> jax.experimental.pallas <span class="hljs-keyword">import</span> tpu <span class="hljs-keyword">as</span> pltpu
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel</span>(<span class="hljs-params">x_ref, y_ref, z_ref</span>):
+<span class="hljs-meta">  @pl.when(<span class="hljs-params">pl.program_id(<span class="hljs-params"><span class="hljs-number">2</span></span>) == <span class="hljs-number">0</span></span>)</span>
+  <span class="hljs-keyword">def</span> <span class="hljs-title function_">_</span>():
+    <span class="hljs-comment"># 仅在 K 循环首步清零 VMEM 中的局部累加器</span>
+    z_ref[...] = jnp.zeros_like(z_ref)
+  z_ref[...] += x_ref[...] @ y_ref[...]
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_3d</span>(<span class="hljs-params">x: jax.Array, y: jax.Array, *, bm: <span class="hljs-built_in">int</span> = <span class="hljs-number">128</span>, bk: <span class="hljs-built_in">int</span> = <span class="hljs-number">128</span>, bn: <span class="hljs-built_in">int</span> = <span class="hljs-number">128</span></span>):
+  m, k = x.shape
+  _, n = y.shape
+  <span class="hljs-keyword">return</span> pl.pallas_call(
+      matmul_kernel,
+      out_shape=jax.ShapeDtypeStruct((m, n), x.dtype),
+      in_specs=[
+          pl.BlockSpec((bm, bk), <span class="hljs-keyword">lambda</span> i, j, k: (i, k)),
+          pl.BlockSpec((bk, bn), <span class="hljs-keyword">lambda</span> i, j, k: (k, j)),
+      ],
+      out_specs=pl.BlockSpec((bm, bn), <span class="hljs-keyword">lambda</span> i, j, k: (i, j)),
+      grid=(m // bm, n // bn, k // bk),
+      compiler_params=pltpu.TPUCompilerParams(
+          dimension_semantics=(<span class="hljs-string">&quot;parallel&quot;</span>, <span class="hljs-string">&quot;parallel&quot;</span>, <span class="hljs-string">&quot;arbitrary&quot;</span>)
+      ),
+  )(x, y)
+</code></pre>
+<p>注意 <code>out_specs</code> 的 <code>index_map</code> 为 <code>lambda i, j, k: (i, j)</code> —— 不依赖最内层轴 <code>k</code>。Pallas 调度器检测到相邻 <code>k</code> 迭代指向同一个输出块 <code>(i, j)</code> 后，会将其持续驻留在当前核心的 VMEM 中，<strong>直到整个 $K$ 轴遍历结束才执行唯一一次 HBM 写回</strong>，彻底避免中间部分和的反复落盘。</p>
+<h3 id="25-roofline-性能建模与-tpu-ironwood-算术强度推导">2.5 Roofline 性能建模与 TPU Ironwood 算术强度推导</h3>
+<div class="formula-card">
+<div class="box-label">矩阵乘法的 Roofline 拐点与 Ironwood 计算受限临界尺寸</div>
+<p>对 FP32（每元素 4 Bytes）矩阵乘法 $(m, k) \times (k, n)$：</p>
+<ul>
+<li><strong>总计算量</strong>：$\text{FLOPs} = 2 m k n$，呈立方增长 $O(N^3)$；</li>
+<li><strong>理论最小 HBM 读写量</strong>：$\text{Bytes} = (m k + k n + m n) \times 4$，呈平方增长 $O(N^2)$。</li>
+</ul>
+<p><strong>1. Ironwood 单核硬件屋顶线拐点（Ridge Point）</strong>：
+\[\text{BW}_{\text{HBM}} = 3433\text{ GiB/s} \times 1.07374 \approx 3685.5\text{ GB/s}\]
+\[\text{AI}_{\text{Ironwood}} = \frac{\text{Peak FLOP/s}}{\text{BW}_{\text{HBM}}} = \frac{1028.75 \times 10^{12}\text{ FLOP/s}}{3685.5 \times 10^{9}\text{ B/s}} \approx \mathbf{279.16\text{ FLOPs/Byte}}\]</p>
+<p><strong>2. 方阵（$M = K = N$，FP32）的算术强度与临界维度</strong>：
+\[\text{AI}_{\text{matmul}}(M) = \frac{2 M^3}{(M^2 + M^2 + M^2) \times 4} = \frac{2 M^3}{12 M^2} = \frac{M}{6}\text{ FLOPs/Byte}\]
+欲达到计算受限（$\text{AI}_{\text{matmul}} > \text{AI}_{\text{Ironwood}}$），必须满足：
+\[\frac{M}{6} > 279.16 \implies M > 279.16 \times 6 \approx \mathbf{1675}\text{（讲义取整写为 }M > 1674\text{）}\]</p>
+</div>
+<details class="details-box"><summary>展开核验：实测矩阵 (4096, 7168) × (7168, 18432) 的算术强度与 XLA 基准</summary><div class="details-body"><ol>
+<li><strong>总计算量</strong>：
+\[\text{FLOPs} = 2 \times 4096 \times 7168 \times 18432 \approx 1.0823 \times 10^{12}\text{ FLOPs}\text{（讲义按 }1.087\text{ TFLOPs 计）}\]</li>
+<li><strong>最小 FP32 访存量</strong>：
+\[\text{Bytes}_{\text{FP32}} = (4096 \times 7168 + 7168 \times 18432 + 4096 \times 18432) \times 4\text{ B} = 236{,}978{,}176 \times 4\text{ B} \approx 0.948\text{ GB}\]
+其算术强度 $\text{AI} \approx \frac{1082.3\text{ GFLOPs}}{0.948\text{ GB}} \approx \mathbf{1141.8\text{ FLOPs/Byte}} \gg 279.16$（若是 BF16 则翻倍至 $\sim 2284\text{ FLOPs/Byte}$），处于典型的深度 <strong>Compute-Bound</strong> 区间。</li>
+<li><strong>标准 <code>jnp.dot</code>（<code>dot_general</code>）在 Ironwood 上的实测基准</strong>：
+<ul>
+<li>执行耗时：<code>1.45 ms</code></li>
+<li>实测算力：$1.087\text{ TFLOPs} / 1.45\text{ ms} = \mathbf{748.46\text{ TFLOP/s}}$，FLOPs 利用率达 <strong>72.75%</strong>（$748.46 / 1028.75$）</li>
+<li>实测 HBM 带宽：<code>655.51 GB/s</code>，仅占峰值带宽的 <strong>17.78%</strong>（$655.51 / 3685.5$）—— 计算完全成为主导瓶颈，HBM 远未饱和。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<h3 id="26-pallas-五级编译栈从-python-到-mosaic-mlir-与-llo-vliw">2.6 Pallas 五级编译栈：从 Python 到 Mosaic MLIR 与 LLO VLIW</h3>
+<p>理解 Pallas 性能调优，必须看清它如何绕过通用 HLO 融合直抵硬件指令束：</p>
+<pre><code class="hljs language-text">1. JAX + Pallas Python (matmul_kernel + pl.pallas_call)
+         │  Tracing &amp; Lowering
+         ▼
+2. XLA HLO (%pallas_kernel = custom-call(..., custom_call_target=&quot;tpu_custom_call&quot;))
+         │  backend_config 内嵌 base64 编码的 Mosaic IR，标注 needs_layout_passes=true
+         ▼
+3. Mosaic IR (MLIR 方言，memref&lt;512x1024xbf16, #tpu.memory_space&lt;vmem&gt;&gt;)
+         │  保留显式 dimension_semantics=[parallel, parallel, arbitrary]、iteration_bounds 与 window_params
+         ▼
+4. Mosaic LLO (注入物理硬件平铺约束 #tpu.tiled&lt;(8,128)(2,1),[8,1]&gt;)
+         │  指令选择、寄存器分配与 VLIW 打包
+         ▼
+5. XLA:LLO Bundles &amp; TPU ISA (0x69 / 0x6a 周期指令束，同一时钟周期并行多条硬件指令)
+</code></pre>
+<p>在 HLO 阶段，Pallas 内核对 XLA 而言是一个黑盒 <code>tpu_custom_call</code>，其函数体经 base64 编码封装在 <code>custom_call_config.body</code> 中。随后 Mosaic 后端将其解码为 MLIR 方言，将用户的 VMEM <code>memref</code> 精确对齐至硬件物理布局 <code>#tpu.tiled&lt;(8,128)(2,1),[8,1]&gt;</code>，最终下沉为由 <code>compiler-scheduling-barrier</code> 与并行指令槽组成的 LLO VLIW 指令束。</p>
+<h3 id="27-调优三板斧tile-尺寸算子融合与手动-dma-双缓冲">2.7 调优三板斧：Tile 尺寸、算子融合与手动 DMA 双缓冲</h3>
+<h4>（1）Tile 尺寸对性能的决定性影响</h4>
+<p>在同一大矩阵 <code>(4096, 7168) @ (7168, 18432)</code>（总计算量 <code>1.087 TFLOPs</code>，IronwoodFish 峰值 <code>1028.75 TFLOP/s</code>）上，仅改变分块大小就带来 <strong>2.75 倍</strong> 加速：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实验配置</th>
+<th style="text-align:left">Tile 尺寸 <code>(bm, bk, bn)</code></th>
+<th style="text-align:left">耗时</th>
+<th style="text-align:left">实测算力</th>
+<th style="text-align:left">FLOPs 利用率</th>
+<th style="text-align:left">Pallas Grid</th>
+<th style="text-align:left">总核调用次数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Run 1（次优）</strong></td>
+<td style="text-align:left"><code>(512, 512, 512)</code></td>
+<td style="text-align:left"><code>4.63 ms</code></td>
+<td style="text-align:left"><code>233.6 TFLOP/s</code></td>
+<td style="text-align:left"><strong>22.72%</strong></td>
+<td style="text-align:left"><code>(8, 36, 14)</code></td>
+<td style="text-align:left"><strong>4,032 次</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Run 2（优化）</strong></td>
+<td style="text-align:left"><code>(1024, 1024, 1024)</code></td>
+<td style="text-align:left"><code>1.68 ms</code></td>
+<td style="text-align:left"><code>644.6 TFLOP/s</code></td>
+<td style="text-align:left"><strong>62.70%</strong></td>
+<td style="text-align:left"><code>(4, 18, 7)</code></td>
+<td style="text-align:left"><strong>504 次</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>调优第一定律</strong>：在不超过 TensorCore VMEM 容量上限的前提下，<strong>尽可能增大 <code>(bm, bn, bk)</code> 以缩小执行网格尺寸</strong>。网格次数从 <code>4,032</code> 降至 <code>504</code>（缩减 8 倍），大幅摊薄了指令启动与 DMA 调度开销，同时让每次加载的块拥有足够长的 MXU 计算窗口来完全隐藏 HBM 访存延迟（通过 <code>VLOAD/VSTORE</code> 重叠使 MXU 进入持续计算受限稳态）。</p>
+<h4>（2）核内算子融合（Matmul + Activation）</h4>
+<p>如果不融合，<code>Matmul → ReLU → Add</code> 需要把巨大的中间矩阵 $Z$ 完整写回 HBM，再为 ReLU 重新读回 HBM——一次无谓的内存墙往返往往比 ReLU 计算本身慢一个数量级。在 Pallas 3D 矩阵乘内核中，<code>z_ref</code> 本就作为局部累加器常驻 VMEM；当 $K$ 轴最后一步累加完成时，直接在 VMEM 上对 <code>z_ref</code> <strong>原地执行激活函数</strong>，再做唯一一次最终写回 HBM，把整条算子链的 HBM 流量压到理论下限。</p>
+<h4>（3）隐式流水 vs 手动异步 DMA 与显式流水线（<code>pltpu.emit_pipeline</code>）</h4>
+<p>虽然 <code>pl.pallas_call</code> 会自动在内核边界执行双缓冲流水，但在追求极限利用率、需要 <strong>三槽/四槽环形缓冲</strong>（Circular Buffer）、非标准分块或严格防驱逐局部性时，需要切入手动 DMA 编排：</p>
+<ul>
+<li><strong>接口改造</strong>：将 <code>x_hbm_ref, y_hbm_ref</code> 以 HBM 引用直接传入内核，内核内用 <code>pl.ds(start, size)</code> 手动切片；在 <code>scratch_shapes</code> 中为 $X, Y$ 各分配两份 VMEM 缓冲区；并通过 <strong>SMEM</strong> 传入标量 <code>buffer_index</code> 交替切换缓冲槽。</li>
+<li><strong>反面教材 —— 同步串行 DMA 的代价</strong>：若在循环中刚调用 <code>copy.start()</code> 就紧接着调用 <code>copy.wait()</code>，MXU 将在漫长的 HBM 搬运期间彻底空等。在 <code>(4096, 7168) @ (7168, 18432)</code>（<code>1024³</code> 分块）测试中，这种无重叠写法直接沦为严重访存受限，利用率暴跌至 <strong>23.4%</strong>（浪费超过 76% 算力）。</li>
+<li><strong>正确范式 —— 异步 I/O 与计算四步重叠</strong>：
+<ol>
+<li><strong>尽早触发下一块预取</strong>：循环伊始即对另一缓冲槽调用 <code>copy_next.start()</code>，最大化重叠窗口。</li>
+<li><strong>按需等待当前块</strong>：调用 <code>copy_x.wait()</code> 与 <code>copy_y.wait()</code>，仅在当前块尚未到达时暂停。</li>
+<li><strong>本地满速计算</strong>：对已就绪的本地 VMEM 缓冲执行 <code>jnp.matmul()</code>，同时 DMA 引擎在后台搬运下一块。</li>
+<li><strong>单次最终写回</strong>：整个 3D 循环结束后，仅将累加器 <code>out_ref</code> 从 VMEM 写回 HBM 一次。</li>
+</ol>
+</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">流水线模式</th>
+<th style="text-align:left">对应 API</th>
+<th style="text-align:left">核心特点与适用边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>隐式流水</strong>（Implicit Pipelining）</td>
+<td style="text-align:left"><code>pl.pallas_call</code> + <code>BlockSpec</code></td>
+<td style="text-align:left">自动管理核边界的 HBM$\leftrightarrow$VMEM 搬运、DMA <code>wait</code> 信号与缓冲状态切换；代码简洁，覆盖大多数规整分块算子。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显式流水</strong>（Explicit Pipelining）</td>
+<td style="text-align:left"><code>pltpu.emit_pipeline</code> / <code>pl.make_async_copy</code></td>
+<td style="text-align:left">将编排权移入核函数体内，允许在计算进行中手工触发异步搬运、构造深度多缓冲与稀疏/条件预取策略。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="三tpu-上的-flash-attention算法推导与微架构级调优">三、TPU 上的 Flash Attention：算法推导与微架构级调优</h2>
+<p>Google 开源的高性能加速器内核库 <strong>Tokamax</strong>（<a href="https://github.com/openxla/tokamax"><code>github.com/openxla/tokamax</code></a>）基于 JAX 与 Pallas 为 NVIDIA GPU 和 Google TPU 提供生产级内核及自动调优工具，其中就包含本讲的核心实现 <a href="https://github.com/openxla/tokamax/tree/main/tokamax/_src/ops/experimental/tpu/splash_attention"><code>splash_attention</code></a>；而推理侧的 Ragged Paged Attention 实现可见 <a href="https://github.com/vllm-project/tpu-inference/tree/main/tpu_inference/kernels/ragged_paged_attention/v3"><code>vllm-project/tpu-inference</code></a>。</p>
+<h3 id="31-deepseek-v3-尺度下的-xla-三核崩塌">3.1 DeepSeek-V3 尺度下的 XLA 三核崩塌</h3>
+<p>考察一个典型的 <strong>DeepSeek-V3 风格多头注意力</strong> 工作负载（非对称 $Q/K$ 与 $V$ 头维度）：</p>
+<ul>
+<li>批大小 $B = 8$，序列长度 $S = 4096$，注意力头数 $H = 128$</li>
+<li>Query/Key 头维度 $d_{qk} = 192$，Value 头维度 $d_v = 128$</li>
+</ul>
+<p>总理论计算量（忽略占比极小的 Softmax）：</p>
+<ul>
+<li>$QK^\top$：$2 \times 8 \times 128 \times 4096 \times 192 \times 4096 \approx \mathbf{6.59\text{ TFLOPs}}$（精确值 $6.597\text{ TFLOPs}$）</li>
+<li>$PV$：$2 \times 8 \times 128 \times 4096 \times 4096 \times 128 \approx \mathbf{4.39\text{ TFLOPs}}$（精确值 $4.398\text{ TFLOPs}$）</li>
+<li><strong>合计</strong>：<strong>10.98 TFLOPs</strong>（精确值 $10.995\text{ TFLOPs}$）。</li>
+</ul>
+<p>在单样本（<code>[128, 4096, 192]</code>）维度下，完整 Logit 矩阵 <code>[128, 4096, 4096]</code> 仅 FP32 就高达 $128 \times 4096^2 \times 4\text{ B} = \mathbf{8\text{ GiB}}$（8 样本批处理更达 <code>64 GiB</code>），彻底溢出片上 VMEM。此时 XLA 编译出的三个融合核在 Ironwood 上的实测数据如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">XLA 融合核</th>
+<th style="text-align:left">主要输出与形状</th>
+<th style="text-align:left">平均耗时</th>
+<th style="text-align:left">FLOPs 利用率</th>
+<th style="text-align:left">HBM 带宽利用率</th>
+<th style="text-align:left">瓶颈诊断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Fusion 1：Logits &amp; Max</strong><br><code>%select_reduce_fusion</code></td>
+<td style="text-align:left">$M\,[128, 4096]$<br>$L\,[128, 4096, 4096]$</td>
+<td style="text-align:left"><strong>3.34 ms</strong></td>
+<td style="text-align:left"><strong>24.10%</strong></td>
+<td style="text-align:left"><strong>76.23%</strong></td>
+<td style="text-align:left">必须把 8 GiB 的 $L$ 矩阵与 $M$ 写回 HBM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fusion 2：Softmax 分母</strong><br><code>%fusion.2</code></td>
+<td style="text-align:left">$L_{\text{sum}}\,[128, 4096]$</td>
+<td style="text-align:left"><strong>3.29 ms</strong></td>
+<td style="text-align:left"><strong>0.19%</strong></td>
+<td style="text-align:left"><strong>70.82%</strong></td>
+<td style="text-align:left">重读整个 8 GiB $L$ 矩阵与 Mask，算力彻底归零</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fusion 3：Softmax &amp; 输出</strong><br><code>ROOT %fusion</code></td>
+<td style="text-align:left">$P\,[128, 4096, 4096]$<br>$O\,[128, 4096, 192]$</td>
+<td style="text-align:left"><strong>3.68 ms</strong></td>
+<td style="text-align:left"><strong>21.97%</strong></td>
+<td style="text-align:left"><strong>69.30%</strong></td>
+<td style="text-align:left">再次从 HBM 读回 $L, M, L_{\text{sum}}$ 重算概率并做 $PV$</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>总耗时高达 <code>10.31 ms</code>，三阶段 HBM 带宽全部飙至 70%–76%，而 FLOPs 利用率不足 25%！</strong> 症结完全在三点：（1）在 HBM 中物化 $O(S^2) > 8\text{ GB}$ 的巨大 Logit/概率矩阵；（2）跨三核产生多次 HBM 往返读写；（3）连较小的归一化统计量 $M$ 与 $L_{\text{sum}}$ 也被多余地落盘再回读。</p>
+<h3 id="32-分块-online-softmax-与延迟归一化完整数学推导">3.2 分块 Online Softmax 与延迟归一化：完整数学推导</h3>
+<p>Flash Attention（<a href="https://arxiv.org/abs/2205.14135">Dao et al., 2022</a>）的核心是用 <strong>分块 + Online Softmax</strong> 将 $QK^\top \to \text{Softmax} \to PV$ 熔铸为单次片上流水，<strong>永远不在 HBM 中物化 $N \times N$ 注意力矩阵</strong>。外层固定一个 Query 块 $Q_i \in \mathbb{R}^{b_r \times d_{qk}}$，内层依次流过全部 Key/Value 块 $K_j \in \mathbb{R}^{b_c \times d_{qk}}$、$V_j \in \mathbb{R}^{b_c \times d_v}$，并在 VMEM 中增量维护三组运行统计量：行最大值 $m$、指数和分母 $\ell$ 与 <strong>未归一化输出累加器</strong> $\tilde{O}$。</p>
+<div class="formula-card">
+<div class="box-label">Blockwise Online Softmax 与延迟归一化（Delayed Normalization）递推方程</div>
+<p>初始化（在首个 KV 块之前）：$m^{(0)} = -\infty$，$\ell^{(0)} = 0$，$\tilde{O}^{(0)} = \mathbf{0}$。对第 $t = 1, \dots, T_c$ 个 KV 分块 $(K_t, V_t)$：</p>
+<ol>
+<li><strong>计算局部相似度与行最大值</strong>：
+\[S^{(t)} = Q_i K_t^\top \in \mathbb{R}^{b_r \times b_c}, \qquad m_{\text{curr}} = \max_{\text{col}}\!\big(S^{(t)}\big), \qquad m^{(t)} = \max\!\big(m^{(t-1)},\, m_{\text{curr}}\big)\]</li>
+<li><strong>计算动态重缩放因子 $\alpha$</strong>（衡量参考最大值基准的平移量）：
+\[\alpha^{(t)} = \exp\!\big(m^{(t-1)} - m^{(t)}\big) \in (0, 1]\]</li>
+<li><strong>计算当前块未归一化指数权重与局部和</strong>：
+\[\tilde{P}^{(t)} = \exp\!\big(S^{(t)} - m^{(t)}\big), \qquad \ell_{\text{curr}} = \sum_{\text{col}} \tilde{P}^{(t)}\]</li>
+<li><strong>仅用乘加更新运行分母与未归一化输出</strong>（循环内零除法！）：
+\[\ell^{(t)} = \alpha^{(t)} \cdot \ell^{(t-1)} + \ell_{\text{curr}}, \qquad \tilde{O}^{(t)} = \alpha^{(t)} \cdot \tilde{O}^{(t-1)} + \tilde{P}^{(t)} V_t\]</li>
+<li><strong>延迟归一化</strong>（仅在所有 $T_c$ 个 KV 块遍历完毕后执行 <strong>唯一一次除法</strong>）：
+\[O_i = \frac{\tilde{O}^{(T_c)}}{\ell^{(T_c)}}, \qquad L_i = m^{(T_c)} + \log \ell^{(T_c)}\text{（保存 LogSumExp 供反向传播使用）}\]</li>
+</ol>
+</div>
+<details class="details-box"><summary>展开证明：归纳验证延迟归一化在任意 KV 分块数下与全局 Safe Softmax 数学完全等价</summary><div class="details-body"><p>我们要证明对任意步数 $t \ge 1$，循环不变量始终成立：</p>
+<p>\[m^{(t)} = \max_{1 \le u \le t} m_{\text{curr}}^{(u)}, \qquad \ell^{(t)} = \sum_{u=1}^{t} \sum_{j \in \text{block } u} e^{S_{:,j} - m^{(t)}}, \qquad \tilde{O}^{(t)} = \sum_{u=1}^{t} \sum_{j \in \text{block } u} e^{S_{:,j} - m^{(t)}} V_j\]</p>
+<p><strong>归纳基础（$t = 1$）</strong>：
+$m^{(0)} = -\infty \implies m^{(1)} = m_{\text{curr}}^{(1)}$，$\alpha^{(1)} = e^{-\infty - m^{(1)}} = 0$，于是 $\ell^{(1)} = \sum_{j \in \text{block } 1} e^{S_{:,j} - m^{(1)}}$，$\tilde{O}^{(1)} = \sum_{j \in \text{block } 1} e^{S_{:,j} - m^{(1)}} V_j$，显然成立。</p>
+<p><strong>归纳递推（假设第 $t-1$ 步成立，证第 $t$ 步）</strong>：
+将 $\alpha^{(t)} = e^{m^{(t-1)} - m^{(t)}}$ 代入 $\ell^{(t)}$ 与 $\tilde{O}^{(t)}$ 的更新式：</p>
+<p>\[\begin{aligned}
+\ell^{(t)} &= e^{m^{(t-1)} - m^{(t)}} \sum_{u=1}^{t-1} \sum_{j \in \text{block } u} e^{S_{:,j} - m^{(t-1)}} + \sum_{j \in \text{block } t} e^{S_{:,j} - m^{(t)}} \\
+&= \sum_{u=1}^{t-1} \sum_{j \in \text{block } u} e^{(S_{:,j} - m^{(t-1)}) + (m^{(t-1)} - m^{(t)})} + \sum_{j \in \text{block } t} e^{S_{:,j} - m^{(t)}} \\
+&= \sum_{u=1}^{t} \sum_{j \in \text{block } u} e^{S_{:,j} - m^{(t)}}
+\end{aligned}\]</p>
+<p>同理对输出累加器 $\tilde{O}^{(t)}$，因子 $e^{m^{(t-1)} - m^{(t)}}$ 恰好将历史所有项的指数基准从 $m^{(t-1)}$ 统一平移至新的全局最大值 $m^{(t)}$：</p>
+<p>\[\tilde{O}^{(t)} = \sum_{u=1}^{t} \sum_{j \in \text{block } u} e^{S_{:,j} - m^{(t)}} V_j\]</p>
+<p><strong>最终归一化（$t = T_c$）</strong>：此时 $m^{(T_c)} = m_{\text{global}}$，将 $\tilde{O}^{(T_c)}$ 除以 $\ell^{(T_c)}$：</p>
+<p>\[O_i = \frac{\tilde{O}^{(T_c)}}{\ell^{(T_c)}} = \frac{\sum_{j=1}^{S} e^{S_{:,j} - m_{\text{global}}} V_j}{\sum_{j=1}^{S} e^{S_{:,j} - m_{\text{global}}}} = \text{softmax}(S_{i,:})\, V\]</p>
+<p><strong>工程收益</strong>：在原始 FlashAttention-1 中每步都维护已归一化输出 $O^{(t)}$（需在每步乘以 $\ell^{(t-1)}/\ell^{(t)}$ 做昂贵的浮点除法）；<strong>延迟归一化</strong>（也是 FlashAttention-2 与 TPU Pallas Flash/Splash Attention 的核心改进）将内层循环简化为纯乘加运算 <code>alpha * o_prev + o_curr</code>，仅在循环结束写回 HBM 前做一次除法，显著释放 VPU 吞吐。</p>
+</div></details>
+<h3 id="33-多头注意力mha与分组查询注意力gqa的显存视角">3.3 多头注意力（MHA）与分组查询注意力（GQA）的显存视角</h3>
+<p>现代大模型一方面依赖 <strong>多头注意力</strong>（MHA）在多个独立表征子空间并行建模（如 DeepSeek-V3 采用 $H = 128$ 头，<code>q, k: bf16[8, 128, 4096, 192]</code>，<code>v: bf16[8, 128, 4096, 128]</code>）；另一方面在推理期广泛采用 <strong>分组查询注意力</strong>（GQA）让多个 Query 头共享同一组 Key/Value 投影，大幅压缩 HBM 中的 KV Cache 体积与访存带宽压力。结合前文 Pallas 在推理侧支撑的 <strong>PagedAttention</strong> 分页机制，你可以用下方交互模拟器直观观察 KV 头数与序列长度如何决定显存预算与并发批大小：</p>
+<div class="interactive-widget" data-widget="llmsys-kv-paged"></div>
+<div class="intuition-box">
+<div class="box-label">动手观察：GQA 与 PagedAttention 如何协同缓解 KV 内存墙</div>
+<p>尝试拖动上方滑块对比两组配置：（1）将 <code>GQA KV Heads</code> 从 <code>32</code>（近似标准 MHA）下调至 <code>8</code>（Llama-3-8B GQA 配置），观察每 Token KV 占用直接降至 <strong>1/4</strong>，最大并发请求数同步翻 4 倍；（2）将 <code>平均序列长度</code> 拉升至 <code>16384</code> 或 <code>32768</code>，观察单请求 KV Cache 迅速膨胀至数 GB，此时若没有分页（PagedAttention）消除连续预留碎片、没有 Pallas 指针间接寻址高速读页，推理系统将瞬间撞上显存与带宽双重天花板。</p>
+</div>
+<h3 id="34-朴素-pallas-mha-基准与-pacchetto-llo-瓶颈诊断">3.4 朴素 Pallas MHA 基准与 Pacchetto LLO 瓶颈诊断</h3>
+<p>将上述单样本 DeepSeek-V3 MHA（<code>q/k: [128, 4096, 192]</code>，<code>v: [128, 4096, 128]</code>）用 Pallas 写成 3D Grid 分块核函数，取 <code>br = 1024, bc = 2048</code>：</p>
+<p>\[\text{grid} = \left(\text{heads},\; \frac{\text{seq\_len}}{b_r},\; \frac{\text{seq\_len}}{b_c}\right) = \left(128,\; \frac{4096}{1024},\; \frac{4096}{2048}\right) = (128,\, 4,\, 2)\]</p>
+<p>该朴素 Pallas 内核的基准耗时为 <strong>4.0 ms</strong>（实测精确值 <code>4.03 ms</code>），已比 XLA 三核融合（<code>10.31 ms</code>）快了 <strong>2.56 倍</strong>。计算其 <strong>MFU（模型算力利用率）</strong>：</p>
+<ul>
+<li>单头 $QK^\top$ 计算量：$2 \times 4096 \times 192 \times 4096 = 6.442\text{ GFLOPs}$（注：原始讲义第 71 页笔误将单头量级标为 <code>6.43 TFLOPs</code>，后续乘以 128 头后单位按 <code>GFLOPs</code> 汇总得 <code>1373.4 GFLOPs = 1.3734 TFLOPs</code>，最终算力比率完全自洽）</li>
+<li>单头 $SV$ 计算量：$2 \times 4096 \times 4096 \times 128 = 4.295\text{ GFLOPs}$</li>
+<li>128 头总计：$128 \times (6.442 + 4.295)\text{ GFLOPs} \approx \mathbf{1.374\text{ TFLOPs}}$</li>
+<li>实测算力：$1.3734\text{ TFLOPs} / 4.0\text{ ms} = \mathbf{343.35\text{ TFLOP/s}}$，对应 Ironwood 单核 MFU $= 343.35 / 1028.75 \approx \mathbf{33.37\%}$。</li>
+</ul>
+<p><strong>为什么还只有 33%？</strong> 这正是 <strong>Pacchetto</strong>（Google 的 TPU LLO 指令束可视化分析工具，将 LLO Bundle 映射到 Perfetto 时间轴）发挥威力的地方。阅读 Pacchetto Trace 需紧盯三大硬件轨道：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Trace 轨道位置</th>
+<th style="text-align:left">功能单元（FU）</th>
+<th style="text-align:left">关键 LLO 指令</th>
+<th style="text-align:left">典型峰值刻度</th>
+<th style="text-align:left">核心职责与判读要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>顶部：ALU</strong></td>
+<td style="text-align:left">向量/标量单元（VPU / XLU）</td>
+<td style="text-align:left"><code>vmax</code>, <code>vpack</code>, <code>vadd</code>, <code>vmov</code></td>
+<td style="text-align:left">$\approx 350\text{ OPC}$</td>
+<td style="text-align:left">执行 Softmax 归约、指数、激活函数与数据打包格式化。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中部：MXU/XLU/EUP</strong></td>
+<td style="text-align:left">矩阵乘法单元与控制流水</td>
+<td style="text-align:left"><code>vmatmul</code>, <code>vmatprep</code>, <code>vpop</code>, <code>vmatpush</code></td>
+<td style="text-align:left">$\approx 400\text{ OPC}$</td>
+<td style="text-align:left">执行 $QK^\top$ 与 $SV$ 核心矩阵乘；理想状态应看到 <code>vmatmul.mxu0</code> 与 <code>vmatmul.mxu1</code> 同周期水平并发，且下一轮 <code>vmatprep</code>/<code>vmatpush</code> 严密重叠在当前 <code>vmatmul</code> 之上。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>底部：VLD/VST</strong></td>
+<td style="text-align:left">加载/存储单元（LSU）</td>
+<td style="text-align:left"><code>vld</code>, <code>vst</code>, <code>VSTORE.SPILL</code></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">负责 VMEM $\leftrightarrow$ 寄存器文件（VRF）搬运；若计算条带因成簇 <code>vld/vst</code> 出现断层，说明遭遇带宽或寄存器瓶颈。</td>
+</tr>
+</tbody>
+</table></div>
+<p>打开朴素 MHA 内核的 Pacchetto Trace，五大硬件病灶一览无余：</p>
+<ol>
+<li><strong>MXU 间歇性停顿</strong>（Sporadic MXU Stalls）：矩阵单元高频出现空白间隙，说明前端供数饥饿。</li>
+<li><strong>向量寄存器 100% 饱和与高频溢出</strong>（<code>VSTORE.SPILL</code>）：巨大的 <code>[1024, 2048]</code> 中间 $QK^\top$ 分块撑爆了片上向量寄存器文件，迫使编译器频繁插入代价极高的 <code>VSTORE.SPILL</code> 指令把临时值挤回慢速 VMEM 再重新加载。</li>
+<li><strong>访存碎片化</strong>：<code>VLOAD/VSTORE</code> 呈零散断续分布，计算引擎频繁停等访存。</li>
+<li><strong>VALU 未能有效隐藏</strong>：Softmax 的向量计算未与 MXU 矩阵乘充分重叠。</li>
+<li><strong>缺少稳态高利用率</strong>：仅见短暂波峰，无法维持持续的高 MFU 稳态。</li>
+</ol>
+<h3 id="35-四级微架构精调从-334-到-503-mfu">3.5 四级微架构精调：从 33.4% 到 50.3% MFU</h3>
+<p>为了榨干 TPU Ironwood 的硬件潜力，需要结合底层微架构实施四步系统级优化：</p>
+<h4>优化一：理解双 <code>256 × 256</code> MXU 行并行与隐式零填充（192 $\to$ 256）</h4>
+<p>TPU Ironwood 单核内置 <strong>两套 <code>[256, 256]</code> MXU</strong>（MXU 0 与 MXU 1）。处理一个 $Q \in [1024, 192]$ 与 $K^\top \in [192, 2048]$ 的分块乘积时，输出矩阵 $[1024, 2048]$ 被切分为 $4 \times 8 = 32$ 个 <code>[256, 256]</code> 硬件瓦片，按 <strong>Q 行维度均分</strong> 以最大化局部性：</p>
+<ul>
+<li><strong>MXU 0</strong> 负责 $Q$ 的前 512 行（16 个输出瓦片）；</li>
+<li><strong>MXU 1</strong> 负责 $Q$ 的后 512 行（16 个输出瓦片），两套 MXU 同步流式遍历 $K^\top$ 的 8 个列块（$j = 0 \dots 7$）。</li>
+</ul>
+<p>针对 DeepSeek-V3 非 256 整数倍的 $d_{qk} = 192$，LLO 自动执行 <strong>隐式零填充</strong>（Implicit Zero Padding）：</p>
+<ul>
+<li>一个 <code>[256, 256]</code> 的 <strong>增益矩阵寄存器</strong>（Gain Matrix Register, GMR）若全满需要 $32 \times 2 = 64$ 条 <code>vmatpush</code> 指令（每条推入一个 <code>[8, 128]</code> 向量寄存器块）。</li>
+<li>由于 $192 = \frac{3}{4} \times 256$，LLO 只需发射 <strong>48 条显式 <code>vmatpush</code></strong> 载入有效权重，剩余 $1/4$ 由 <code>vmatprep</code> 硬件指令自动隐式清零，直接省去 <strong>16 条冗余推送指令</strong>！计算完成后，再由 <code>vpop mrf</code> 从矩阵结果文件（MRF）弹出至向量寄存器。</li>
+</ul>
+<h4>优化二：MXU/VALU 零内存寄存器直连流水与 <code>named_scope</code> 隐式屏障陷阱</h4>
+<p>最理想的 Softmax 融合应当让数据 <strong>完全经由寄存器在 MXU 与 VALU 之间流转</strong>，绕开慢速 VMEM：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">流水阶段</th>
+<th style="text-align:left">核心数学操作</th>
+<th style="text-align:left">硬件单元接力</th>
+<th style="text-align:left">典型 LLO 指令流</th>
+<th style="text-align:left">融合效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. Softmax 分子准备</strong></td>
+<td style="text-align:left">$qk = QK^\top \to M_{\text{curr}}, S_{\text{curr}}$</td>
+<td style="text-align:left">MXU $\to$ VALU/XLU</td>
+<td style="text-align:left"><code>vmatmul</code> $\to$ <code>vpop</code> $\to$ <code>vmax</code> $\to$ <code>vsub/vexp</code></td>
+<td style="text-align:left">MXU 刚弹出首块 $QK^\top$ 瓦片，VALU 立即求最大值与指数，不等整块算完</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 分母 L 项更新</strong></td>
+<td style="text-align:left">$\alpha = \exp(M_{\text{prev}} - M_{\text{next}})$<br>$\ell_{\text{next}} = \ell_{\text{curr}} + \alpha \cdot \ell_{\text{prev}}$</td>
+<td style="text-align:left">VALU/XLU (+ SALU)</td>
+<td style="text-align:left"><code>vsub</code> $\to$ <code>vexp</code> $\to$ <code>vmul</code> $\to$ <code>vadd</code></td>
+<td style="text-align:left">纯向量/标量运算，与主干 MXU/IO 流程并行隐藏</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 输出累加</strong></td>
+<td style="text-align:left">$O_{\text{curr}} = S_{\text{curr}} \cdot V$<br>$O_{\text{ref}} \leftarrow \alpha O_{\text{ref}} + O_{\text{curr}}$</td>
+<td style="text-align:left">VALU $\to$ MXU $\to$ VALU</td>
+<td style="text-align:left"><code>vpack</code> $\to$ <code>vmatmul</code> $\to$ <code>vpop</code> $\to$ <code>vmul</code> $\to$ <code>vadd</code></td>
+<td style="text-align:left">VALU 算出的概率立即打包送入 MXU 做 $SV$，结果随即回流 VALU 累加</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">工程避坑：务必在压测与生产中移除调试用的 <code>jax.named_scope</code></div>
+<p>Pacchetto 剖析显示，如果在内核内用 <code>named_scope</code> 分别包裹 <code>QK^T</code>、<code>Softmax</code> 和 <code>SV</code> 三个阶段，编译器会将其视为 <strong>强制隐式同步屏障</strong>（Implicit Barrier）：MXU 被迫把整块巨大的 <code>qk^T</code> 先全部落盘至慢速 VMEM，再由 VALU 重新读回，彻底破坏了三阶段寄存器直连流水。<strong>仅在定位阶段边界时临时开启 <code>named_scope</code>，性能评测时必须移除。</strong></p>
+</div>
+<h4>优化三：增大外层 I/O 分块 + 内层微块切分（Micro-Tiling <code>bkv_compute</code>）</h4>
+<ul>
+<li><strong>调大外层 I/O 分块 $(b_r, b_c)$</strong>：将 <code>br</code> 从 <code>1024</code> 提升至 <code>2048</code>（保持 <code>bc = 2048</code>），网格从 <code>(128, 4, 2)</code> 减半为 <code>(128, 2, 2)</code>，吞吐量从 <code>343.35</code> 跃升至 <strong><code>408.75 TFLOP/s</code></strong>（<strong>+19%</strong>），证实原内核受限于过小的 Q-block；若继续拉大到 <code>(4096, 4096)</code> 则超出 VMEM 上限报 OOM。</li>
+<li><strong>内层微块切分</strong>（<code>bkv_compute</code>）：为了兼得“大外块的高 HBM 并发”与“小中间结果的零寄存器溢出”，在内核循环体内将 <code>[1024, 2048]</code> 的 $QK^\top$ 计算进一步切分为两段 <code>[1024, 1024]</code>（即 $[1024, 192] @ [192, 1024]$，对应 <code>bkv_compute = 1024</code> 或 2 次微迭代）。虽然付出极小的标量循环开销，却让中间矩阵完整装入片上向量寄存器，彻底消灭 <code>VSTORE.SPILL</code> 停顿。</li>
+</ul>
+<h4>优化四：最大 Logit 估计（Max Logit Estimate, MLE）绕过 <code>vmax</code> 归约</h4>
+<p>在 Online Softmax 的关键路径上，每块都要执行向量归约 <code>vmax</code>（<code>jnp.maximum</code>）寻找精确行最大值 $m_{\text{next}}$，这会占用大量 VALU 周期并形成跨列数据依赖。<strong>MLE 策略</strong> 用一个预先确定的安全常数 $c = \text{max\_logit\_estimate}$（例如 <code>70</code>）直接替代动态计算的 $m_{\text{next}}$：</p>
+<p>\[s_{\text{curr}} = \exp(qk - c), \qquad \ell \leftarrow \ell + \sum_{\text{col}} s_{\text{curr}}, \qquad \tilde{O} \leftarrow \tilde{O} + s_{\text{curr}} V\]</p>
+<details class="details-box"><summary>展开推导：为什么用常数 c 替代行最大值 m_next 依然能得到精确 Softmax？何时失效？</summary><div class="details-body"><ol>
+<li><strong>数学不变性</strong>：只要所有 $x_j - c$ 既不发生 FP32 上溢（$x_j - c \lesssim 88.7$，因为 $\ln(\text{FLT\_MAX}) \approx 88.72$），也不发生全行下溢导致分母归零（即 $\max_j x_j - c$ 不至于过负，如 $> -80$），常数平移在分子分母间完全约去：
+\[\frac{e^{x_k - c}}{\sum_j e^{x_j - c}} = \frac{e^{-c} e^{x_k}}{e^{-c} \sum_j e^{x_j}} = \frac{e^{x_k}}{\sum_j e^{x_j}}\]
+更妙的是，由于基准 $c$ 跨所有 KV 块恒定不变，动态重缩放因子 $\alpha = \exp(c - c) = 1$！不仅省去了 <code>vmax</code> 归约，连每步对 $\ell_{\text{prev}}$ 和 $\tilde{O}_{\text{prev}}$ 的 $\alpha$ 重缩放乘法也一并消除，彻底解放 VALU。</li>
+<li><strong>数值安全边界</strong>：如果某些异常 token 产生极大 Logit（例如配合无 Soft Cap 的长程注意力出现 $x_j > c + 88$），则 $e^{x_j - c}$ 会溢出为 <code>inf</code> 导致 <code>NaN</code>；若所有 Logit 远小于 $c$（如 $x_j \ll c - 88$），则全行下溢为 <code>0/0 = NaN</code>。因此在结合 <strong>Logit Soft Cap</strong>（如将 Logit 软截断到 $[-50, 50]$）或已知上界的模型中启用 MLE（如设 $c = 50\text{–}70$）既绝对安全又收益巨大。</li>
+</ol>
+</div></details>
+<h4>渐进调优全记录（Ironwood 单核，峰值 <code>1028.75 TFLOP/s</code>）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">调优阶段</th>
+<th style="text-align:left">分块尺寸 <code>(br, bc)</code></th>
+<th style="text-align:left">Grid</th>
+<th style="text-align:left">执行耗时</th>
+<th style="text-align:left">实测算力</th>
+<th style="text-align:left">MFU 利用率</th>
+<th style="text-align:left">相对基准加速</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">XLA 三核融合基准</td>
+<td style="text-align:left">自动融合</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><code>10.31 ms</code></td>
+<td style="text-align:left"><code>~133 TFLOP/s</code></td>
+<td style="text-align:left"><code>~13%</code></td>
+<td style="text-align:left"><code>0.39×</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Pallas 基准</td>
+<td style="text-align:left"><code>(1024, 2048)</code></td>
+<td style="text-align:left"><code>(128, 4, 2)</code></td>
+<td style="text-align:left"><code>4.03 ms</code></td>
+<td style="text-align:left"><code>343.35 TFLOP/s</code></td>
+<td style="text-align:left"><strong>33.37%</strong></td>
+<td style="text-align:left"><code>1.00×</code></td>
+</tr>
+<tr>
+<td style="text-align:left">+ 调优 Q 分块尺寸</td>
+<td style="text-align:left"><code>(2048, 2048)</code></td>
+<td style="text-align:left"><code>(128, 2, 2)</code></td>
+<td style="text-align:left"><code>3.36 ms</code></td>
+<td style="text-align:left"><code>408.75 TFLOP/s</code></td>
+<td style="text-align:left"><strong>39.73%</strong></td>
+<td style="text-align:left"><code>1.20×</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>+ 最大 Logit 估计（MLE）</strong></td>
+<td style="text-align:left"><strong><code>(2048, 2048)</code> (MLE)</strong></td>
+<td style="text-align:left"><strong><code>(128, 2, 2)</code></strong></td>
+<td style="text-align:left"><strong><code>2.64 ms</code></strong></td>
+<td style="text-align:left"><strong><code>520.23 TFLOP/s</code></strong></td>
+<td style="text-align:left"><strong>50.27%</strong></td>
+<td style="text-align:left"><strong><code>1.53×</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left">过大尺寸（OOM 边界）</td>
+<td style="text-align:left"><code>(4096, 4096)</code></td>
+<td style="text-align:left">N/A</td>
+<td style="text-align:left">N/A</td>
+<td style="text-align:left">N/A</td>
+<td style="text-align:left">Memory Limit Exceeded</td>
+<td style="text-align:left">—</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="四splash-attention块稀疏与-flash-的终极融合">四、Splash Attention：块稀疏与 Flash 的终极融合</h2>
+<p><strong>Splash Attention = Sparse + Flash Attention</strong>。在因果解码、滑动窗口局部注意力（Local Attention）以及多文档打包（Sequence Packing / Segment IDs）等真实场景中，注意力矩阵的大片区域被掩码置零。普通 Flash Attention 仍会傻傻地把这些全零块搬进 VMEM、送入 MXU 算完再乘以 0；<strong>Splash Attention</strong> 则通过编译期/预处理期构造的 <strong>稀疏执行地图</strong>（<code>MaskInfo</code>），让硬件彻底跳过空块，将逻辑稀疏转化为真实的物理加速与功耗下降。</p>
+<h3 id="41-块级稀疏分类与-maskinfo-预处理压缩机制">4.1 块级稀疏分类与 <code>MaskInfo</code> 预处理压缩机制</h3>
+<p>将二维注意力掩码按 <code>(bq, bkv)</code> 划分为网格后，每个块只可能落入三种状态之一：</p>
+<ul>
+<li><strong><code>0</code>（All-Zero / 全零块）</strong>：整块全被掩码屏蔽 $\to$ <strong>彻底跳过</strong>，零 HBM 加载、零 MXU 计算。</li>
+<li><strong><code>1</code>（Partial Mask / 部分掩码块）</strong>：跨越掩码边界（如因果主对角线块）$\to$ 正常计算，并施加精细的逐元素掩码。</li>
+<li><strong><code>2</code>（Full Attention / 全有效块）</strong>：块内全部元素有效（如严格下三角块）$\to$ 直接计算，<strong>完全跳过掩码加载与 <code>jnp.where</code> 操作</strong>。</li>
+</ul>
+<p>以讲义中的标准示例拆解：<strong><code>seq_len = 4096</code>，分块 <code>[bq, bkv] = [1024, 2048]</code></strong>，整张因果掩码被切分为 $4 \times 2 = 8$ 个宏块：</p>
+<pre><code class="hljs language-text">                KV 块列索引 j
+              j = 0        j = 1
+            [0..2047]   [2048..4095]
+         ┌─────────────┬─────────────┐
+  i = 0  │  1 (部分:0)  │  0 (全零跳过) │   Q: [0..1023]
+  i = 1  │  1 (部分:1)  │  0 (全零跳过) │   Q: [1024..2047]
+  i = 2  │  2 (全有效)  │  1 (部分:0)  │   Q: [2048..3071]
+  i = 3  │  2 (全有效)  │  1 (部分:1)  │   Q: [3072..4095]
+         └─────────────┴─────────────┘
+</code></pre>
+<p>仔细观察这 4 个部分掩码块 <code>(0,0), (1,0), (2,1), (3,1)</code>：</p>
+<ul>
+<li>块 <code>(0,0)</code> 与块 <code>(2,1)</code> 的有效区域完全一致（都是左半 1024 列为下三角、右半 1024 列全零）—— 归为 <strong>唯一模式 Pattern 0</strong>！</li>
+<li>块 <code>(1,0)</code> 与块 <code>(3,1)</code> 的有效区域完全一致（都是左半 1024 列全 1、右半 1024 列为下三角）—— 归为 <strong>唯一模式 Pattern 1</strong>！</li>
+</ul>
+<p>因此，预处理函数一次性完成 <strong>剪枝 + 模式去重压缩 + 预取路由生成</strong>，产出驻留在高速 <strong>SMEM</strong> 中的 <code>MaskInfo</code> 紧凑元数据（末尾补 <code>0</code> 对齐静态长度 8）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">元数据数组名</th>
+<th style="text-align:left">示例数值 / 形状</th>
+<th style="text-align:left">存储位置</th>
+<th style="text-align:left">核心作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>num_active_blocks</code></td>
+<td style="text-align:left"><code>6</code>（8 块中跳过 2 块）</td>
+<td style="text-align:left">SMEM</td>
+<td style="text-align:left">动态决定网格长度，仅对活跃块发射执行线程</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>block_mask</code></td>
+<td style="text-align:left"><code>[1, 1, 2, 1, 2, 1, 0, 0]</code></td>
+<td style="text-align:left">SMEM</td>
+<td style="text-align:left">指示每个活跃块是 <code>1</code>（需要掩码）还是 <code>2</code>（全有效，免掩码）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>active_rows</code></td>
+<td style="text-align:left"><code>[0, 1, 2, 2, 3, 3, 0, 0]</code></td>
+<td style="text-align:left">SMEM</td>
+<td style="text-align:left">每个活跃块对应的 Q 轴块行坐标 $i$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>active_cols</code></td>
+<td style="text-align:left"><code>[0, 0, 0, 1, 0, 1, 0, 0]</code></td>
+<td style="text-align:left">SMEM</td>
+<td style="text-align:left">每个活跃块对应的 KV 轴块列坐标 $j$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>mask_next</code></td>
+<td style="text-align:left"><code>[0, 1, 0, 0, 1, 1, 0, 0]</code></td>
+<td style="text-align:left">SMEM</td>
+<td style="text-align:left"><strong>零延迟预取核心</strong>：提前告知硬件下一个活跃块需要载入哪一份唯一掩码模式，使其在当前计算飞行中异步预取</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>partial_mask_blocks</code></td>
+<td style="text-align:left">形状 <code>(2, 1024, 2048)</code></td>
+<td style="text-align:left">HBM $\to$ VMEM</td>
+<td style="text-align:left">仅存 <strong>2 份去重后的原始掩码模式</strong>，大幅压缩掩码显存占用与带宽</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-tokamax-splash-attention-调用接口与小序列块尺寸权衡">4.2 Tokamax Splash Attention 调用接口与小序列块尺寸权衡</h3>
+<p>在 Tokamax 中调用 Splash Attention 仅需构造静态掩码并指定三级分块参数 <code>SplashConfig</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+<span class="hljs-keyword">from</span> tokamax._src.ops.experimental.tpu.splash_attention <span class="hljs-keyword">import</span> splash_attention_kernel <span class="hljs-keyword">as</span> splash
+<span class="hljs-keyword">from</span> tokamax._src.ops.experimental.tpu.splash_attention <span class="hljs-keyword">import</span> splash_attention_mask <span class="hljs-keyword">as</span> mask_lib
+
+(bs, q_heads, kv_heads) = (<span class="hljs-number">8</span>, <span class="hljs-number">128</span>, <span class="hljs-number">128</span>)
+(q_seq_len, kv_seq_len) = (<span class="hljs-number">4096</span>, <span class="hljs-number">4096</span>)
+(qk_head_dim, v_head_dim) = (<span class="hljs-number">192</span>, <span class="hljs-number">128</span>)
+
+<span class="hljs-comment"># 1. 构造因果掩码，make_splash_mha 会在追踪期静态预计算 MaskInfo（本例仅 6/8 活跃块）</span>
+mask = mask_lib.make_causal_mask((q_seq_len, kv_seq_len))
+config = splash.SplashConfig(
+    block_q=<span class="hljs-number">1024</span>,
+    block_kv=<span class="hljs-number">2048</span>,
+    block_kv_compute=<span class="hljs-number">256</span>,
+)
+attn_fn = splash.make_splash_mha(mask, is_mqa=<span class="hljs-literal">False</span>, q_seq_shards=<span class="hljs-number">1</span>, config=config)
+attn_fn = jax.vmap(attn_fn, in_axes=(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>))
+
+<span class="hljs-comment"># 2. 生成输入并执行（内核内部借 mask_next 零延迟预取掩码元数据）</span>
+key, k1, k2, k3 = jax.random.split(jax.random.key(<span class="hljs-number">42</span>), <span class="hljs-number">4</span>)
+q = jax.random.uniform(k1, (bs, q_heads, q_seq_len, qk_head_dim), dtype=jnp.float32)
+k = jax.random.uniform(k2, (bs, kv_heads, kv_seq_len, qk_head_dim), dtype=jnp.float32)
+v = jax.random.uniform(k3, (bs, kv_heads, kv_seq_len, v_head_dim), dtype=jnp.float32)
+o = attn_fn(q, k, v).block_until_ready()
+</code></pre>
+<h4>短序列下的因果掩码“甜蜜点”权衡（MFU vs 稀疏剪枝效率）</h4>
+<p>在较小序列长度（如 $S = 4096$）上启用因果块稀疏，会出现一对尖锐的硬件矛盾：</p>
+<ul>
+<li><strong>大块</strong>（如 <code>block_q = block_kv = 2048</code>）：足以打满 Ironwood 巨大的双 <code>256 × 256</code> MXU，硬件 MFU 高，但对角线部分块内的“无效零填充区域”占比极大，做了大量无用功。</li>
+<li><strong>小块</strong>（如 <code>512</code>）：能更精细地贴合下三角边界、跳过更多全零块，但每个块的计算量过小，导致调度与访存开销反客为主，MFU 塌陷甚至退化为访存受限。</li>
+</ul>
+<details class="details-box"><summary>展开推导：因果块稀疏的无效填充比例（Fill-in Overhead）定量公式</summary><div class="details-body"><p>设序列长度为 $S$，采用正方形分块 $B_q = B_{kv} = B$，沿每条轴共切分 $n = S / B$ 个块：</p>
+<ol>
+<li><strong>理论最小因果有效元素数</strong>：下三角面积 $A_{\text{true}} = \frac{1}{2} S^2$（忽略对角线 $O(S)$ 项）。</li>
+<li><strong>块稀疏实际需要计算的活跃块数</strong>：对角线及下三角共 $\frac{n(n+1)}{2}$ 个块，覆盖总面积：
+\[A_{\text{computed}} = \frac{n(n+1)}{2} B^2 = \frac{1}{2} S^2 + \frac{1}{2} S B = A_{\text{true}} \left(1 + \frac{B}{S}\right)\]</li>
+<li><strong>无效填充计算占比</strong>（算了之后被掩码置零的元素占实际计算总量的比例）：
+\[\text{Waste Ratio} = \frac{A_{\text{computed}} - A_{\text{true}}}{A_{\text{computed}}} = \frac{B}{S + B}\]</li>
+</ol>
+<p>代入 $S = 4096$ 对比：</p>
+<ul>
+<li>若 $B = 2048$（$n = 2$）：活跃块 $3/4 = 75\%$，相对真实因果计算多做了 <strong>+50%</strong> 无效功（Waste Ratio $= 33.3\%$）。</li>
+<li>若 $B = 512$（$n = 8$）：活跃块 $36/64 = 56.25\%$，额外计算降至 <strong>+12.5%</strong>（Waste Ratio $= 11.1\%$），但单块面积缩小 16 倍导致 MFU 显著下跌。</li>
+<li>若 $S = 131{,}072$（128K 长上下文）：即使取超大块 $B = 2048$，额外计算也仅 $B/S = 1.56\%$！因此 <strong>序列越长，大块既享高 MFU 又享近乎完美的稀疏跳过收益</strong>。</li>
+</ul>
+</div></details>
+<h3 id="43-segment-ids-与复合联合掩码joint-masking">4.3 Segment IDs 与复合联合掩码（Joint Masking）</h3>
+<p>在大模型预训练中，为避免短文档填充浪费，通常把多条独立样本首尾拼接成一条定长的 <strong>打包序列</strong>（Packed Sequence），并为每个 token 分配 1D 整数标识 <code>q_segment_ids</code> 与 <code>kv_segment_ids</code>：</p>
+<ul>
+<li><strong>身份隔离规则</strong>：查询 $i$ 仅允许关注满足 <code>q_segment_ids[i] == kv_segment_ids[j]</code> 的键 $j$，彻底杜绝跨样本信息泄漏。</li>
+<li><strong>块对角稀疏</strong>（Block-Diagonal Sparsity）：天然在注意力矩阵中形成沿主对角线排布的独立子块，非对角区域整块跳过。</li>
+<li><strong>复合联合掩码</strong>：通过按位逻辑与（<code>functools.reduce(jnp.logical_and, masks)</code>）将 <strong>静态掩码</strong>（如因果/填充）、<strong>动态位置掩码</strong>（如局部滑动窗口）与 <strong>Segment ID 掩码</strong> 统一融合：
+\[M_{\text{joint}}[i, j] = M_{\text{static}}[i, j] \;\land\; M_{\text{dynamic}}(q_{\text{seq}}[i],\, k_{\text{seq}}[j]) \;\land\; \mathbb{I}\!\big(\text{seg}_q[i] = \text{seg}_{kv}[j]\big)\]
+例如 <code>Local + Segment</code> 联合掩码会制造极高密度的稀疏对角带，全部烘焙进同一份 <code>MaskInfo</code> 稀疏地图中，硬件无需多次求值。</li>
+</ul>
+<h3 id="44-splash-attention-pallascall-架构地址映射与状态机控制流">4.4 Splash Attention <code>pallas_call</code> 架构、地址映射与状态机控制流</h3>
+<p>Splash Attention 的内核调用精确划分了 <strong>SMEM 标量预取</strong>、<strong>VMEM 张量流</strong> 与 <strong>HBM 残差输出</strong>：</p>
+<ul>
+<li><strong>并行执行网格</strong>：<code>grid = (num_q_heads, num_active_blocks)</code> —— 第一维跨注意力头并行，第二维把稀疏二维块坐标展平为一维线性编号 <code>grid_idx</code>（仅遍历 <code>fwd_mask_info.num_active_blocks[0]</code> 个活跃块）。</li>
+<li><strong>6 项 SMEM 预取元数据</strong>（<code>num_scalar_prefetch = 6</code>）：在计算线程启动前主动预取至极速 SMEM，包含 <code>active_rows</code>、<code>active_cols</code>、<code>mask_next</code>、<code>bounds_start</code>、<code>bounds_end</code>、<code>block_mask</code>。</li>
+<li><strong>VMEM 输入张量</strong>：<code>q</code>、<code>k</code>、<code>v</code>、<code>q_segment_ids</code>、<code>kv_segment_ids</code>、<code>partial_mask_blocks</code> 以及 <strong><code>q_sequence</code></strong>（保存当前 Q 块的全局绝对位置索引；例如全长 $L = 8192$、起始于 2048 的块内存储 <code>2048, 2049, ..., 4095</code>，供动态局部/因果掩码实时计算）。</li>
+<li><strong>线性到二维坐标解包（<code>_unravel</code>）</strong>：每个 <code>BlockSpec</code> 的 <code>index_map</code> 接收 <code>(h, grid_idx, rows_ref, cols_ref, *refs)</code>，先查 SMEM 表读出二维块坐标 $i = \text{rows\_ref}[\text{grid\_idx}]$、$j = \text{cols\_ref}[\text{grid\_idx}]$：
+<ul>
+<li><code>q_index_map</code> 仅用 <code>(h, i)</code> 定位 Q 块（忽略 $j$，同一 Q 行遍历多个 KV 列时直接复用 VMEM 里的 Q 块！）；</li>
+<li><code>k_index_map</code>、<code>v_index_map</code> 用 <code>(h_kv, j)</code> 定位 K/V 块（天然兼容 MQA/GQA 的 <code>h_kv</code> 映射）；</li>
+<li><code>mask_index_map</code> 查 <code>mask_next[grid_idx]</code> 取回对应的 <code>[bq, bkv]</code> 压缩局部掩码切片。</li>
+</ul>
+</li>
+<li><strong>VMEM 临时累加器与 HBM 残差输出</strong>：
+<ul>
+<li>VMEM Scratch 缓冲区：<code>o_scratch</code>、<code>m_scratch</code>、<code>l_scratch</code> 跨同一 Q 行的多个 KV 块维持状态。</li>
+<li>HBM 输出：最终归一化输出 <code>O</code>（形状 <code>(Head, S, d_v)</code>），以及供反向传播数值稳定重算使用的两份残差 <strong><code>LogSumExp</code></strong>（$L$ 残差）与 <strong><code>MaxLogits</code></strong>（$M$ 残差）。</li>
+</ul>
+</li>
+</ul>
+<h4><code>bounds_start</code> 与 <code>bounds_end</code> 驱动的稀疏行生命周期状态机</h4>
+<p>由于活跃块被压缩成了线性序列 <code>grid_idx</code>，同一 Q 块行可能对应 1 个、2 个或任意多个活跃 KV 块。内核如何知道何时清零 VMEM 累加器、何时归一化并写回 HBM？答案正是预计算好的两个布尔数组 <code>bounds_start</code> 和 <code>bounds_end</code>！对照前文 4×2 因果分块示例（6 个活跃块，索引 <code>0..5</code>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><code>grid_idx</code></th>
+<th style="text-align:center"><code>0</code></th>
+<th style="text-align:center"><code>1</code></th>
+<th style="text-align:center"><code>2</code></th>
+<th style="text-align:center"><code>3</code></th>
+<th style="text-align:center"><code>4</code></th>
+<th style="text-align:center"><code>5</code></th>
+<th style="text-align:center"><code>6</code>（填充）</th>
+<th style="text-align:center"><code>7</code>（填充）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>active_rows</code>（Q 块行）</strong></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>3</code></td>
+<td style="text-align:center"><code>3</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>active_cols</code>（KV 块列）</strong></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>bounds_start</code>（触发初始化）</strong></td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center">F</td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center">F</td>
+<td style="text-align:center">T</td>
+<td style="text-align:center">F</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>bounds_end</code>（触发归一化写回）</strong></td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center">F</td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center">F</td>
+<td style="text-align:center"><strong>T</strong></td>
+<td style="text-align:center">F</td>
+<td style="text-align:center">T</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>block_mask</code>（1=部分 / 2=全有效）</strong></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center"><code>0</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>内核控制流因此收敛为极其干净的三段式结构：</p>
+<ol>
+<li><strong>初始化（Init）</strong>：<code>@pl.when(should_initialize)</code>（由 <code>bounds_start[grid_idx]</code> 触发）在 VMEM 中初始化 <code>O, L, M</code> 临时累加器（如 Row 0 在 <code>0</code>、Row 1 在 <code>1</code>、Row 2 在 <code>2</code>、Row 3 在 <code>4</code> 触发）。</li>
+<li><strong>累加循环（Accumulation Loop）</strong>：根据 <code>block_mask_ref[grid_idx]</code> 分流 —— 若为 <code>2</code>（<code>should_not_mask = True</code>）直接做无掩码高速累加；若为 <code>1</code>（<code>should_not_mask = False</code>）则施加逐元素掩码后再累加（如 Row 2 在 <code>grid_idx=2</code> 免掩码、<code>grid_idx=3</code> 施加掩码）。</li>
+<li><strong>最终写回（Final Write）</strong>：<code>@pl.when(should_write)</code>（由 <code>bounds_end[grid_idx]</code> 触发）执行唯一一次延迟归一化除法，将完成的 <code>O</code>、<code>logsumexp</code> 和 <code>max_logits</code> 从 VMEM 写回 HBM（Row 0/1 立即结束写回，Row 2 在 <code>3</code> 写回，Row 3 在 <code>5</code> 写回）。</li>
+</ol>
+<h3 id="45-splash-attention-七步内核主体与-logit-soft-capping">4.5 Splash Attention 七步内核主体与 Logit Soft Capping</h3>
+<p>下面完整呈现 Splash Attention 累加循环内部的 <strong>七步核心代码</strong>（含掩码联合与 Logit 软截断）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 1. Logits 计算（MXU，累加器保持 FP32 精度）</span>
+qk = jax.lax.dot_general(q, k, qk_dims, preferred_element_type=jnp.float32)
+
+<span class="hljs-comment"># 2. 软截断与联合掩码（可选 Soft Cap + 静态/动态/Segment ID 三合一掩码）</span>
+<span class="hljs-comment">#    cap_logits(qk):</span>
+<span class="hljs-comment">#      logits = jnp.tanh(qk / attn_logits_soft_cap) * attn_logits_soft_cap</span>
+<span class="hljs-comment">#    mask = functools.reduce(jnp.logical_and, masks)</span>
+<span class="hljs-comment">#    qk = jnp.where(mask, cap_logits(qk), mask_value)</span>
+qk = apply_mask_and_soft_cap(qk)
+
+<span class="hljs-comment"># 3. 更新行最大 Logit（若开启 MLE 则直接以常数替代此步）</span>
+m_curr = qk.<span class="hljs-built_in">max</span>(axis=-<span class="hljs-number">1</span>)[:, <span class="hljs-literal">None</span>]
+m_next = jnp.maximum(m_prev, m_curr)
+
+<span class="hljs-comment"># 4. 稳定化指数分子与当前块局部和（借助 pltpu.repeat 对齐硬件 lane 广播）</span>
+s_curr = jnp.exp(qk - pltpu.repeat(m_next, bkv_repeats, axis=<span class="hljs-number">1</span>))
+l_curr = jax.lax.broadcast_in_dim(s_curr.<span class="hljs-built_in">sum</span>(axis=-<span class="hljs-number">1</span>), l_prev.shape, (<span class="hljs-number">0</span>,))
+
+<span class="hljs-comment"># 5. 计算重缩放系数 alpha 并更新运行分母</span>
+alpha = jnp.exp(m_prev - m_next)
+l_next = l_curr + alpha * l_prev
+
+<span class="hljs-comment"># 6. 当前分块加权值投影（MXU 执行 S_curr @ V）</span>
+o_curr = jax.lax.dot_general(s_curr, v, sv_dims)
+
+<span class="hljs-comment"># 7. 输出累加器动态重缩放与原地更新（无除法！）</span>
+alpha_o = pltpu.repeat(alpha, head_dim_v_repeats, axis=<span class="hljs-number">1</span>)[..., :o_scratch_ref.shape[-<span class="hljs-number">1</span>]]
+o_scratch_ref[:] = alpha_o * o_scratch_ref[:] + o_curr
+</code></pre>
+<p>其中 <strong>Logit Soft Capping</strong>（广泛应用于 Gemma-2 等模型，防止注意力 Logit 爆炸并稳定训练）：</p>
+<p>\[\text{cap}(x) = c \cdot \tanh\!\left(\frac{x}{c}\right)\]</p>
+<p>具有两个优良数学性质：（1）当 $|x| \ll c$ 时，由泰勒展开 $\tanh(u) \approx u$ 知 $\text{cap}(x) \approx x$，保持线性保真；（2）当 $|x| \to \infty$ 时平滑饱和至 $\pm c$，不仅抑制梯度震荡，更为前文 <strong>Max Logit Estimate（MLE）</strong> 提供了严格可证明的数学上界（取 <code>max_logit_const</code> $\ge c$ 即可确保绝不溢出！）。</p>
+<h3 id="46-deepseek-v3-实战张量解剖128-lane-向量对齐与全套优化全景">4.6 DeepSeek-V3 实战张量解剖、128-Lane 向量对齐与全套优化全景</h3>
+<p>在 DeepSeek-V3 尺度（<code>bs=8, heads=128, seq_len=4096, d_qk=192, d_v=128</code>）上配置 <code>block_q = 2048, block_kv = 2048, block_kv_compute = 2048</code>（沿 4096 序列仅划分 2×2 共 4 块），导出的 Custom Call 关键张量形状揭示了一个极易被忽视的硬件级巧思：</p>
+<ul>
+<li><code>q</code>: <code>bf16[8, 128, 4096, 192]</code>，<code>k</code>: <code>bf16[8, 128, 4096, 192]</code>，<code>v</code>: <code>bf16[8, 128, 4096, 128]</code></li>
+<li><code>block_mask</code>: <code>s8[4]</code>，<code>mask_next</code>: <code>s8[4]</code>（仅 4 字节级元数据！）</li>
+<li><strong><code>Logsumexp</code>: <code>f32[8, 128, 4096, 128]</code></strong> —— 为什么本该是标量向量 <code>[8, 128, 4096]</code> 的 <code>Logsumexp</code> 多出了一个尾维度 <strong><code>128</code></strong>？</li>
+</ul>
+<div class="intuition-box">
+<div class="box-label">硬件向量对齐（Hardware Vector Alignment）：从 <code>(bq,)</code> 填充到 <code>(bq, 128)</code></div>
+<p>TPU 向量内存总线与 VREG 的物理宽度是 <strong><code>NUM_LANES = 128</code></strong>（每个寄存器为 $8 \times 128$）。如果把每行一个标量的统计量 $M, L$ 按紧凑形状 <code>(bq,)</code> 存储，读写时无法对齐 128-lane 向量总线，会退化成大量低效的标量访存与跨 lane 重排；将其填充广播为 <code>(bq, 128)</code> 后，就能用 <strong>单条对齐的向量访存指令</strong> 整行吞吐，并且在计算 <code>qk - m_next</code> 时直接通过高效的 <code>pltpu.repeat</code> 复制匹配，以微小的 VMEM 空间换取显著的带宽与指令效率提升。</p>
+</div>
+<p>汇总 Splash Attention 的 <strong>七大系统级优化技术全景</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">优化类别</th>
+<th style="text-align:left">技术名称</th>
+<th style="text-align:left">核心工程目的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>I/O 与分块</strong></td>
+<td style="text-align:left">块级流水计算（Block-Wise Processing）</td>
+<td style="text-align:left">以 <code>(bq, bkv)</code> 分块计算 $Q \times KV$，绝不在 HBM 中物化 $O(S^2)$ 完整注意力矩阵</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>I/O 与分块</strong></td>
+<td style="text-align:left">外块调优 + 微块切分（Micro-Tiling）</td>
+<td style="text-align:left">将 <code>bq, bkv</code> 推至 VMEM 上限以拉满 HBM 并发，再以 <code>bkv_compute</code> 细分子块确保中间结果完全驻留向量寄存器、消除 <code>VSTORE.SPILL</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>稀疏加速</strong></td>
+<td style="text-align:left">稀疏执行地图（<code>MaskInfo</code>）</td>
+<td style="text-align:left">一次预处理生成驻留 SMEM 的 <code>active_rows / cols / block_mask / mask_next</code>，跳过全部全零块并零延迟预取压缩局部掩码</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>稀疏加速</strong></td>
+<td style="text-align:left">联合掩码（Joint Masking）</td>
+<td style="text-align:left">通过逻辑与将因果、动态滑动窗口与 Segment ID 合并为单一稀疏执行路径，防跨样本泄漏并叠加稀疏度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>数值稳定与算术</strong></td>
+<td style="text-align:left">Online Softmax 与延迟归一化</td>
+<td style="text-align:left">跨分块维护 <code>M, L</code> 残差并以 $\alpha$ 动态重缩放，将昂贵除法推迟到全行结束时执行一次</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>数值稳定与算术</strong></td>
+<td style="text-align:left">最大 Logit 估计（MLE）</td>
+<td style="text-align:left">用安全常数替代动态行最大值归约 <code>vmax</code>，从关键路径移除复杂向量归约指令，大幅拉高 VALU/MXU 吞吐</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>硬件对齐</strong></td>
+<td style="text-align:left">128-Lane 向量总线对齐</td>
+<td style="text-align:left">将标量累加缓冲 <code>M, L</code> 从 <code>(bq,)</code> 填充为 <code>(bq, 128)</code> 对齐 <code>NUM_LANES</code>，将零散标量读写转为单次高速向量事务</td>
+</tr>
+</tbody>
+</table></div>
+<p>反观未调优的 Splash Attention Pacchetto Trace（<code>seq_len = 4096, bq = 1024, bkv = 1024, bkv_compute = 1024</code>）：MXU 条带中依然存在明显空隙、无法维持 100% 稳态饱和，根因仍是 <code>bkv_compute = 1024</code> 叠加多组掩码状态导致向量寄存器压力过高，引发间歇性 <code>VLOAD:FILL</code> 与致命的 <code>VSTORE:SPILL</code>——这也正是下一节五项实战优化实验要逐一攻克的目标。</p>
+<hr>
+<h2 id="五五步实战调优指南与工程自检">五、五步实战调优指南与工程自检</h2>
+<h3 id="51-讲义-5-项进阶调优实验清单">5.1 讲义 5 项进阶调优实验清单</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">步骤</th>
+<th style="text-align:left">调优开关 / 参数</th>
+<th style="text-align:left">硬件层机制与预期观测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1</strong></td>
+<td style="text-align:left"><strong>外块 + 微块黄金配比</strong>：<code>bq = 2048, bkv = 2048, bkv_compute = 512</code></td>
+<td style="text-align:left">大外块保 HBM$\leftrightarrow$VMEM 吞吐与小网格，小计算块 <code>512</code> 释放 VRF 寄存器压力，检查 Pacchetto Trace 中 <code>VSTORE:SPILL</code> 显著消退、MXU 稳态条带趋于连续。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2</strong></td>
+<td style="text-align:left"><strong>开启算术简化（MLE）</strong>：设置 <code>max_logit_const = 70</code></td>
+<td style="text-align:left">绕过内层循环的动态 <code>vmax</code> 向量归约与 $\alpha$ 重缩放，观察 VALU 压力大幅下降、端到端 MFU 跃升。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3</strong></td>
+<td style="text-align:left"><strong>启用以 2 为底指数</strong>：设置 <code>use_base2_exp = True</code></td>
+<td style="text-align:left">用硬件原生单周期/低延迟指令 <code>exp2</code>（<code>vpow2</code>）替代自然指数 <code>exp</code>（利用恒等式 $e^x = 2^{x \log_2 e}$，将常数 $\log_2 e \approx 1.442695$ 预先合并进 $Q$ 的缩放系数 $1/\sqrt{d_k}$ 中零成本执行！），加速内核中执行最频繁的非线性算子。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4</strong></td>
+<td style="text-align:left"><strong>以算代存的稀疏权衡</strong>：禁用 <code>partial_mask_blocks</code> 传输，改用位置索引动态生成掩码</td>
+<td style="text-align:left">不再从 HBM 搬运巨大的 <code>[num_patterns, bq, bkv]</code> 掩码张量，改由 <code>q_sequence</code> / <code>k_sequence</code> 在 VALU 上实时比较生成因果/局部掩码，用富余的向量算力换取宝贵的 HBM/VMEM 带宽。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>5</strong></td>
+<td style="text-align:left"><strong>长序列扩展验证</strong>：在 <code>16K</code>、<code>32K</code>、<code>128K</code> 序列长度下剖析性能</td>
+<td style="text-align:left">验证随着序列拉长，大块因果填充浪费率 $B/(S+B)$ 趋近于 0，Splash Attention 的稀疏剪枝收益与稳态 MFU 随长度单调攀升。</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52-工程自检思考题">5.2 工程自检思考题</h3>
+<details class="details-box"><summary>自检 1：为什么在 Splash Attention 里开启 <code>use_base2_exp = True</code> 能近乎免费地加速指数运算？</summary><div class="details-body"><p><strong>解析</strong>：
+TPU VPU 的超越函数扩展单元（EUP）原生支持以 2 为底的指数指令 <code>vpow2.f32</code>，计算自然指数 $e^x$ 实际上要拆成 <code>vmul(x, log2(e))</code> + <code>vpow2</code>。在注意力计算中，$QK^\top$ 本来就需要乘以缩放因子 $s = 1/\sqrt{d_k}$；开启 <code>use_base2_exp = True</code> 后，只需在内核入口将缩放因子预先合并为 $s' = \frac{\log_2 e}{\sqrt{d_k}}$（直接乘在维度小得多的 $Q$ 矩阵上，成本几乎为零），内层 $b_q \times b_{kv}$ 矩阵上就可以直接发射单条 <code>vpow2</code> 指令，省去对整个二维分数块执行百万次额外乘法！</p>
+</div></details>
+<details class="details-box"><summary>自检 2：在 3D 矩阵乘与 Splash Attention 中，如何判断何时该把 <code>bkv_compute</code> 调小，何时该把 <code>bq / bkv</code> 调大？</summary><div class="details-body"><p><strong>解析</strong>：
+两类尺寸分别控制 <strong>两层不同的硬件存储边界</strong>：</p>
+<ul>
+<li><strong><code>bq, bkv</code>（外层 I/O 宏块）</strong> 控制 <strong>HBM $\leftrightarrow$ VMEM</strong> 的 DMA 并发与网格总迭代次数。如果 Pacchetto / XProf 显示核调用开销大、DMA 延迟藏不住，且 VMEM 仍有富余空间，就应 <strong>调大 <code>bq, bkv</code></strong> 直至逼近 VMEM 上限（但避免 OOM）。</li>
+<li><strong><code>bkv_compute</code>（内层计算微块）</strong> 控制 <strong>VMEM $\leftrightarrow$ VRF（向量寄存器）</strong> 的瞬时工作集。一旦在 Pacchetto Trace 中看到频繁的 <code>VSTORE.SPILL</code> 与 <code>VLOAD:FILL</code>（寄存器压力达 100%）导致 MXU 出现断层气泡，就应 <strong>保持外层大块不变，单独调小 <code>bkv_compute</code></strong>（如从 <code>2048</code> 降至 <code>1024</code> 或 <code>512</code>），消除溢出而不牺牲 HBM 搬运效率。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自检 3：为什么 <code>MaskInfo</code> 要放进 SMEM 而不是 HBM 或 VMEM，且 <code>mask_next</code> 为什么能实现“零延迟预取”？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><code>active_rows</code>、<code>active_cols</code>、<code>block_mask</code>、<code>mask_next</code>、<code>bounds_start</code>、<code>bounds_end</code> 均是长度等于活跃块数的极小 1D 标量控制数组，且每轮迭代开始前都要由标量单元读取来计算 <code>index_map</code> 地址与控制分支；通过 <code>num_scalar_prefetch=6</code> 提前常驻 <strong>SMEM</strong>（标量专属 SRAM），标量单元可在极低延迟下直接取址，完全不抢占 HBM 或 VMEM 通道。</li>
+<li>在异步流水线里，当硬件正在计算当前活跃块 <code>grid_idx</code> 时，DMA 引擎必须已经知道 <strong>下一个</strong> 活跃块所需的局部掩码是哪一份模式。<code>mask_next</code> 提前把这一查表结果编成线性序列存好，让 <code>mask_index_map</code> 在当前计算进行的同时就能触发下一块 <code>partial_mask_blocks</code> 的异步预取，从而将掩码加载延迟彻底隐藏在 MXU 计算周期之内。</li>
+</ol>
+</div></details>
+<h3 id="53-延伸阅读与开源代码索引">5.3 延伸阅读与开源代码索引</h3>
+<ul>
+<li><strong>FlashAttention 系列论文</strong>：FlashAttention-1（<a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a>）、FlashAttention-2、FlashAttention-3（GPU 侧深度解析见 <a href="../lec19-flashattention/">Lecture 19</a>）。</li>
+<li><strong>图示参考</strong>：<a href="https://insujang.github.io/2024-01-21/flash-attention/">FlashAttention 算法与 IO 剖析博客</a>。</li>
+<li><strong>生产级 Pallas 内核源码</strong>：
+<ul>
+<li><a href="https://github.com/openxla/tokamax">OpenXLA Tokamax 主仓库</a></li>
+<li><a href="https://github.com/openxla/tokamax/tree/main/tokamax/_src/ops/experimental/tpu/splash_attention">TPU Splash Attention Pallas 实现</a></li>
+<li><a href="https://github.com/vllm-project/tpu-inference/tree/main/tpu_inference/kernels/ragged_paged_attention/v3">vLLM TPU-Inference Ragged Paged Attention v3</a></li>
+</ul>
+</li>
+</ul>
+<div class="takeaway">
+<div class="box-label">全章核心总结与工程坐标</div>
+<ol>
+<li><strong>打破 XLA 抽象天花板</strong>：标准 XLA 融合在长序列多头注意力下被迫将 $O(S^2)$ 矩阵反复落盘 HBM（70%+ 带宽饱和、不足 25% FLOPs）；Pallas 绕过 HLO 经 <code>Mosaic MLIR → LLO</code> 下沉，把时间流调度与 VMEM 驻留权交还工程师，同时把 <code>T(8, 128)</code> 空间布局留给后端。</li>
+<li><strong>两级分块与异步流水是 TPU 高效内核的基石</strong>：<code>Grid + BlockSpec</code> 管理 HBM$\leftrightarrow$VMEM 宏分块与乒乓双缓冲（必要时以 <code>pltpu.emit_pipeline</code> / 手动 DMA 精细重叠）；增大宏块缩小网格可带来数倍加速（<code>512³ → 1024³</code> 提速 2.75×），而无重叠的同步 DMA 会将利用率打回 23.4%。</li>
+<li><strong>微架构级协同调优决定 MFU 上限</strong>：结合分块 Online Softmax、延迟归一化、外块调优（<code>2048×2048</code>）、内层微块切分（<code>bkv_compute</code> 消灭 <code>VSTORE.SPILL</code>）、寄存器直连流水（压测去 <code>named_scope</code>）以及 Max Logit Estimate（绕过 <code>vmax</code>），可将 TPU Ironwood 注意力 MFU 从 XLA 的 ~13% 一路拉升至 <strong>50.27%</strong>。</li>
+<li><strong>Splash Attention 将结构稀疏转化为物理加速</strong>：通过一次预处理的 SMEM 稀疏地图 <code>MaskInfo</code>（剪枝全零块 + 去重局部掩码 + <code>mask_next</code> 零延迟预取）、Segment ID 联合掩码、<code>bounds_start/end</code> 稀疏行状态机以及 128-lane 向量对齐，在长上下文与打包序列场景中同时兑现高算力密度与稀疏跳过收益。</li>
+</ol>
+</div>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec10-jax-xla-tpu/"><span class="pager-dir">← 上一节 (L10)</span><span class="pager-title">L10 · JAX、XLA 与 TPU</span></a>
+        <a class="pager-card next" href="../lec12-data-parallel/"><span class="pager-dir">下一节 (L12) →</span><span class="pager-title">L12 · 分布式数据并行 DDP</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一超越-xla-自动融合为什么需要自定义-pallas-内核">一、超越 XLA 自动融合：为什么需要自定义 Pallas 内核？</a></li><li class="toc-h3"><a href="#11-标准注意力机制与-xla-三核融合的实测剖析">1.1 标准注意力机制与 XLA 三核融合的实测剖析</a></li><li class="toc-h3"><a href="#12-pallas-内核在-llm-训练与推理中的四大核心战场">1.2 Pallas 内核在 LLM 训练与推理中的四大核心战场</a></li><li class="toc-h2"><a href="#二pallas-内核编程核心与-tpu-存储执行模型">二、Pallas 内核编程核心与 TPU 存储/执行模型</a></li><li class="toc-h3"><a href="#21-tpu-存储层次算术强度与四大-pallas-内存空间">2.1 TPU 存储层次、算术强度与四大 Pallas 内存空间</a></li><li class="toc-h3"><a href="#22-从朴素内核到-vmem-oom再到异步流水线-api">2.2 从朴素内核到 VMEM OOM，再到异步流水线 API</a></li><li class="toc-h3"><a href="#23-两级分块物理布局-t8-128-与-vpu-三级流水">2.3 两级分块、物理布局 T(8, 128) 与 VPU 三级流水</a></li><li class="toc-h3"><a href="#24-分块矩阵乘法演进1d-to-2d-to-3d-grid-与-megacore">2.4 分块矩阵乘法演进：1D $\to$ 2D $\to$ 3D Grid 与 MegaCore</a></li><li class="toc-h3"><a href="#25-roofline-性能建模与-tpu-ironwood-算术强度推导">2.5 Roofline 性能建模与 TPU Ironwood 算术强度推导</a></li><li class="toc-h3"><a href="#26-pallas-五级编译栈从-python-到-mosaic-mlir-与-llo-vliw">2.6 Pallas 五级编译栈：从 Python 到 Mosaic MLIR 与 LLO VLIW</a></li><li class="toc-h3"><a href="#27-调优三板斧tile-尺寸算子融合与手动-dma-双缓冲">2.7 调优三板斧：Tile 尺寸、算子融合与手动 DMA 双缓冲</a></li><li class="toc-h2"><a href="#三tpu-上的-flash-attention算法推导与微架构级调优">三、TPU 上的 Flash Attention：算法推导与微架构级调优</a></li><li class="toc-h3"><a href="#31-deepseek-v3-尺度下的-xla-三核崩塌">3.1 DeepSeek-V3 尺度下的 XLA 三核崩塌</a></li><li class="toc-h3"><a href="#32-分块-online-softmax-与延迟归一化完整数学推导">3.2 分块 Online Softmax 与延迟归一化：完整数学推导</a></li><li class="toc-h3"><a href="#33-多头注意力mha与分组查询注意力gqa的显存视角">3.3 多头注意力（MHA）与分组查询注意力（GQA）的显存视角</a></li><li class="toc-h3"><a href="#34-朴素-pallas-mha-基准与-pacchetto-llo-瓶颈诊断">3.4 朴素 Pallas MHA 基准与 Pacchetto LLO 瓶颈诊断</a></li><li class="toc-h3"><a href="#35-四级微架构精调从-334-到-503-mfu">3.5 四级微架构精调：从 33.4% 到 50.3% MFU</a></li><li class="toc-h2"><a href="#四splash-attention块稀疏与-flash-的终极融合">四、Splash Attention：块稀疏与 Flash 的终极融合</a></li><li class="toc-h3"><a href="#41-块级稀疏分类与-maskinfo-预处理压缩机制">4.1 块级稀疏分类与 MaskInfo 预处理压缩机制</a></li><li class="toc-h3"><a href="#42-tokamax-splash-attention-调用接口与小序列块尺寸权衡">4.2 Tokamax Splash Attention 调用接口与小序列块尺寸权衡</a></li><li class="toc-h3"><a href="#43-segment-ids-与复合联合掩码joint-masking">4.3 Segment IDs 与复合联合掩码（Joint Masking）</a></li><li class="toc-h3"><a href="#44-splash-attention-pallascall-架构地址映射与状态机控制流">4.4 Splash Attention pallas_call 架构、地址映射与状态机控制流</a></li><li class="toc-h3"><a href="#45-splash-attention-七步内核主体与-logit-soft-capping">4.5 Splash Attention 七步内核主体与 Logit Soft Capping</a></li><li class="toc-h3"><a href="#46-deepseek-v3-实战张量解剖128-lane-向量对齐与全套优化全景">4.6 DeepSeek-V3 实战张量解剖、128-Lane 向量对齐与全套优化全景</a></li><li class="toc-h2"><a href="#五五步实战调优指南与工程自检">五、五步实战调优指南与工程自检</a></li><li class="toc-h3"><a href="#51-讲义-5-项进阶调优实验清单">5.1 讲义 5 项进阶调优实验清单</a></li><li class="toc-h3"><a href="#52-工程自检思考题">5.2 工程自检思考题</a></li><li class="toc-h3"><a href="#53-延伸阅读与开源代码索引">5.3 延伸阅读与开源代码索引</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

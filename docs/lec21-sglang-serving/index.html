@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 21：SGLang 结构化生成与高效推理 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="RadixAttention 前缀树缓存、有限状态机压缩解码与前端运行时协同" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec21-sglang-serving/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/" class="active"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L21 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 21：SGLang 结构化生成与高效推理</h1>
+        <p class="chapter-subtitle">RadixAttention 前缀树缓存、有限状态机压缩解码与前端运行时协同</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec21-sglang-serving/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导览与-llm-服务前置回顾">一、课程导览与 LLM 服务前置回顾</h2>
+<h3 id="slide-01-课程主题基于-radixattention-的大语言模型服务">Slide 01 · 课程主题：基于 RadixAttention 的大语言模型服务</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-01.jpg" alt="Slide 01：基于 RadixAttention 的大语言模型服务" loading="lazy" /><figcaption>Slide 01：基于 RadixAttention 的大语言模型服务</figcaption></figure>
+<p><strong>基于 RadixAttention 的大语言模型服务</strong>（LLM Serving with RadixAttention）</p>
+<ul>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>所属机构</strong>：卡内基梅隆大学计算机科学学院（Carnegie Mellon University, School of Computer Science）语言技术研究所（Language Technologies Institute, LTI）</li>
+<li><strong>课程标识</strong>：LLM Systems（大语言模型系统，CMU 11-868）</li>
+</ul>
+<hr>
+<h3 id="slide-02-大语言模型在线服务架构与生产负载规模">Slide 02 · 大语言模型在线服务架构与生产负载规模</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-02.jpg" alt="Slide 02：大语言模型在线服务架构与生产负载规模" loading="lazy" /><figcaption>Slide 02：大语言模型在线服务架构与生产负载规模</figcaption></figure>
+<p>本页以拓扑图与生产流量指标刻画大规模 LLM 在线服务（LLM Serving）的系统全貌：</p>
+<ul>
+<li><strong>系统核心拓扑</strong>：
+<ul>
+<li>左侧为海量并发用户群（<code>user</code>），向中央的 <strong>LLM Server</strong>（大语言模型推理服务器）发起请求。</li>
+<li><strong>LLM Server</strong> 对接右侧两大核心后端模块：上方的 <strong>Backend Computing Engine</strong>（后端计算引擎）与下方的 <strong>Memory (session data)</strong>（用于保存会话状态与 KV Cache 的显存/内存存储）；计算引擎与存储模块之间存在双向数据读写交互。</li>
+</ul>
+</li>
+<li><strong>典型生产级服务规模</strong>：
+<ul>
+<li><strong>2 亿日活跃用户</strong>（200 million DAU）；</li>
+<li><strong>每日 25 亿条提示词请求</strong>（2.5 billion prompt daily）；</li>
+<li><strong>每秒 3 万次并发请求</strong>（30k reqs/s）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-03-llm-请求调度器主循环">Slide 03 · LLM 请求调度器主循环</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-03.jpg" alt="Slide 03：LLM 请求调度器主循环" loading="lazy" /><figcaption>Slide 03：LLM 请求调度器主循环</figcaption></figure>
+<p><strong>LLM 请求调度器</strong>（LLM Request Scheduler）负责在主事件循环中持续编排请求接收、批处理构建、显存分配与模型执行，其五大核心职责如下：</p>
+<ol>
+<li><strong>接收输入消息</strong>（Receive input messages）</li>
+<li><strong>流式返回模型输出</strong>（Stream model outputs）</li>
+<li><strong>检查停止条件</strong>（Check the stop conditions，如命中 <code>[EOS]</code> 或达到最大生成长度）</li>
+<li><strong>重排请求并组装批次</strong>（Reorder requests and prepare a batch）</li>
+<li><strong>为下一批次与运行中批次分配显存</strong>（Allocate memory for the next batch and running batch）</li>
+</ol>
+<p>右侧给出标准调度器主循环伪代码：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+    recv_reqs = recv_requests()
+    process_input_requests(recv_reqs)
+    batch = get_next_batch_to_run()
+    result = run_batch(batch)
+    process_batch_result(batch, result)
+</code></pre>
+<hr>
+<h3 id="slide-04-kv-cache-管理与自回归注意力计算">Slide 04 · KV Cache 管理与自回归注意力计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-04.jpg" alt="Slide 04：KV Cache 管理与自回归注意力计算" loading="lazy" /><figcaption>Slide 04：KV Cache 管理与自回归注意力计算</figcaption></figure>
+<p>本页回顾自回归解码过程中的 <strong>KV Cache 管理</strong>（KV Cache Management）机制：</p>
+<ul>
+<li><strong>多层注意力计算图示（以两层 Transformer 为例）</strong>：
+<ul>
+<li>底部输入前缀序列为 <code>The</code>、<code>red</code>、<code>fox</code>，当前正在解码的新词元为 <code>sits</code>。</li>
+<li>在 <code>Layer1</code> 与 <code>Layer2</code> 中，历史词元（<code>The</code>、<code>red</code>、<code>fox</code>）的键（<code>K</code>）与值（<code>V</code>）向量（橙色长条）已在先前步中计算完毕并缓存；当前词元 <code>sits</code>（蓝色长条）只需计算自身的查询向量 $q$ 以及新的 <code>K</code>、<code>V</code>（浅青色），随后通过虚线箭头与全部历史前缀的 <code>K</code>、<code>V</code> 进行注意力交互。</li>
+</ul>
+</li>
+<li><strong>KV Cache 存储结构（右上角圆柱体）</strong>：
+<ul>
+<li>显存中的 <code>KV Cache</code> 按词元与网络层保存前缀 <code>The red fox</code> 对应的全部历史 $K$、$V$ 张量块，避免在后续每一步自回归解码中重复计算。</li>
+</ul>
+</li>
+<li><strong>单步注意力计算公式（右下角）</strong>：</li>
+</ul>
+<p>\[\text{Att} = \text{Softmax}(q \cdot K^T) \cdot V\]</p>
+<hr>
+<h3 id="slide-05-基于-pagedattention-的-kv-cache-分页管理">Slide 05 · 基于 PagedAttention 的 KV Cache 分页管理</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-05.jpg" alt="Slide 05：基于 PagedAttention 的 KV Cache 分页管理" loading="lazy" /><figcaption>Slide 05：基于 PagedAttention 的 KV Cache 分页管理</figcaption></figure>
+<p>本页回顾上一讲 <a href="../lec20-pagedattention/">Lecture 20（PagedAttention 与 vLLM）</a> 中引入的分页显存管理机制（KV Cache Management with PagedAttention）：</p>
+<ul>
+<li><strong>示例请求</strong>：<code>Request A</code>，提示词为 <code>Prompt: &quot;Alan Turing is a computer scientist&quot;</code>。</li>
+<li><strong>逻辑 KV 块（Logical KV blocks，左侧）</strong>：每个块固定包含 4 个词元槽位。
+<ul>
+<li><code>block 0</code>：<code>Alan</code> | <code>Turing</code> | <code>is</code> | <code>a</code>（已填满 4 个槽位）；</li>
+<li><code>block 1</code>：<code>computer</code> | <code>scientist</code> | 空 | 空（已填充 2 个槽位）；</li>
+<li><code>block 2</code> 与 <code>block 3</code>：尚未分配。</li>
+</ul>
+</li>
+<li><strong>块表（Block table，中间）</strong>：记录逻辑块到物理块的映射关系及已填充槽位数（<code># Filled</code>）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">逻辑块编号</th>
+<th style="text-align:center">物理块编号（Physical block number）</th>
+<th style="text-align:center">已填充槽位数（# Filled）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>block 0</code></td>
+<td style="text-align:center"><code>7</code></td>
+<td style="text-align:center"><code>4</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>block 1</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><code>2</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>block 2</code></td>
+<td style="text-align:center"><code>–</code></td>
+<td style="text-align:center"><code>–</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>block 3</code></td>
+<td style="text-align:center"><code>–</code></td>
+<td style="text-align:center"><code>–</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>物理 KV 块（Physical KV blocks，右侧）</strong>：物理显存被划分为等长块（<code>block 0</code> 至 <code>block 7</code>），无需连续分配：
+<ul>
+<li>逻辑 <code>block 0</code> 通过块表映射到物理 <code>block 7</code>（存放 <code>Alan</code>、<code>Turing</code>、<code>is</code>、<code>a</code>）；</li>
+<li>逻辑 <code>block 1</code> 通过块表映射到物理 <code>block 1</code>（存放 <code>computer</code>、<code>scientist</code>）。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：Kwon et al., <em>Efficient Memory Management for Large Language Model Serving with PagedAttention</em>, SOSP 2023.</li>
+</ul>
+<hr>
+<h3 id="slide-06-本讲议程总览">Slide 06 · 本讲议程总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-06.jpg" alt="Slide 06：本讲议程总览" loading="lazy" /><figcaption>Slide 06：本讲议程总览</figcaption></figure>
+<p>本讲（Outline）围绕三大核心系统主题展开：</p>
+<ul>
+<li><strong>基于 RadixAttention 的 KV Cache 管理</strong>（KV Cache Management with RadixAttention）</li>
+<li><strong>缓存感知调度与负载均衡</strong>（Cache-aware scheduling and load balancing）</li>
+<li><strong>零开销调度器与工作进程</strong>（Zero-overhead scheduler and worker）</li>
+</ul>
+<hr>
+<h2 id="二基于-radixattention-的-kv-cache-管理">二、基于 RadixAttention 的 KV Cache 管理</h2>
+<h3 id="slide-07-pagedattention-共享机制中的显存与写时复制浪费">Slide 07 · PagedAttention 共享机制中的显存与写时复制浪费</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-07.jpg" alt="Slide 07：PagedAttention 共享机制中的显存与写时复制浪费" loading="lazy" /><figcaption>Slide 07：PagedAttention 共享机制中的显存与写时复制浪费</figcaption></figure>
+<p>本页剖析 <strong>PagedAttention 前缀共享机制中的资源浪费</strong>（Waste in PagedAttention sharing）：</p>
+<ul>
+<li><strong>双样本对比图示</strong>：<code>Sample A</code>（左侧黄色）与 <code>Sample B</code>（右侧绿色）共享几乎相同的长提示词前缀，两者仅在最后一个未填满的块中出现分歧：
+<ul>
+<li><strong>前三个逻辑块完全相同（粉色）</strong>：
+<ul>
+<li><code>The | future | of | cloud</code></li>
+<li><code>comput-ing | is | likely | to</code></li>
+<li><code>be | charac-terized | by | several</code></li>
+<li>这三个逻辑块直接指向中央 <code>Physical KV blocks</code> 中同一组物理块，实现零拷贝共享。</li>
+</ul>
+</li>
+<li><strong>第四个逻辑块出现词元级分歧</strong>：
+<ul>
+<li><code>Sample A</code> 为 <code>key | trends | that | [空]</code>；</li>
+<li><code>Sample B</code> 为 <code>key | trends | each | [空]</code>。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>写时复制（Copy-on-Write）开销</strong>：
+<ul>
+<li>由于 PagedAttention 以固定大小的块（block）为共享与引用计数粒度，当两个请求在同一块内的第三个槽位发生分歧（<code>that</code> 与 <code>each</code>）时，系统必须触发 <strong>Copy-on-Write</strong>（图中蓝色弧形箭头），将整个物理块复制一份，分别为 <code>Sample A</code> 与 <code>Sample B</code> 维护独立的物理块。</li>
+<li>这导致公共前缀中的 <code>key</code> 与 <code>trends</code> 被重复存储与拷贝。</li>
+</ul>
+</li>
+<li><strong>底部核心结论</strong>：除最后一个块之外，所有提示词块均可在请求之间共享（All prompt blocks (except the last) are <em>shared</em> across requests）；此外，PagedAttention 的块级共享难以在请求结束后跨多轮会话、跨用户、跨不同工作负载自动持久化复用任意粒度的公共前缀。</li>
+</ul>
+<hr>
+<h3 id="slide-08-使用-radixattention-管理-kv-cache">Slide 08 · 使用 RadixAttention 管理 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-08.jpg" alt="Slide 08：使用 RadixAttention 管理 KV Cache" loading="lazy" /><figcaption>Slide 08：使用 RadixAttention 管理 KV Cache</figcaption></figure>
+<p>本页正式引入 SGLang 提出的 <strong>RadixAttention</strong> KV Cache 管理机制（Managing KV Cache with RadixAttention）：</p>
+<ul>
+<li><strong>将 KV 显存指针存储在基数树（radix tree，即压缩前缀树 prefix tree）中</strong>：
+<ul>
+<li>每条边（edge）代表一段词元序列/字符串（each edge is a string）；</li>
+<li>每个节点（node）保存该边对应 KV 张量的显存指针（each node contains memory pointers of KVs）；</li>
+<li>从根节点到任意节点的整条路径所拼接的字符串，即代表对应的提示词前缀（the whole path's string represent the prefix）。</li>
+</ul>
+</li>
+<li><strong>为给定提示词检索可复用的 KV Cache</strong>：
+<ul>
+<li>在基数树中查找提示词的最长匹配前缀（lookup a prompt string's longest prefix from the radix tree）：通过逐边匹配实现极低开销的快速检索；</li>
+<li>返回结果包含两部分：<strong>匹配到的前缀词元数量</strong>（number of tokens in prefix matched）以及<strong>对应的匹配节点</strong>（the matched node）。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-09-基数树radix-tree前缀索引结构">Slide 09 · 基数树（Radix Tree）前缀索引结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-09.jpg" alt="Slide 09：基数树前缀索引结构" loading="lazy" /><figcaption>Slide 09：基数树前缀索引结构</figcaption></figure>
+<p>本页以具体实例直观展示 <strong>基数树</strong>（Radix Tree）的层级结构与路径前缀语义：</p>
+<ul>
+<li><strong>树形结构图示（左侧）</strong>：
+<ul>
+<li>根节点向下分出两条边：
+<ul>
+<li>左分支边为 <code>&quot;the red fox&quot;</code>，直达叶节点；</li>
+<li>右分支边为 <code>&quot;you are an assistant.&quot;</code>，到达中间节点后进一步分出三条子边：
+<ul>
+<li><code>&quot;what is&quot;</code>，继续分叉为两条叶边 <code>&quot;the weather&quot;</code> 与 <code>&quot;jellyfish&quot;</code>；</li>
+<li><code>&quot;please&quot;</code>，直达叶节点；</li>
+<li><code>&quot;translate&quot;</code>，直达叶节点。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>例如，从根沿 <code>&quot;you are an assistant.&quot;</code> $\rightarrow$ <code>&quot;what is&quot;</code> $\rightarrow$ <code>&quot;the weather&quot;</code> 走完的路径，即对应完整前缀 <code>&quot;you are an assistant. what is the weather&quot;</code>。</li>
+</ul>
+</li>
+<li><strong>结构定义（右侧标注）</strong>：
+<ul>
+<li>每条边对应一段字符串（each edge is a string）；</li>
+<li>整条路径上的字符串共同表示该节点对应的前缀（the whole path's string represent the prefix）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-10-用于-kv-cache-管理的基数树与-cpugpu-协同存储">Slide 10 · 用于 KV Cache 管理的基数树与 CPU/GPU 协同存储</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-10.jpg" alt="Slide 10：用于 KV Cache 管理的基数树与 CPU/GPU 协同存储" loading="lazy" /><figcaption>Slide 10：用于 KV Cache 管理的基数树与 CPU/GPU 协同存储</figcaption></figure>
+<p>本页阐明 RadixAttention 在主机内存（CPU）与设备显存（GPU）之间的分工协作（Radix Tree for KV Cache Management）：</p>
+<ul>
+<li><strong>CPU 与 GPU 的职责划分（右侧要点）</strong>：
+<ul>
+<li><strong>基数树结构本身维护在 CPU 内存中</strong>（RadixTree is maintained in CPU），仅存储轻量的词元序列索引与元数据；</li>
+<li>每条边对应一段字符串（each edge is a string）；</li>
+<li>整条路径的字符串表示完整前缀（the whole path's string represent the prefix）；</li>
+<li><strong>树中每个节点保存指向 GPU 显存的指针</strong>，指向该节点入边上各词元对应的实际 KV 张量（node points to the GPU memory storing the KVs on the edge）。</li>
+</ul>
+</li>
+<li><strong>指针映射图示（右下角 <code>KV in GPU mem</code> 区域）</strong>：
+<ul>
+<li>边 <code>&quot;you are an assistant.&quot;</code> 末端节点通过红色虚线箭头指向 GPU 显存中存放 <code>&quot;you are an assistant.&quot;</code> 的橙色 KV 张量组；</li>
+<li>边 <code>&quot;translate&quot;</code> 末端节点通过红色虚线箭头指向 GPU 显存中存放 <code>&quot;translate&quot;</code> 的橙色 KV 张量组。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-11-基数树边前缀与-gpu-显存-kv-指针映射续">Slide 11 · 基数树边前缀与 GPU 显存 KV 指针映射（续）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-11.jpg" alt="Slide 11：基数树边前缀与 GPU 显存 KV 指针映射" loading="lazy" /><figcaption>Slide 11：基数树边前缀与 GPU 显存 KV 指针映射</figcaption></figure>
+<p>本页为 Slide 10 的聚焦强化视图（Radix Tree for KV Cache Management），将右侧文字焦点集中于基数树语义与显存映射关系本身：</p>
+<ul>
+<li><strong>左侧树结构与右下角 <code>KV in GPU mem</code></strong>：保持相同的提示词前缀树（<code>&quot;the red fox&quot;</code>、<code>&quot;you are an assistant.&quot;</code> 及其子分支 <code>&quot;what is&quot;</code> $\rightarrow$ <code>&quot;the weather&quot;</code> / <code>&quot;jellyfish&quot;</code>、<code>&quot;please&quot;</code>、<code>&quot;translate&quot;</code>），并保留从 <code>&quot;you are an assistant.&quot;</code> 与 <code>&quot;translate&quot;</code> 节点指向 GPU 显存 KV 块的红色虚线指针。</li>
+<li><strong>右侧核心规则重申</strong>：
+<ul>
+<li>每条边是一段字符串（each edge is a string）；</li>
+<li>整条路径上的字符串拼接构成前缀（the whole path's string represent the prefix）；</li>
+<li>节点指向存储对应边上 KV 数据的 GPU 显存位置（node points to the GPU memory storing the KVs on the edge）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-12-基数树演进12为新请求插入初始-kv-cache">Slide 12 · 基数树演进（1–2）：为新请求插入初始 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-12.jpg" alt="Slide 12：为新请求插入初始 KV Cache" loading="lazy" /><figcaption>Slide 12：为新请求插入初始 KV Cache</figcaption></figure>
+<p>从本页起至 Slide 19，课程逐步演示 SGLang 论文中 RadixAttention 基数树在 9 个连续时刻的动态演进过程。本页展示阶段 <strong>(1)</strong> 与 <strong>(2)</strong>（Add KV for New Request Radix Tree）：</p>
+<ul>
+<li><strong>状态 (1)</strong>：初始时刻基数树为空，仅包含一个灰色的根节点（无任何已缓存前缀）。</li>
+<li><strong>状态 (2)</strong>：首个对话请求到达并执行完成，系统将其完整上下文及生成结果的 KV Cache 保留在显存中，并在基数树根节点下插入一条新边与绿色叶节点 <code>a</code>（绿色表示本步新增节点），边内容为：
+<ul>
+<li><code>You are a helpful assistant.</code></li>
+<li><code>User: Hello!</code></li>
+<li><code>Assistant: Hi!</code></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-13-基数树演进3为多轮对话的下一轮用户输入追加-kv-cache">Slide 13 · 基数树演进（3）：为多轮对话的下一轮用户输入追加 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-13.jpg" alt="Slide 13：为多轮对话的下一轮用户输入追加 KV Cache" loading="lazy" /><figcaption>Slide 13：为多轮对话的下一轮用户输入追加 KV Cache</figcaption></figure>
+<p>本页展示阶段 <strong>(3)</strong>（Add KVs for Next Round User Input in Chat）：</p>
+<ul>
+<li>同一用户发起第二轮对话输入 <code>User: Solve this problem ...</code>。</li>
+<li>调度器在基数树中进行前缀匹配，直接命中先前的节点 <code>b</code>（蓝色表示缓存命中节点，完整覆盖 <code>You are a helpful assistant. / User: Hello! / Assistant: Hi!</code>），跳过该段历史上下文的预填充计算。</li>
+<li>模型仅需对新输入及新回复计算 KV，并在节点 <code>b</code> 下方追加一条新边与绿色叶节点，边内容为：
+<ul>
+<li><code>User: Solve this problem ...</code></li>
+<li><code>Assistant: Sure! ...</code></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-14-基数树演进4新用户请求到达时的节点分裂与分支插入">Slide 14 · 基数树演进（4）：新用户请求到达时的节点分裂与分支插入</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-14.jpg" alt="Slide 14：新用户请求到达时的节点分裂与分支插入" loading="lazy" /><figcaption>Slide 14：新用户请求到达时的节点分裂与分支插入</figcaption></figure>
+<p>本页展示阶段 <strong>(4)</strong>（Node Split and Add for a new user's request）：</p>
+<ul>
+<li>一名新用户发送请求，共享相同的系统提示词 <code>You are a helpful assistant.</code>，但后续用户输入变为 <code>User: What can you do?</code>。</li>
+<li><strong>节点分裂（<code>node split</code>，图中红色斜体标注）</strong>：由于新请求仅匹配了原有边的前半段，基数树在 <code>You are a helpful assistant.</code> 末尾处将原边分裂，生成一个蓝色的公共前缀中间节点，无需重新计算系统提示词的 KV Cache。</li>
+<li><strong>分裂后的双分支结构</strong>：
+<ul>
+<li>左侧分支保留第一位用户的两轮对话：<code>User: Hello! / Assistant: Hi!</code> $\rightarrow$ <code>User: Solve this question... / Assistant: Sure! ...</code>（叶节点 <code>c</code>）；</li>
+<li>右侧分支为新用户插入绿色叶节点 <code>d</code>，边内容为 <code>User: What can you do? / Assistant: I can ...</code>。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-15-基数树演进5显存溢出时的-lru-节点驱逐">Slide 15 · 基数树演进（5）：显存溢出时的 LRU 节点驱逐</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-15.jpg" alt="Slide 15：显存溢出时的 LRU 节点驱逐" loading="lazy" /><figcaption>Slide 15：显存溢出时的 LRU 节点驱逐</figcaption></figure>
+<p>本页展示阶段 <strong>(5)</strong>（Node Eviction after next round of input）：</p>
+<ul>
+<li>第二位用户继续发送新一轮请求（<code>User: Write a story ...</code>），命中 <code>You are a helpful assistant.</code> 与 <code>User: What can you do? / Assistant: I can ...</code> 两个蓝色节点，并在其下方追加绿色叶节点 <code>User: Write a story ... / Assistant: Sure! ...</code>。</li>
+<li><strong>基于 LRU 的叶节点驱逐</strong>：当 GPU 显存中的 KV Cache 容量溢出时，系统按最近最少使用策略（LRU）优先驱逐最早未被访问的叶节点——此处左侧分支最底端的叶节点 <code>c</code> 被驱逐（图中以橙色虚线 <code>evicted</code> 与虚线框 <code>X</code> 标示），释放其占用的 GPU 显存块供新分支使用。</li>
+<li><strong>底部红色斜体说明</strong>：若缓存溢出，使用频率最低/最久未使用的 KV 节点将从 GPU 缓存中被驱逐（least used KV nodes are evicted from GPU Cache if over flow）。</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-16-基数树演进6插入带上下文学习示例的用户请求-kv-cache">Slide 16 · 基数树演进（6）：插入带上下文学习示例的用户请求 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-16.jpg" alt="Slide 16：插入带上下文学习示例的用户请求 KV Cache" loading="lazy" /><figcaption>Slide 16：插入带上下文学习示例的用户请求 KV Cache</figcaption></figure>
+<p>本页展示阶段 <strong>(6)</strong>（Add KV for User Request with In-context Examples）：</p>
+<ul>
+<li>一个包含少样本上下文示例（In-context Examples / Few-shot）的新请求到达，其提示词未与现有系统提示词共享前缀，因此直接从根节点引出一条新分支并生成绿色叶节点 <code>e</code>。</li>
+<li>新增边的内容包含上下文示例及首个待答问题与回答：
+<ul>
+<li><code>Question 1: ...</code> / <code>Answer 1: ...</code></li>
+<li><code>Question 2: ...</code> / <code>Answer 2:...</code></li>
+<li><code>Question 3: ..</code> / <code>Answer 3: ..</code></li>
+</ul>
+</li>
+<li>左侧原有对话子树此时均处于空闲缓存状态（灰色节点）。</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-17-基数树演进7少样本前缀共享与多查询分支扩展">Slide 17 · 基数树演进（7）：少样本前缀共享与多查询分支扩展</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-17.jpg" alt="Slide 17：少样本前缀共享与多查询分支扩展" loading="lazy" /><figcaption>Slide 17：少样本前缀共享与多查询分支扩展</figcaption></figure>
+<p>本页展示阶段 <strong>(7)</strong>（Add KV for User Request with In-context Examples）：</p>
+<ul>
+<li>随后一批新的少样本查询请求到达，它们携带完全相同的上下文学习示例前缀（<code>Question 1: ...</code> 至 <code>Question 3:</code>），仅在 <code>Question 3</code> 的具体提问上不同（分别为 <code>When ...</code> 与 <code>How ...</code>）。</li>
+<li>右侧少样本分支发生节点分裂，形成蓝色的共享前缀节点（保存 <code>Question 1</code>、<code>Answer 1</code>、<code>Question 2</code>、<code>Answer 2</code> 与 <code>Question 3:</code> 的公共 KV Cache），其下挂接三个并列分支：
+<ul>
+<li>原有分支（灰色）：<code>What ... / Answer 3: ...</code>；</li>
+<li>新增分支 1（绿色）：<code>When ... / Answer 3: ...</code>；</li>
+<li>新增分支 2（绿色）：<code>How ... / Answer 3: ...</code>。</li>
+</ul>
+</li>
+<li>左侧原对话分支节点在图中依次标号为 <code>f</code>（<code>User: Hello! / Assistant: Hi!</code>）、<code>g</code>（<code>User: What can you do? / Assistant: I can ...</code>）与 <code>h</code>（<code>User: Write a story ... / Assistant: Sure! ...</code>）。</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-18-基数树演进8旧会话恢复后的-kv-cache-驱逐">Slide 18 · 基数树演进（8）：旧会话恢复后的 KV Cache 驱逐</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-18.jpg" alt="Slide 18：旧会话恢复后的 KV Cache 驱逐" loading="lazy" /><figcaption>Slide 18：旧会话恢复后的 KV Cache 驱逐</figcaption></figure>
+<p>本页展示阶段 <strong>(8)</strong>（KV Eviction after next round of prior user session）：</p>
+<ul>
+<li>早期第一位用户的会话重新活跃，命中左侧路径 <code>You are a helpful assistant.</code> 与 <code>User: Hello! / Assistant: Hi!</code>（两个蓝色命中节点）。由于该会话之前的第二轮记录已在阶段 (5) 被驱逐，系统重新计算并追加第二轮与最新第三轮对话，生成绿色叶节点 <code>i</code>：
+<ul>
+<li><code>User: Solve this question... / Assistant: Sure! ...</code></li>
+<li><code>User: How about ..? / Assistant: It is a ...</code></li>
+</ul>
+</li>
+<li><strong>级联驱逐</strong>：GPU 缓存再次触发溢出，系统自底向上按 LRU 依次驱逐最久未用的第二位用户整条分支（节点 <code>h</code> 与 <code>g</code>，图中以橙色虚线与两个 <code>X</code> 框标注 <code>evicted</code>）。</li>
+<li>右侧三个少样本查询叶节点（标号为 <code>j</code>、<code>k</code>、<code>l</code>）因近期访问过而得以保留。</li>
+<li><strong>底部红色斜体说明</strong>：若缓存溢出，最久未使用的 KV 节点将从 GPU 缓存中被驱逐（least used KV nodes are evicted from GPU Cache if over flow）。</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-19-基数树演进9上下文提示多路生成与跨分支-kv-驱逐">Slide 19 · 基数树演进（9）：上下文提示多路生成与跨分支 KV 驱逐</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-19.jpg" alt="Slide 19：上下文提示多路生成与跨分支 KV 驱逐" loading="lazy" /><figcaption>Slide 19：上下文提示多路生成与跨分支 KV 驱逐</figcaption></figure>
+<p>本页展示阶段 <strong>(9)</strong>（Next round of In-context Prompt – Evicting KVs），完整体现 RadixAttention 对多路采样（Parallel Sampling / Self-Consistency）的支持：</p>
+<ul>
+<li>针对 <code>What ... / Answer 3:</code> 这一少样本问题，请求发起多路候选回答生成。系统连续命中两个蓝色前缀节点（公共少样本示例节点与 <code>What ... / Answer 3:</code> 节点），并在后者下方展开 4 条并行生成分支：
+<ul>
+<li><code>This is ...</code>（灰色，复用已有前缀/生成片段）；</li>
+<li><code>Let us ...</code>（绿色，新增生成）；</li>
+<li><code>We can ...</code>（绿色，新增生成）；</li>
+<li><code>To solve ...</code>（绿色，新增生成）。</li>
+</ul>
+</li>
+<li><strong>跨子树 LRU 驱逐</strong>：为容纳新生成的三路分支 KV Cache，系统同时驱逐了全局最久未用的三个叶节点（图中三处橙色虚线 <code>evicted</code> 与 <code>X</code>）：左侧对话树的叶节点 <code>i</code>，以及右侧少样本分支中未被本次访问的叶节点 <code>k</code>（<code>When ...</code>）与 <code>l</code>（<code>How ...</code>）。</li>
+<li><strong>底部红色斜体说明</strong>：若缓存溢出，最久未使用的 KV 节点将从 GPU 缓存中被驱逐（least used KV nodes are evicted from GPU Cache if over flow）。</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h2 id="三缓存感知调度与负载均衡">三、缓存感知调度与负载均衡</h2>
+<h3 id="slide-20-议程推进缓存感知调度与负载均衡">Slide 20 · 议程推进：缓存感知调度与负载均衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-20.jpg" alt="Slide 20：议程推进 缓存感知调度与负载均衡" loading="lazy" /><figcaption>Slide 20：议程推进 缓存感知调度与负载均衡</figcaption></figure>
+<p>议程（Outline）推进至第二部分（红色箭头指向第二项）：</p>
+<ul>
+<li>基于 RadixAttention 的 KV Cache 管理（KV Cache Management with RadixAttention）</li>
+<li><strong>$\rightarrow$ 缓存感知调度与负载均衡</strong>（Cache-aware scheduling and load balancing）</li>
+<li>零开销调度器与工作进程（Zero-overhead scheduler and worker）</li>
+</ul>
+<hr>
+<h3 id="slide-21-集成-radixattention-的请求调度器">Slide 21 · 集成 RadixAttention 的请求调度器</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-21.jpg" alt="Slide 21：集成 RadixAttention 的请求调度器" loading="lazy" /><figcaption>Slide 21：集成 RadixAttention 的请求调度器</figcaption></figure>
+<p>本页对比展示了引入 RadixAttention 之后的请求调度器（Scheduler with RadixAttention），其中第 4 项（橙色高亮）是相较于基础调度器（Slide 03）最核心的演进：</p>
+<ol>
+<li>接收输入消息（Receive input messages）</li>
+<li>流式返回模型输出（Stream model outputs）</li>
+<li>检查停止条件（Check the stop conditions）</li>
+<li><strong>维护基数树并执行请求重排</strong>（Maintaining radix tree and request reorder）</li>
+<li>为下一批次分配显存（Allocate memory for the next batch）</li>
+</ol>
+<p>右侧主循环骨架保持一致，核心调度逻辑封装在 <code>get_next_batch_to_run()</code> 与 <code>process_batch_result()</code> 中：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+    recv_reqs = recv_requests()
+    process_input_requests(recv_reqs)
+    batch = get_next_batch_to_run()
+    result = run_batch(batch)
+    process_batch_result(batch, result)
+</code></pre>
+<ul>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-22-sglang-调度器内部执行逻辑剖析">Slide 22 · SGLang 调度器内部执行逻辑剖析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-22.jpg" alt="Slide 22：SGLang 调度器内部执行逻辑剖析" loading="lazy" /><figcaption>Slide 22：SGLang 调度器内部执行逻辑剖析</figcaption></figure>
+<p>本页深入剖析 <strong>SGLang 调度器内部实现</strong>（Inside Scheduler of SGLang），拆解 <code>get_next_batch_to_run()</code> 与结果处理的核心状态机：</p>
+<ul>
+<li><strong><code>get_next_batch_to_run()</code> 调度分支</strong>：
+<ul>
+<li><strong>若存在刚完成预填充（prefill）的批次</strong>：将已完成预填充的请求移入解码批次（moving the completed prefill to decode batch）。</li>
+<li><strong>若存在新的预填充请求</strong>：调用 <code>get_new_batch_prefill</code>：
+<ul>
+<li>根据当前批次中的可用槽位以及等待队列中的请求情况（计算各请求的调度优先级），选取新请求并调用 <code>addPrefill</code> 加入预填充批次。</li>
+</ul>
+</li>
+<li><strong>若无新的预填充请求</strong>：调用 <code>update_running_batch()</code> 继续执行解码阶段：
+<ul>
+<li>通过 <code>check_decode_mem</code> 检查当前 GPU 显存是否足以支撑所有运行中请求的下一步解码：
+<ul>
+<li><strong>充足（<code>yes</code>）</strong> $\rightarrow$ 执行 <code>prepare_for_decode</code>，并调低 <code>new_token_ratio</code>（保守预估的新生成词元比例系数，以允许更高并发）；</li>
+<li><strong>不足（<code>no</code>）</strong> $\Rightarrow$ 执行 <code>batch.retract_decode</code>（回退/抢占部分解码请求），调高 <code>new_token_ratio</code>，并将被回退的请求重新放回 <code>prefill_waiting_list</code> 等待队列。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong><code>process_batch_result</code> 结果处理</strong>：
+<ul>
+<li>检查批次中是否有请求已满足停止条件而完成；</li>
+<li>对已完成请求释放其 KV Cache 占用——<strong>仅释放引用计数，而非立刻回收物理显存</strong>（only reference, not actually free mem），使对应的 KV 块继续留在基数树中供后续请求复用，直至显存紧张时由 LRU 统一驱逐。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-23-基于-radixattention-的-kv-缓存感知调度器与前缀排序算法">Slide 23 · 基于 RadixAttention 的 KV 缓存感知调度器与前缀排序算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-23.jpg" alt="Slide 23：基于 RadixAttention 的 KV 缓存感知调度器与前缀排序算法" loading="lazy" /><figcaption>Slide 23：基于 RadixAttention 的 KV 缓存感知调度器与前缀排序算法</figcaption></figure>
+<p>本页给出 <strong>KV 缓存感知调度器</strong>（KV Cache-aware Scheduler with RadixAttention）的核心策略、命中率定义与伪代码实现：</p>
+<ul>
+<li><strong>最长前缀优先调度策略</strong>：
+<ul>
+<li>对等待队列中的请求，按其在基数树中匹配到的前缀长度进行排序（For requests in the queue, sort the requests according to matched prefix length），优先调度匹配前缀更长的请求以最大化 KV Cache 命中率（to maximize the KV cache hit），避免热点前缀在请求等待期间被 LRU 驱逐。</li>
+</ul>
+</li>
+<li><strong>缓存命中率定义（Hit rate）</strong>：</li>
+</ul>
+<p>\[\text{Hit rate} = \frac{\#\text{cached tokens}}{\#\text{total prompt tokens}}\]</p>
+<ul>
+<li><strong>批处理构造伪代码（右侧）</strong>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">get_next_batch</span>():
+    <span class="hljs-comment"># Match prefix</span>
+    <span class="hljs-keyword">for</span> req <span class="hljs-keyword">in</span> waiting_queue:
+        req.prefix_length = match_prefil(req, radix_tree_cache)
+
+    <span class="hljs-comment"># Sort according to the prefix_length</span>
+    waiting_queue.sort()
+
+    <span class="hljs-comment"># Add requests in the next batch within memory constraint</span>
+    next_prefill_batch = []
+    <span class="hljs-keyword">for</span> req <span class="hljs-keyword">in</span> waiting_queue:
+        <span class="hljs-keyword">if</span> can_run(req):
+            next_prefill_batch.append(req)
+
+    <span class="hljs-keyword">return</span> next_prefill_batch
+</code></pre>
+<p><em>(注：原幻灯片伪代码中前缀匹配函数写作 <code>match_prefil</code>，实际含义为在 <code>radix_tree_cache</code> 中执行前缀匹配并记录 <code>req.prefix_length</code>。)</em></p>
+<ul>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-24-缓存感知负载均衡器传统轮询数据并行的缓存命中瓶颈">Slide 24 · 缓存感知负载均衡器：传统轮询数据并行的缓存命中瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-24.jpg" alt="Slide 24：传统轮询数据并行的缓存命中瓶颈" loading="lazy" /><figcaption>Slide 24：传统轮询数据并行的缓存命中瓶颈</figcaption></figure>
+<p>当服务扩展至多工作节点（多 GPU 副本）集群时，单机 RadixAttention 必须配合 <strong>缓存感知负载均衡器</strong>（Cache-aware Load Balancer）：</p>
+<ul>
+<li><strong>核心背景</strong>：需要在多个工作节点（worker nodes）上协同维护各自的 KV Cache（Maintain KV-Caches on multiple worker nodes）。</li>
+<li><strong>反面基线：轮询数据并行（<code>Round Robin Data Parallel (SGLang v0.3)</code>）</strong>：
+<ul>
+<li>左侧进入 4 条请求：两条蓝色 <code>Prefix 1</code> 请求与两条橙色 <code>Prefix 2</code> 请求。</li>
+<li>中央的 <code>Round Robin Router</code>（轮询路由器）不感知前缀内容，机械地将请求轮流分发给两个 <code>Workers</code>。</li>
+<li>结果右侧每个 Worker 都同时收到一条 <code>Prefix 1</code> 和一条 <code>Prefix 2</code>，导致相同的公共前缀被分散到不同节点上重复计算与缓存，缓存容量被成倍稀释。</li>
+<li><strong>实测表现（右上角负向标注）</strong>：不具备缓存感知能力，缓存命中率仅约 <strong>20%</strong>（Not cache aware, ~20% Cache Hit Rate）。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-25-缓存感知负载均衡器基于近似基数树的缓存感知路由">Slide 25 · 缓存感知负载均衡器：基于近似基数树的缓存感知路由</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-25.jpg" alt="Slide 25：基于近似基数树的缓存感知路由" loading="lazy" /><figcaption>Slide 25：基于近似基数树的缓存感知路由</figcaption></figure>
+<p>本页介绍 SGLang v0.4 引入的 <strong>缓存感知数据并行路由</strong>（<code>Cache Aware Data Parallel (SGLang v0.4)</code>）：</p>
+<ul>
+<li><strong>核心路由原则</strong>：
+<ul>
+<li>预测各工作节点上的前缀 KV Cache 命中率（Predict prefix KV cache hit rates on workers）；</li>
+<li>将请求优先路由至前缀匹配率最高的工作节点（Select those with the highest match rates）。</li>
+</ul>
+</li>
+<li><strong>架构图示</strong>：
+<ul>
+<li>左侧同样进入两条蓝色 <code>Prefix 1</code> 请求与两条橙色 <code>Prefix 2</code> 请求。</li>
+<li>中央的 <strong>Cache-Aware Router</strong>（缓存感知路由器）为每个下游 Worker 维护一棵轻量的 <strong>Approximate Tree</strong>（近似基数树，灰色树图标），用以低开销预测对应 Worker 上真实 <strong>Actual Tree</strong>（实际基数树，绿色树图标）中的缓存状态。</li>
+<li>路由结果（右侧）：两条 <code>Prefix 1</code> 请求被定向汇聚至上方 Worker，两条 <code>Prefix 2</code> 请求被定向汇聚至下方 Worker，从而在各节点内部实现高局部性前缀复用。</li>
+<li><strong>实测表现（右上角正向标注）</strong>：具备缓存感知能力，缓存命中率大幅提升至约 <strong>75%</strong>（Cache aware, ~75% Cache Hit Rate）。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-26-缓存感知负载均衡器的副本映射与吞吐性能对比">Slide 26 · 缓存感知负载均衡器的副本映射与吞吐性能对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-26.jpg" alt="Slide 26：缓存感知负载均衡器的副本映射与吞吐性能对比" loading="lazy" /><figcaption>Slide 26：缓存感知负载均衡器的副本映射与吞吐性能对比</figcaption></figure>
+<p>本页以副本亲和映射图与实测数据表量化 <strong>缓存感知负载均衡器</strong>（Cache-aware Load Balancer）的收益：</p>
+<ul>
+<li><strong>前缀到副本组的亲和路由示意（上半部分）</strong>：
+<ul>
+<li>路由树将 <code>Prefix 1</code> 对应的请求集合导向 <code>Replica 1, replica 2</code>；</li>
+<li>将 <code>Prefix 2</code> 对应的请求集合导向 <code>Replica 3, replica 4</code>。</li>
+<li>在保障负载均衡的同时，显著减少跨副本的重复预填充计算。</li>
+</ul>
+</li>
+<li><strong>轮询与缓存感知负载均衡性能对比表（下半部分）</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">评测指标</th>
+<th style="text-align:center">轮询路由（Round robin）</th>
+<th style="text-align:center">缓存感知负载均衡器（Cache aware load balancer）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>吞吐量（Throughput, token/s）</strong></td>
+<td style="text-align:center"><code>82665</code></td>
+<td style="text-align:center"><code>158596</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>缓存命中率（Cache hit rate）</strong></td>
+<td style="text-align:center"><code>20%</code></td>
+<td style="text-align:center"><code>75%</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>从实测结果可见，缓存命中率由 <code>20%</code> 提升至 <code>75%</code> 后，系统整体吞吐量几乎翻倍（约 <strong>1.92 倍</strong>加速）。</p>
+<ul>
+<li><strong>参考文献脚注</strong>：Zheng et al., <em>SGLang: efficient execution of structured language model programs</em>, NeurIPS 2024.</li>
+</ul>
+<hr>
+<h2 id="四零开销调度器工作进程重叠与系统全链路">四、零开销调度器、工作进程重叠与系统全链路</h2>
+<h3 id="slide-27-议程推进零开销调度器与工作进程">Slide 27 · 议程推进：零开销调度器与工作进程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-27.jpg" alt="Slide 27：议程推进 零开销调度器与工作进程" loading="lazy" /><figcaption>Slide 27：议程推进 零开销调度器与工作进程</figcaption></figure>
+<p>议程（Outline）推进至第三部分（红色箭头指向第三项）：</p>
+<ul>
+<li>基于 RadixAttention 的 KV Cache 管理（KV Cache Management with RadixAttention）</li>
+<li>缓存感知调度与负载均衡（Cache-aware scheduling and load balancing）</li>
+<li><strong>$\rightarrow$ 零开销调度器与工作进程</strong>（Zero-overhead scheduler and worker）</li>
+</ul>
+<hr>
+<h3 id="slide-28-阻塞式调度器引入的-cpu-调度开销">Slide 28 · 阻塞式调度器引入的 CPU 调度开销</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-28.jpg" alt="Slide 28：阻塞式调度器引入的 CPU 调度开销" loading="lazy" /><figcaption>Slide 28：阻塞式调度器引入的 CPU 调度开销</figcaption></figure>
+<p>本页揭示传统同步阻塞调度器导致的 GPU 空泡与 <strong>CPU 调度开销</strong>（CPU Overhead with Scheduler）：</p>
+<ul>
+<li><strong>CPU/GPU 串行执行时间线（顶部图示）</strong>：
+<ul>
+<li><code>CPU</code> 行上的 <code>Scheduler</code> 与 <code>GPU</code> 行上的 <code>Model Worker</code> 严格交替串行执行：<code>Scheduler</code> $\rightarrow$ <code>Model Worker</code> $\rightarrow$ <code>Scheduler</code> $\rightarrow$ <code>Model Worker</code> $\rightarrow$ <code>Scheduler</code> $\rightarrow$ <code>Model Worker</code>。</li>
+<li>每当 CPU 在执行调度逻辑时，昂贵的 GPU 处于完全空闲状态（出现明显计算空泡）。</li>
+</ul>
+</li>
+<li><strong>理想目标（居中标注）</strong>：实现 GPU 满载利用，彻底消除 CPU 调度开销（Ideal case: full GPU usage, eliminate CPU overhead）。</li>
+<li><strong>CPU 调度器的五项核心工作（左下角 <code>Jobs of the CPU scheduler</code>）</strong>：
+<ul>
+<li>接收用户的输入消息（Receives input messages from the user）；</li>
+<li>处理模型工作进程返回的结果（Processes results from the model worker）；</li>
+<li>检查停止条件（Checks the stop conditions）；</li>
+<li>执行前缀匹配与请求重排（Runs prefix matching and request reorder）；</li>
+<li>为下一批次分配显存（Allocates memory for the next batch）。</li>
+</ul>
+</li>
+<li><strong>同步阻塞伪代码（右下角 <code>Pseudo code (every line is blocking)</code>）</strong>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+    recv_reqs = recv_requests()
+    process_input_requests(recv_reqs)
+    batch = get_next_batch_to_run()
+    result = run_batch(batch)
+    process_batch_result(batch , result)
+</code></pre>
+<p>由于上述每一行调用都是同步阻塞的，CPU 必须等待 <code>run_batch(batch)</code> 完成并同步回传结果后才能启动下一轮调度，而 GPU 亦必须等待整个 CPU 调度流程结束后才能启动下一轮前向计算。</p>
+<hr>
+<h3 id="slide-29-重叠-cpu-调度器与-gpu-模型工作进程">Slide 29 · 重叠 CPU 调度器与 GPU 模型工作进程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-29.jpg" alt="Slide 29：重叠 CPU 调度器与 GPU 模型工作进程" loading="lazy" /><figcaption>Slide 29：重叠 CPU 调度器与 GPU 模型工作进程</figcaption></figure>
+<p>本页阐述如何 <strong>重叠 CPU 调度器与 GPU 模型工作进程</strong>（Overlap CPU scheduler and GPU worker）以隐藏 CPU 调度延迟：</p>
+<ul>
+<li><strong>阻塞调度与重叠调度时间线对比（顶部图示）</strong>：
+<ul>
+<li><strong>阻塞式调度器（Blocking Scheduler）</strong>：<code>Scheduler</code> 与 <code>Model Worker</code> 串行交替，GPU 轨道存在大量空白等待区间；</li>
+<li><strong>重叠式调度器（Overlapped Scheduler）</strong>：仅首个批次需要前置 <code>Scheduler</code> 启动，此后当 GPU 正在执行当前批次的 <code>Model Worker</code> 时，CPU 并行提前执行下一批次的 <code>Scheduler</code> 逻辑，使 GPU 上的连续 <code>Model Worker</code> 紧密衔接、消除空闲间隙。</li>
+</ul>
+</li>
+<li><strong>CPU 调度器职责列表（左下角 <code>Jobs of the CPU scheduler</code>）</strong>：
+<ul>
+<li>接收输入消息（Receive input messages）；</li>
+<li>流式发送模型输出（Stream model outputs）；</li>
+<li>检查停止条件（Check the stop conditions）；</li>
+<li>维护基数树并执行前缀匹配（Maintaining radix tree and run prefix matching）；</li>
+<li>为下一批次分配显存（Allocate memory for the next batch）。</li>
+</ul>
+</li>
+<li><strong>核心设计思想（右下角 <code>Ideas</code>）</strong>：
+<ul>
+<li><strong>延迟停止条件检查以解除数据依赖</strong>（Resolve the dependency by delaying the stop condition check）：当前步无需阻塞等待 GPU 采样结果返回以判断是否命中 <code>[EOS]</code>，而是乐观地提前为下一步准备元数据与调度批次，待前一步结果异步返回后再滞后一步处理终止逻辑（最多多算 1 个词元即被丢弃）；</li>
+<li><strong>利用 CUDA 事件（CUDA events）与 CUDA 流（CUDA streams）实现细粒度异步调度</strong>（Use CUDA events and streams to do fine-grained scheduling）。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：<em>NanoFlow: Towards Optimal Large Language Model Serving Throughput</em>, Kan Zhu et al.</li>
+</ul>
+<hr>
+<h3 id="slide-30-零开销-cpu-调度的实际性能剖析轨迹">Slide 30 · 零开销 CPU 调度的实际性能剖析轨迹</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-30.jpg" alt="Slide 30：零开销 CPU 调度的实际性能剖析轨迹" loading="lazy" /><figcaption>Slide 30：零开销 CPU 调度的实际性能剖析轨迹</figcaption></figure>
+<p>本页结合真实 GPU 性能剖析工具轨迹展示 <strong>零开销 CPU 调度</strong>（Zero-overhead CPU scheduling）的工程落地效果：</p>
+<ul>
+<li><strong>上半部分</strong>：重申 <code>Overlapped Scheduler</code> 的并行重叠模型——CPU 端的 <code>Scheduler</code> 与 GPU 端的连续 <code>Model Worker</code> 块完全并行。</li>
+<li><strong>下半部分（NVIDIA Nsight Systems 时间线剖析截图，时间窗口 <code>+250ms</code> 至 <code>+280ms</code>）</strong>：
+<ul>
+<li>在 <code>Processes (106)</code> $\rightarrow$ <code>[123335] python</code> $\rightarrow$ <code>CUDA HW (0000:04:00.0)</code> 硬件轨道下，<code>[All Streams]</code> 上的蓝紫色 GPU 核函数执行条带几乎无缝铺满整个时间轴：
+<ul>
+<li><strong>99.8% Kernels</strong>（核函数计算占比高达 99.8%）；</li>
+<li><strong>0.2% Memory</strong>（显存拷贝/操作仅占 0.2%）。</li>
+</ul>
+</li>
+<li>下方 <code>Threads (15)</code> 展示了 <code>[123335] pt_main_thread</code> 与 <code>[124390] pt_main_thread</code> 的运行情况：CPU 调度线程在 <code>OS runtime libraries</code>（如 <code>sem_wait</code>）与极短的 <code>CUDA API</code> 启动脉冲之间异步协作，成功将全部调度开销隐藏在 GPU 持续计算时间之内。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-31-调度器与工作进程重叠带来的吞吐提升基准测试">Slide 31 · 调度器与工作进程重叠带来的吞吐提升基准测试</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-31.jpg" alt="Slide 31：调度器与工作进程重叠带来的吞吐提升基准测试" loading="lazy" /><figcaption>Slide 31：调度器与工作进程重叠带来的吞吐提升基准测试</figcaption></figure>
+<p>本页以实际基准测试柱状图展示 <strong>调度器与工作进程重叠带来的性能提升</strong>（Increased Performance of Scheduler-worker Overlapping）：</p>
+<ul>
+<li><strong>基准测试配置</strong>：<code>Llama 3.2 3B Throughput Benchmark on H100 (Higher is Better)</code>（NVIDIA H100 GPU 上运行 Llama 3.2 3B 模型的输出吞吐量，单位 <code>token/s</code>，纵轴范围 <code>0</code> 至 <code>6000</code>）。由于小参数模型在 H100 上单步前向计算极快，CPU 调度开销在总耗时中占比尤为突出，因此该场景最能检验零开销调度器的实效。</li>
+<li><strong>三组系统实测吞吐对比</strong>：
+<ul>
+<li><strong>SOTA OSS baseline</strong>（蓝色柱）：约 <code>4150 token/s</code>；</li>
+<li><strong>SGLang v0.3</strong>（红色柱）：约 <code>4900 token/s</code>；</li>
+<li><strong>SGLang v0.4</strong>（黄色柱）：约 <code>5500 token/s</code>。</li>
+</ul>
+</li>
+<li><strong>左侧核心结论</strong>：SGLang v0.4 相比当时的最先进开源基线快 <strong>1.3 倍</strong>（1.3x faster than SOTA OSS baseline）。</li>
+</ul>
+<hr>
+<h3 id="slide-32-sglang-端到端完整请求执行流">Slide 32 · SGLang 端到端完整请求执行流</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-32.jpg" alt="Slide 32：SGLang 端到端完整请求执行流" loading="lazy" /><figcaption>Slide 32：SGLang 端到端完整请求执行流</figcaption></figure>
+<p>本页通过三大架构分区与 14 个带编号的数据流步骤，完整勾勒 <strong>SGLang 端到端请求执行全链路</strong>（Full Execution Flow on SGLang）：</p>
+<ul>
+<li><strong>三大系统分区</strong>：
+<ul>
+<li><strong>服务端组件（Server Components，左列）</strong>：<code>User Client</code>、<code>FastAPI Server</code>、<code>TokenizerManager</code>、<code>DetokenizerManager</code>；</li>
+<li><strong>调度器（Scheduler，中列）</strong>：<code>process_input_requests</code>、<code>get_next_batch_to_run</code>、<code>run_batch</code>、<code>process_batch_result</code>；</li>
+<li><strong>模型执行组件（Model Components，右列）</strong>：<code>TpModelWorker</code>（张量并行模型工作进程）、<code>ModelRunner</code>、<code>Model</code>、<code>AttentionBackend</code>。</li>
+</ul>
+</li>
+<li><strong>完整 14 步端到端数据流</strong>：
+<ol>
+<li><code>User Client</code> $\rightarrow$ <code>FastAPI Server</code>：客户端通过 HTTP/API 发送推理请求；</li>
+<li><code>FastAPI Server</code> $\rightarrow$ <code>TokenizerManager</code>：Web 服务层将原始文本转发给分词管理器；</li>
+<li><code>TokenizerManager</code> $\rightarrow$ <code>Scheduler::process_input_requests</code>：完成分词编码后，将词元化请求送入调度器输入处理阶段；</li>
+<li><code>process_input_requests</code> $\rightarrow$ <code>get_next_batch_to_run</code>：入队并触发下一运行批次的缓存感知选取与编排；</li>
+<li><code>get_next_batch_to_run</code> $\rightarrow$ <code>run_batch</code>：将组装好的批次提交执行；</li>
+<li><code>run_batch</code> $\rightarrow$ <code>TpModelWorker</code>：调度器下发批次元数据至张量并行模型工作进程；</li>
+<li><code>TpModelWorker</code> $\rightarrow$ <code>ModelRunner</code>：交由底层模型运行器准备张量与 CUDA Graph/前向上下文；</li>
+<li><code>ModelRunner</code> $\rightarrow$ <code>Model</code>：调用具体大模型网络结构的前向传播；</li>
+<li><code>Model</code> $\rightarrow$ <code>AttentionBackend</code>：在各 Transformer 层调用高效注意力后端（如 FlashInfer / FlashAttention 等）读写 RadixAttention KV 显存；</li>
+<li><code>AttentionBackend</code> $\rightarrow$ <code>Scheduler::process_batch_result</code>：前向计算与采样生成的词元结果回传给调度器进行状态更新与停止条件检查；</li>
+<li><code>process_batch_result</code> $\rightarrow$ <code>DetokenizerManager</code>：将新生成的词元 ID 推送至反分词管理器；</li>
+<li><code>DetokenizerManager</code> $\rightarrow$ <code>TokenizerManager</code>：反分词为增量文本字符串后回传至管理器汇总流式响应；</li>
+<li><code>TokenizerManager</code> $\rightarrow$ <code>FastAPI Server</code>：由服务端接口层封装流式输出包；</li>
+<li><code>FastAPI Server</code> $\rightarrow$ <code>User Client</code>：最终将生成的文本结果流式返回给用户客户端。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-33-现代-llm-推理服务器的进阶特性">Slide 33 · 现代 LLM 推理服务器的进阶特性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-33.jpg" alt="Slide 33：现代 LLM 推理服务器的进阶特性" loading="lazy" /><figcaption>Slide 33：现代 LLM 推理服务器的进阶特性</figcaption></figure>
+<p>除 KV Cache 管理、缓存感知调度与零开销执行外，现代生产级 LLM 推理服务器还集成以下四项进阶特性（Additional Features of LLM Server）：</p>
+<ol>
+<li><strong>投机解码（Speculative Decoding：<code>SpecForge</code>）</strong>：结合草稿模型与目标模型并行验证加速解码（算法原理参见 <a href="../lec07-decoding/">Lecture 07（序列解码与投机解码）</a>）；</li>
+<li><strong>高效受限解码（Efficient Constraint Decoding：<code>XGrammar</code>）</strong>：基于编译加速的下推自动机与位掩码引擎，低开销强制模型输出严格符合 JSON Schema、正则表达式或上下文无关文法（CFG）的结构化结果；</li>
+<li><strong>专家并行（Expert Parallelism：<code>DeepEP</code>）</strong>：针对大规模 MoE 架构的高吞吐、低延迟 All-to-All 专家通信库（MoE 架构参见 <a href="../lec14-moe/">Lecture 14（专家混合模型 MoE）</a>）；</li>
+<li><strong>特定模型架构优化支持（Model-specific Support：<code>MLA</code>）</strong>：针对多头潜在注意力（Multi-head Latent Attention，如 DeepSeek-V2/V3 系列）的专用低秩 KV 压缩存储与融合算子支持。</li>
+</ol>
+<hr>
+<h3 id="slide-34-大语言模型推理服务全篇总结">Slide 34 · 大语言模型推理服务全篇总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-34.jpg" alt="Slide 34：大语言模型推理服务全篇总结" loading="lazy" /><figcaption>Slide 34：大语言模型推理服务全篇总结</figcaption></figure>
+<p>本页系统总结大语言模型推理服务的核心技术脉络（Summary of LLM Serving）：</p>
+<ol>
+<li><strong>基础 LLM 请求调度器</strong>（Basic LLM Request Scheduler）</li>
+<li><strong>连续批处理</strong>（Continuous Batching）
+<ul>
+<li>高效处理变长输入与变长输出请求（handling requests with varying lengths）</li>
+</ul>
+</li>
+<li><strong>基于 PagedAttention 的 KV Cache 管理</strong>（KV Cache Management with PagedAttention）
+<ul>
+<li>利用块表组织非连续的物理注意力显存块（Use block table to organize the physical attention block）</li>
+</ul>
+</li>
+<li><strong>基于 RadixAttention 的 KV Cache 管理</strong>（KV Cache Management with RadixAttention）
+<ul>
+<li>利用基数树按提示词前缀维护并自动跨请求复用 KV Cache（using radix tree to maintain KVs based on prompt prefix）</li>
+<li>缓存感知的多节点负载均衡（Load balancing）</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-35-课堂测验quiz">Slide 35 · 课堂测验（Quiz）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec21-sglang-serving/slide-35.jpg" alt="Slide 35：课堂测验" loading="lazy" /><figcaption>Slide 35：课堂测验</figcaption></figure>
+<p>本页为课程收尾的 <strong>课堂测验</strong>（Quiz）环节，供学生即时回顾并检验对 RadixAttention 前缀树分裂与 LRU 驱逐、缓存感知调度排序、缓存感知负载均衡以及零开销 CPU/GPU 重叠调度的掌握程度。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec20-pagedattention/"><span class="pager-dir">← 上一节 (L20)</span><span class="pager-title">L20 · PagedAttention/vLLM</span></a>
+        <a class="pager-card next" href="../lec22-tpu-inference1/"><span class="pager-dir">下一节 (L22) →</span><span class="pager-title">L22 · TPU 推理优化 I</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览与-llm-服务前置回顾">一、课程导览与 LLM 服务前置回顾</a></li><li class="toc-h3"><a href="#slide-01-课程主题基于-radixattention-的大语言模型服务">Slide 01 · 课程主题：基于 RadixAttention 的大语言模型服务</a></li><li class="toc-h3"><a href="#slide-02-大语言模型在线服务架构与生产负载规模">Slide 02 · 大语言模型在线服务架构与生产负载规模</a></li><li class="toc-h3"><a href="#slide-03-llm-请求调度器主循环">Slide 03 · LLM 请求调度器主循环</a></li><li class="toc-h3"><a href="#slide-04-kv-cache-管理与自回归注意力计算">Slide 04 · KV Cache 管理与自回归注意力计算</a></li><li class="toc-h3"><a href="#slide-05-基于-pagedattention-的-kv-cache-分页管理">Slide 05 · 基于 PagedAttention 的 KV Cache 分页管理</a></li><li class="toc-h3"><a href="#slide-06-本讲议程总览">Slide 06 · 本讲议程总览</a></li><li class="toc-h2"><a href="#二基于-radixattention-的-kv-cache-管理">二、基于 RadixAttention 的 KV Cache 管理</a></li><li class="toc-h3"><a href="#slide-07-pagedattention-共享机制中的显存与写时复制浪费">Slide 07 · PagedAttention 共享机制中的显存与写时复制浪费</a></li><li class="toc-h3"><a href="#slide-08-使用-radixattention-管理-kv-cache">Slide 08 · 使用 RadixAttention 管理 KV Cache</a></li><li class="toc-h3"><a href="#slide-09-基数树radix-tree前缀索引结构">Slide 09 · 基数树（Radix Tree）前缀索引结构</a></li><li class="toc-h3"><a href="#slide-10-用于-kv-cache-管理的基数树与-cpugpu-协同存储">Slide 10 · 用于 KV Cache 管理的基数树与 CPU/GPU 协同存储</a></li><li class="toc-h3"><a href="#slide-11-基数树边前缀与-gpu-显存-kv-指针映射续">Slide 11 · 基数树边前缀与 GPU 显存 KV 指针映射（续）</a></li><li class="toc-h3"><a href="#slide-12-基数树演进12为新请求插入初始-kv-cache">Slide 12 · 基数树演进（1–2）：为新请求插入初始 KV Cache</a></li><li class="toc-h3"><a href="#slide-13-基数树演进3为多轮对话的下一轮用户输入追加-kv-cache">Slide 13 · 基数树演进（3）：为多轮对话的下一轮用户输入追加 KV Cache</a></li><li class="toc-h3"><a href="#slide-14-基数树演进4新用户请求到达时的节点分裂与分支插入">Slide 14 · 基数树演进（4）：新用户请求到达时的节点分裂与分支插入</a></li><li class="toc-h3"><a href="#slide-15-基数树演进5显存溢出时的-lru-节点驱逐">Slide 15 · 基数树演进（5）：显存溢出时的 LRU 节点驱逐</a></li><li class="toc-h3"><a href="#slide-16-基数树演进6插入带上下文学习示例的用户请求-kv-cache">Slide 16 · 基数树演进（6）：插入带上下文学习示例的用户请求 KV Cache</a></li><li class="toc-h3"><a href="#slide-17-基数树演进7少样本前缀共享与多查询分支扩展">Slide 17 · 基数树演进（7）：少样本前缀共享与多查询分支扩展</a></li><li class="toc-h3"><a href="#slide-18-基数树演进8旧会话恢复后的-kv-cache-驱逐">Slide 18 · 基数树演进（8）：旧会话恢复后的 KV Cache 驱逐</a></li><li class="toc-h3"><a href="#slide-19-基数树演进9上下文提示多路生成与跨分支-kv-驱逐">Slide 19 · 基数树演进（9）：上下文提示多路生成与跨分支 KV 驱逐</a></li><li class="toc-h2"><a href="#三缓存感知调度与负载均衡">三、缓存感知调度与负载均衡</a></li><li class="toc-h3"><a href="#slide-20-议程推进缓存感知调度与负载均衡">Slide 20 · 议程推进：缓存感知调度与负载均衡</a></li><li class="toc-h3"><a href="#slide-21-集成-radixattention-的请求调度器">Slide 21 · 集成 RadixAttention 的请求调度器</a></li><li class="toc-h3"><a href="#slide-22-sglang-调度器内部执行逻辑剖析">Slide 22 · SGLang 调度器内部执行逻辑剖析</a></li><li class="toc-h3"><a href="#slide-23-基于-radixattention-的-kv-缓存感知调度器与前缀排序算法">Slide 23 · 基于 RadixAttention 的 KV 缓存感知调度器与前缀排序算法</a></li><li class="toc-h3"><a href="#slide-24-缓存感知负载均衡器传统轮询数据并行的缓存命中瓶颈">Slide 24 · 缓存感知负载均衡器：传统轮询数据并行的缓存命中瓶颈</a></li><li class="toc-h3"><a href="#slide-25-缓存感知负载均衡器基于近似基数树的缓存感知路由">Slide 25 · 缓存感知负载均衡器：基于近似基数树的缓存感知路由</a></li><li class="toc-h3"><a href="#slide-26-缓存感知负载均衡器的副本映射与吞吐性能对比">Slide 26 · 缓存感知负载均衡器的副本映射与吞吐性能对比</a></li><li class="toc-h2"><a href="#四零开销调度器工作进程重叠与系统全链路">四、零开销调度器、工作进程重叠与系统全链路</a></li><li class="toc-h3"><a href="#slide-27-议程推进零开销调度器与工作进程">Slide 27 · 议程推进：零开销调度器与工作进程</a></li><li class="toc-h3"><a href="#slide-28-阻塞式调度器引入的-cpu-调度开销">Slide 28 · 阻塞式调度器引入的 CPU 调度开销</a></li><li class="toc-h3"><a href="#slide-29-重叠-cpu-调度器与-gpu-模型工作进程">Slide 29 · 重叠 CPU 调度器与 GPU 模型工作进程</a></li><li class="toc-h3"><a href="#slide-30-零开销-cpu-调度的实际性能剖析轨迹">Slide 30 · 零开销 CPU 调度的实际性能剖析轨迹</a></li><li class="toc-h3"><a href="#slide-31-调度器与工作进程重叠带来的吞吐提升基准测试">Slide 31 · 调度器与工作进程重叠带来的吞吐提升基准测试</a></li><li class="toc-h3"><a href="#slide-32-sglang-端到端完整请求执行流">Slide 32 · SGLang 端到端完整请求执行流</a></li><li class="toc-h3"><a href="#slide-33-现代-llm-推理服务器的进阶特性">Slide 33 · 现代 LLM 推理服务器的进阶特性</a></li><li class="toc-h3"><a href="#slide-34-大语言模型推理服务全篇总结">Slide 34 · 大语言模型推理服务全篇总结</a></li><li class="toc-h3"><a href="#slide-35-课堂测验quiz">Slide 35 · 课堂测验（Quiz）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

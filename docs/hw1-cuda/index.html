@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 1：CUDA 并行核函数编程 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="在 MiniTorch 后端实现 map、zip、reduce 与共享内存分块矩阵乘 CUDA Kernel" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw1-cuda/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/" class="active"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW1 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 1：CUDA 并行核函数编程</h1>
+        <p class="chapter-subtitle">在 MiniTorch 后端实现 map、zip、reduce 与共享内存分块矩阵乘 CUDA Kernel</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw1-cuda/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业要求在 CUDA C++ 中实现面向张量运算的高性能核函数（CUDA Kernel），并通过 CUDA 后端将其集成到 MiniTorch 框架的 Python 接口中。核心训练目标聚焦于并行计算编程模型与 GPU 加速技术。</p>
+<p>相关前置课程与后续拓展内容可参考 <a href="../lec02-gpu-programming/">Lecture 02：GPU 编程基础</a>、<a href="../lec03-gpu-acceleration/">Lecture 03：GPU 性能加速</a> 与 <a href="../lec04-dlframework/">Lecture 04：深度学习框架与自动微分</a>。</p>
+<h3 id="题目与分值总览">题目与分值总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:left">任务内容</th>
+<th style="text-align:left">涉及文件</th>
+<th style="text-align:left">测试命令过滤器</th>
+<th style="text-align:center">分值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1</strong></td>
+<td style="text-align:left">逐元素映射算子 <code>mapKernel</code> 实现与集成</td>
+<td style="text-align:left"><code>src/combine.cu</code></td>
+<td style="text-align:left"><code>-k &quot;cuda_one_args&quot;</code></td>
+<td style="text-align:center">15 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2</strong></td>
+<td style="text-align:left">逐元素二元算子 <code>zipKernel</code>（20 分）与 Python 集成（5 分）</td>
+<td style="text-align:left"><code>src/combine.cu</code>、<code>minitorch/cuda_kernel_ops.py</code></td>
+<td style="text-align:left"><code>-k &quot;cuda_two_args&quot;</code></td>
+<td style="text-align:center">25 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3</strong></td>
+<td style="text-align:left">沿指定维度归约算子 <code>reduceKernel</code>（20 分）与 Python 集成（5 分）</td>
+<td style="text-align:left"><code>src/combine.cu</code>、<code>minitorch/cuda_kernel_ops.py</code></td>
+<td style="text-align:left"><code>-k &quot;cuda_reduce&quot;</code></td>
+<td style="text-align:center">25 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 4</strong></td>
+<td style="text-align:left">矩阵乘法算子 <code>MatrixMultiplyKernel</code>（25 分）与 Python 集成（5 分）</td>
+<td style="text-align:left"><code>src/combine.cu</code>、<code>minitorch/cuda_kernel_ops.py</code></td>
+<td style="text-align:left"><code>-k &quot;cuda_matmul&quot;</code></td>
+<td style="text-align:center">30 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 5</strong></td>
+<td style="text-align:left">全量 CUDA 综合集成测试</td>
+<td style="text-align:left">全部实现文件</td>
+<td style="text-align:left"><code>-k &quot;cuda&quot;</code></td>
+<td style="text-align:center">5 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"><strong>100 分</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="环境配置environment-setup">环境配置（Environment Setup）</h2>
+<p>初始代码仓库地址为 <a href="https://github.com/llmsystem/llmsys_hw1.git">llmsystem/llmsys_hw1.git</a>。</p>
+<h3 id="先决条件与计算资源">先决条件与计算资源</h3>
+<p>完成本作业需要一台配备 NVIDIA GPU 的机器：</p>
+<ul>
+<li><strong>课程官网推荐方式（PSC 集群）</strong>：建议使用学校为本课程提供的 <strong>PSC 账户</strong>（Pittsburgh Supercomputing Center）登录带 GPU 的计算节点或虚拟机（课程配套提供了登录指南）。你也可以自行使用 AWS 额度或其他云服务商提供的 GPU 实例，但课程组<strong>不保证</strong>对这些第三方环境提供技术支持。</li>
+<li><strong>代码仓库说明的备选方式</strong>：也可以先在免费的 Google Colab（类似 Jupyter Notebook 且提供 GPU 运行时）中开发与调试，或后续使用 AWS 额度与 PSC 账户访问配备更高规格 GPU 的虚拟机。</li>
+</ul>
+<h3 id="配置-python-虚拟环境与安装依赖">配置 Python 虚拟环境与安装依赖</h3>
+<p>请确保使用 <strong>Python 3.12 及以上版本</strong>，可通过以下命令检查当前环境版本：</p>
+<pre><code class="hljs language-bash">python --version
+python3 --version
+</code></pre>
+<p>强烈建议为作业创建独立的虚拟环境，使作业所需的依赖包与系统环境隔离。课程官网推荐使用轻量、易用且可直接指定 Python 版本的 <a href="https://docs.astral.sh/uv/">uv</a>；仓库文档中亦给出了标准 <code>venv</code> 或 <code>anaconda</code> 的等价流程，两种方式任选其一即可。</p>
+<h4>方式一：使用 <code>uv</code>（Fall 2026 课程官网推荐）</h4>
+<ol>
+<li>创建并激活 Python 3.12 虚拟环境：</li>
+</ol>
+<pre><code class="hljs language-bash">uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+</code></pre>
+<ol start="2">
+<li>克隆初始代码仓库并安装依赖：</li>
+</ol>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># EXAMPLE WORKFLOW</span>
+git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw1.git
+<span class="hljs-built_in">cd</span> llmsys_hw1
+<span class="hljs-comment"># If you are using PSC,</span>
+<span class="hljs-comment"># Please request a compute node with a GPU and load the CUDA module before installing packages:</span>
+<span class="hljs-comment"># module load anaconda3/2024.10-1</span>
+<span class="hljs-comment"># module load cuda/12.4.0</span>
+uv pip install -r requirements.txt
+uv pip install -Ue .
+</code></pre>
+<h4>方式二：使用 <code>venv</code> / <code>anaconda</code>（仓库 README 流程）</h4>
+<ol>
+<li>创建并激活虚拟环境：</li>
+</ol>
+<pre><code class="hljs language-bash">python -m venv venv
+<span class="hljs-built_in">source</span> venv/bin/activate
+</code></pre>
+<ol start="2">
+<li>克隆初始代码仓库并安装依赖：</li>
+</ol>
+<pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw1.git
+<span class="hljs-built_in">cd</span> llmsys_hw1
+<span class="hljs-comment"># If you are using PSC,</span>
+<span class="hljs-comment"># please load the CUDA module before installing packages:</span>
+<span class="hljs-comment"># module load cuda/12.6.0</span>
+python -m pip install -r requirements.txt
+python -m pip install -Ue .
+</code></pre>
+<h3 id="验证安装与准备编译目录">验证安装与准备编译目录</h3>
+<p>运行以下命令验证 <code>minitorch</code> 是否已正确安装：</p>
+<pre><code class="hljs language-bash">python -c <span class="hljs-string">&quot;import minitorch; print(&#x27;Success: minitorch is installed correctly&#x27;);&quot;</span> 2&gt;/dev/null || <span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;Error: Failed to import minitorch. Please check your installation.&quot;</span>
+</code></pre>
+<p>随后创建用于存放已编译 CUDA 动态库的目录：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">mkdir</span> minitorch/cuda_kernels
+</code></pre>
+<h2 id="代码目录结构code-files-layout">代码目录结构（Code Files Layout）</h2>
+<p>本作业核心修改集中在以下两个文件：</p>
+<pre><code class="hljs language-text">minitorch/                  # The minitorch source code
+    cuda_kernel_ops.py      # Connects Tensor backend with the CUDA kernels
+                              (integrated with each problem)
+src/
+    combine.cu              # CUDA kernels implementation (Problems 1-4)
+</code></pre>
+<h2 id="problem-1map-算子-cuda-核函数与集成15-分">Problem 1：Map 算子 CUDA 核函数与集成（15 分）</h2>
+<p>本任务要求实现逐元素映射（element-wise map）运算的 CUDA 核函数，并将其与 MiniTorch 框架集成。Map 运算对输入张量的每一个元素应用一个一元函数，生成与输入形状相同的新张量。例如，对张量 <code>[1, 2, 3]</code> 应用 $f(x) = x^2$ 将得到 <code>[1, 4, 9]</code>。</p>
+<blockquote>
+<p><strong>提示（Note）</strong>：请务必结合课堂讲义中的 CUDA 编程示例以及官方提供的 <a href="https://github.com/llmsystem/llmsys_code_examples/tree/main/cuda_acceleration_demo">CUDA 加速示例仓库（cuda_acceleration_demo）</a> 进行对照学习。</p>
+</blockquote>
+<p>需要填写代码的位置均以 <code>BEGIN HW1_1</code> 和 <code>END HW1_1</code> 标记。</p>
+<p>请在 <code>src/combine.cu</code> 中实现用于逐元素映射运算的 CUDA 核函数 <code>mapKernel</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">mapKernel</span><span class="hljs-params">(<span class="hljs-type">scalar_t</span>* out, ...)</span></span>{
+    ...
+}
+</code></pre>
+<h3 id="实现提示hints">实现提示（Hints）</h3>
+<ul>
+<li>每个线程负责处理输出张量中的<strong>一个元素</strong>。</li>
+<li>利用线程索引（<code>threadIdx</code>）与线程块索引（<code>blockIdx</code>）计算全局线程 ID。</li>
+<li>务必做好边界检查（bounds checking），避免越界显存访问。</li>
+<li>正确处理多维张量基于步长（stride）的索引映射。</li>
+</ul>
+<h3 id="数据布局与步长data-layout-and-strides">数据布局与步长（Data Layout and Strides）</h3>
+<p>在内存中表示多维张量时，框架采用<strong>步长格式</strong>（strides format）。通常在一维数组中表示二维矩阵会使用行主序（row-major）布局：</p>
+<pre><code class="hljs language-text">A[i, j] = Adata[i * cols + j]
+</code></pre>
+<p>而在通用的步长格式下，元素地址由各维度的索引与对应步长的内积决定：</p>
+<pre><code class="hljs language-text">A[i, j] = Adata[i * strides[0] + j * strides[1]]
+</code></pre>
+<p>具体示例如下：</p>
+<pre><code class="hljs language-cpp">Adata = [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>, <span class="hljs-number">5</span>, <span class="hljs-number">6</span>, <span class="hljs-number">7</span>, <span class="hljs-number">8</span>]
+A = [[<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">5</span>, <span class="hljs-number">6</span>, <span class="hljs-number">7</span>, <span class="hljs-number">8</span>]]
+# To <span class="hljs-built_in">access</span> (<span class="hljs-number">1</span>, <span class="hljs-number">2</span>)
+# Row major format
+rows, cols = <span class="hljs-number">2</span>, <span class="hljs-number">4</span>
+A[<span class="hljs-number">1</span>][<span class="hljs-number">2</span>] == Adata[<span class="hljs-number">1</span> * cols + <span class="hljs-number">2</span>]
+# Strides format
+strides = (<span class="hljs-number">4</span>, <span class="hljs-number">1</span>)
+A[<span class="hljs-number">1</span>][<span class="hljs-number">2</span>] = Adata[<span class="hljs-number">1</span> * strides[<span class="hljs-number">0</span>] + <span class="hljs-number">2</span> * strides[<span class="hljs-number">1</span>]]
+</code></pre>
+<h3 id="编译与测试testing-and-compilation">编译与测试（Testing and Compilation）</h3>
+<ol>
+<li>
+<p><strong>重新编译 CUDA 核函数</strong>：</p>
+<blockquote>
+<p><strong>注意（Note）</strong>：每次修改 <code>src/combine.cu</code> 后，都必须重新编译共享库 <code>combine.so</code>。</p>
+</blockquote>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC
+</code></pre>
+</li>
+<li>
+<p><strong>运行单元测试</strong>：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;cuda_one_args&quot;</span>    <span class="hljs-comment"># for map</span>
+</code></pre>
+<p>如果运行过程中遇到 <em>Fatal Error</em>，说明你的 CUDA 实现存在缺陷（如非法访存或越界）。可以在 CUDA 核函数中插入 <code>printf</code> 打印语句，输出中间变量的值以辅助定位问题。</p>
+</li>
+</ol>
+<h2 id="problem-2zip-算子-cuda-核函数与集成25-分">Problem 2：Zip 算子 CUDA 核函数与集成（25 分）</h2>
+<p>本任务要求实现逐元素二元运算（element-wise zip）的 CUDA 核函数，并将其集成到 MiniTorch 框架中。Zip 运算对两个输入张量的对应元素应用一个二元函数，生成相同（或广播后）形状的新张量。例如，对张量 <code>[1, 2, 3]</code> 与 <code>[4, 5, 6]</code> 应用加法 $f(x, y) = x + y$，将得到 <code>[5, 7, 9]</code>。</p>
+<h3 id="part-a实现-zipkernel20-分">Part A：实现 <code>zipKernel</code>（20 分）</h3>
+<p>需要填写代码的位置以 <code>BEGIN HW1_2</code> 和 <code>END HW1_2</code> 标记。</p>
+<p>请在 <code>src/combine.cu</code> 中实现逐元素二元运算的 CUDA 核函数 <code>zipKernel</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">zipKernel</span><span class="hljs-params">(<span class="hljs-type">scalar_t</span>* out, ...)</span></span>{
+    ...
+}
+</code></pre>
+<h4>实现提示（Hints）</h4>
+<ul>
+<li>每个线程分别从两个输入张量中各读取一个对应元素并进行计算。</li>
+<li>两个输入张量可能具有相同的形状，也可能是<strong>可广播的</strong>（broadcastable），需在索引转换时正确处理广播逻辑。</li>
+<li>分别为两个输入张量处理基于步长（stride）的索引计算。</li>
+<li>确保完善的线程边界检查。</li>
+</ul>
+<h3 id="part-b集成-zip-算子5-分">Part B：集成 Zip 算子（5 分）</h3>
+<p>需要填写代码的位置同样以 <code>BEGIN HW1_2</code> 和 <code>END HW1_2</code> 标记。</p>
+<p>请在 <code>minitorch/cuda_kernel_ops.py</code> 中实现 <code>CudaKernelOps.zip</code> 静态方法：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">zip</span>(<span class="hljs-params">fn: <span class="hljs-type">Callable</span>[[<span class="hljs-built_in">float</span>, <span class="hljs-built_in">float</span>], <span class="hljs-built_in">float</span>]</span>) -&gt; <span class="hljs-type">Callable</span>[[Tensor, Tensor], Tensor]:
+        ...
+</code></pre>
+<h3 id="编译与测试testing-and-compilation-2">编译与测试（Testing and Compilation）</h3>
+<p>重新编译共享库并运行 <code>zip</code> 相关测试：</p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC
+python -m pytest -l -v -k <span class="hljs-string">&quot;cuda_two_args&quot;</span>    <span class="hljs-comment"># for zip</span>
+</code></pre>
+<h2 id="problem-3reduce-算子-cuda-核函数与集成25-分">Problem 3：Reduce 算子 CUDA 核函数与集成（25 分）</h2>
+<p>本任务要求实现归约（reduction）运算的 CUDA 核函数，并将其集成到框架中。归约运算使用二元函数沿张量的指定维度聚合元素，生成维度降低（或该维长度为 1）的新张量。例如，对张量 <code>[[1, 2, 3], [4, 5, 6]]</code> 沿维度 <code>1</code> 求和，将得到 <code>[6, 15]</code>。</p>
+<h3 id="part-a实现-reducekernel20-分">Part A：实现 <code>reduceKernel</code>（20 分）</h3>
+<p>需要填写代码的位置以 <code>BEGIN HW1_3</code> 和 <code>END HW1_3</code> 标记。</p>
+<p>请在 <code>src/combine.cu</code> 中实现沿指定维度聚合元素的 CUDA 核函数 <code>reduceKernel</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">reduceKernel</span><span class="hljs-params">(<span class="hljs-type">scalar_t</span>* out, ...)</span></span>{
+    ...
+}
+</code></pre>
+<h4>实现提示——基础归约（Hints - Basic Reduction）</h4>
+<p>并行化归约算子的一种直观方法是：让输出张量中的每一个归约结果元素分别由一个独立的线程块（block）负责计算。<code>ReduceSum</code> 的基本思路如图 1 所示。在每个线程块内部，关键在于根据 <code>reduce_dim</code> 与输入张量的 <code>strides</code> 准确计算沿待归约维度的内存跨步（step）。</p>
+<pre><code class="hljs language-text">输入张量（沿 dim=1 归约）                  线程块分配与输出
+┌─────┬─────┬─────┐
+│  1  │  2  │  3  │  ─── Block 0 (按 stride[reduce_dim] 遍历累加) ──▶ out[0] = 6
+├─────┼─────┼─────┤
+│  4  │  5  │  6  │  ─── Block 1 (按 stride[reduce_dim] 遍历累加) ──▶ out[1] = 15
+└─────┴─────┴─────┘
+</code></pre>
+<p><em>图 1（Figure 1）：归约加法（ReduceSum）的基本并行思路（对应原作业文档 <code>hw1/reduce.jpg</code>）。</em></p>
+<h4>实现提示——优化归约（Hints - Optimized Reduction，可选）</h4>
+<p>你也可以进一步优化单次归约运算内部的并行度：让同一个线程块内的线程先将数据加载到<strong>共享内存</strong>（shared memory）中，再通过<strong>树形并行归约</strong>（tree-based parallel reduction）逐层合并结果，如图 2 所示。下面是一个针对 <code>ReduceSum</code> 的简化优化版本伪代码<sup>[1]</sup>。</p>
+<p>在本作业的实际实现中，你需要进一步思考：</p>
+<ol>
+<li>如何将这一范式推广到 <code>ReduceMultiply</code>（连乘归约）和 <code>ReduceMax</code>（最大值归约）等其他归约运算，并正确设置初始恒等元（identity value）。</li>
+<li>由于多维张量在底层以连续一维数组存储，如何准确沿任意指定轴执行归约——此时必须借助辅助函数 <code>to_index</code> 与 <code>index_to_position</code> 来完成多维坐标与一维存储偏移之间的换算。</li>
+</ol>
+<p>官方提供的树形归约参考伪代码如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">reduce0</span><span class="hljs-params">(<span class="hljs-type">int</span> *g_idata, <span class="hljs-type">int</span> *g_odata)</span> </span>{
+    __shared__ <span class="hljs-type">int</span> sdata[];
+    <span class="hljs-type">int</span> pos = threadIdx.x;
+    <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    sdata[tid] = g_idata[i];
+    __syncthreads();
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> s = <span class="hljs-number">1</span>; s &lt; blockDim.x; s *= <span class="hljs-number">2</span>) {
+        <span class="hljs-keyword">if</span> (tid % (<span class="hljs-number">2</span> * s) == <span class="hljs-number">0</span>) {
+            sdata[tid] += sdata[tid+s];
+        }
+        __syncthreads();
+    }
+    <span class="hljs-keyword">if</span> (tid == <span class="hljs-number">0</span>) {
+        g_odata[blockIdx.x] = sdata[<span class="hljs-number">0</span>];
+    }
+}
+</code></pre>
+<blockquote>
+<p><strong>实现注记</strong>：上述原版伪代码第 3 行将块内线程索引命名为 <code>pos</code>，后续代码沿用了 NVIDIA 文档中的 <code>tid</code>（二者等价，均为 <code>threadIdx.x</code>）；编写实际代码时请统一变量名并处理非 2 的幂次长度的边界情况。</p>
+</blockquote>
+<pre><code class="hljs language-text">Shared Memory sdata[]:
+初始加载:  [x0]  [x1]  [x2]  [x3]  [x4]  [x5]  [x6]  [x7]
+             │  ╱        │  ╱        │  ╱        │  ╱
+s = 1:    [x0+1]      [x2+3]      [x4+5]      [x6+7]      (__syncthreads)
+             │    ───────╱           │    ───────╱
+s = 2:    [x0..3]                 [x4..7]                 (__syncthreads)
+             │    ───────────────────╱
+s = 4:    [x0..7] ──▶ tid == 0 写回 g_odata[blockIdx.x]
+</code></pre>
+<p><em>图 2（Figure 2）：基于共享内存的树形并行归约示意图<sup>[1]</sup>（对应原作业文档 <code>hw1/reduction.png</code>）。</em></p>
+<h3 id="part-b集成-reduce-算子5-分">Part B：集成 Reduce 算子（5 分）</h3>
+<p>需要填写代码的位置以 <code>BEGIN HW1_3</code> 和 <code>END HW1_3</code> 标记。</p>
+<p>请在 <code>minitorch/cuda_kernel_ops.py</code> 中实现 <code>CudaKernelOps.reduce</code> 静态方法：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">reduce</span>(<span class="hljs-params">
+        fn: <span class="hljs-type">Callable</span>[[<span class="hljs-built_in">float</span>, <span class="hljs-built_in">float</span>], <span class="hljs-built_in">float</span>], reduce_value: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.0</span>
+    </span>) -&gt; <span class="hljs-type">Callable</span>[[Tensor, <span class="hljs-built_in">int</span>], Tensor]:
+        ...
+</code></pre>
+<h3 id="编译与测试testing-and-compilation-3">编译与测试（Testing and Compilation）</h3>
+<p>重新编译共享库并运行 <code>reduce</code> 相关测试：</p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC
+python -m pytest -l -v -k <span class="hljs-string">&quot;cuda_reduce&quot;</span> <span class="hljs-comment"># for reduce</span>
+</code></pre>
+<h2 id="problem-4矩阵乘法-cuda-核函数与集成30-分">Problem 4：矩阵乘法 CUDA 核函数与集成（30 分）</h2>
+<p>本任务要求实现矩阵乘法（Matrix Multiplication）的 CUDA 核函数，并将其集成到 MiniTorch 框架中。矩阵乘法是深度学习中最核心的算子之一，同时蕴含极大的并行与访存优化空间。</p>
+<h3 id="part-a实现-matrixmultiplykernel25-分">Part A：实现 <code>MatrixMultiplyKernel</code>（25 分）</h3>
+<p>需要填写代码的位置以 <code>BEGIN HW1_4</code> 和 <code>END HW1_4</code> 标记。</p>
+<p>请在 <code>src/combine.cu</code> 中实现矩阵乘法 CUDA 核函数 <code>MatrixMultiplyKernel</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">MatrixMultiplyKernel</span><span class="hljs-params">(<span class="hljs-type">scalar_t</span>* out, ...)</span> </span>{
+    ...
+}
+</code></pre>
+<h4>实现提示——简单并行化（Hints - Simple Parallelization）</h4>
+<p>矩阵乘法的一种直接并行方式是：为输出矩阵中的每一个元素分配一个独立线程，由该线程完成对应行与列的内积累加，如图 3 所示。更多细节可参阅教材 <a href="https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu">Programming Massively Parallel Processors, 4th Ed</a> 中的 <em>Matrix Multiplication</em> 章节（课程网页标注为第 4.3 节，仓库文档标注为第 3.4 节）。</p>
+<p>官方提供的简单并行化参考伪代码如下（课程网页版将输出矩阵写作 <code>out[row][col] = sum;</code>，与形参 <code>C</code> 含义相同）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">mm</span><span class="hljs-params">(<span class="hljs-type">float</span> A[N][N], <span class="hljs-type">float</span> B[N][N], <span class="hljs-type">float</span> C[N][N])</span> </span>{
+    <span class="hljs-type">int</span> idx = threadIdx.x + blockIdx.x * blockDim.x;
+    <span class="hljs-type">int</span> row = idx / N;
+    <span class="hljs-type">int</span> col = idx % N;
+    <span class="hljs-keyword">if</span> (row &lt; N &amp;&amp; col &lt; N) {
+        <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; N; k++) {
+            sum += A[row][k] * B[k][col];
+        }
+        C[row][col] = sum;
+    }
+}
+</code></pre>
+<pre><code class="hljs language-text">     A (N × K)                  B (K × N)                   C (N × N)
+┌─────────────────┐        ┌───────┬───┬───────┐       ┌───────┬───┬───────┐
+│                 │        │       │col│       │       │       │   │       │
+├─────────────────┤        │       │ ↓ │       │       │       │   │       │
+│  row ─────────▶ │   ×    │       │ B │       │   =   │   ────┼─▶*│       │ (row, col)
+├─────────────────┤        │       │ ↓ │       │       │       │   │       │ 由单个线程计算
+│                 │        │       │   │       │       │       │   │       │
+└─────────────────┘        └───────┴───┴───────┘       └───────┴───┴───────┘
+</code></pre>
+<p><em>图 3（Figure 3）：每个线程独立计算输出矩阵单个元素的简单并行化策略（对应原作业文档 <code>hw1/simple_parallel.png</code>）。</em></p>
+<h4>实现提示——共享内存分块优化（Hints - Shared Memory Tiling，可选）</h4>
+<p>更高效的矩阵乘法加速方式是结合<strong>共享内存分块</strong>（shared memory tiling），如图 4 所示。仅使用单个线程反复从全局内存读取整行与整列来计算单个输出元素，会带来沉重的全局访存带宽消耗。通过为每个线程块分配一块形状为 <code>[S, S]</code> 的输出子块，块内线程协作将输入子块加载至块级共享内存并并行计算；每个线程在块内计算规模为 <code>[Si, L] × [L, Si]</code> 的局部乘加，从而在线程块内部复用共享内存中的数据。更多细节可参阅教材 <a href="https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu">Programming Massively Parallel Processors, 4th Ed</a> 第 5.4 节 <em>A Tiled Matrix Multiplication Kernel</em>。</p>
+<p>官方提供的分块矩阵乘法参考伪代码如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">mm</span><span class="hljs-params">(<span class="hljs-type">float</span> A[N][N], <span class="hljs-type">float</span> B[N][N], <span class="hljs-type">float</span> C[N][N])</span> </span>{
+    __shared__ <span class="hljs-type">float</span> sA[S][L], sB[L][S];
+    <span class="hljs-type">float</span> tC[S][S] = [<span class="hljs-number">0</span>];
+    <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> j = blockIdx.y * blockDim.y + threadIdx.y;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> ks = <span class="hljs-number">0</span>; ks &lt; N; ks += L) {
+        sA[:, :] = A[i:i+S, ks:ks+L];
+        sB[:, :] = B[ks:ks+L, j:j+S]
+        __syncthreads();
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> ki = <span class="hljs-number">0</span>; ki &lt; L; ++ki) {
+            tC[:] += sA[:][ki] * sB[ki][:];
+        }
+        __syncthreads();
+    }
+    C[i][j] = tC[:];
+}
+</code></pre>
+<pre><code class="hljs language-text">沿 K 维以步长 L 滑动分块（ks = 0, L, 2L, ...）：
+  Global A[i:i+S, ks:ks+L] ──▶ __shared__ sA[S][L] ──┐
+                                                      ├─▶ __syncthreads() ─▶ 块内寄存器累加 tC += sA · sB ─▶ __syncthreads()
+  Global B[ks:ks+L, j:j+S] ──▶ __shared__ sB[L][S] ──┘
+全部 K 维分块遍历完成后，将局部累加结果写回 Global C 对应输出子块 [S, S]。
+</code></pre>
+<p><em>图 4（Figure 4）：基于共享内存分块的线程块级并行矩阵乘法（对应原作业文档 <code>hw1/block_level_parallel.png</code>）。</em></p>
+<h3 id="part-b集成矩阵乘法算子5-分">Part B：集成矩阵乘法算子（5 分）</h3>
+<p>需要填写代码的位置以 <code>BEGIN HW1_4</code> 和 <code>END HW1_4</code> 标记。</p>
+<p>请在 <code>minitorch/cuda_kernel_ops.py</code> 中实现 <code>CudaKernelOps.matrix_multiply</code> 静态方法：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">matrix_multiply</span>(<span class="hljs-params">a: Tensor, b: Tensor</span>) -&gt; Tensor:
+        ...
+</code></pre>
+<h3 id="编译与测试testing-and-compilation-4">编译与测试（Testing and Compilation）</h3>
+<p>重新编译共享库并运行矩阵乘法相关测试：</p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC
+python -m pytest -l -v -k <span class="hljs-string">&quot;cuda_matmul&quot;</span> <span class="hljs-comment"># for matrix multiplication</span>
+</code></pre>
+<h2 id="problem-5最终集成测试final-integration-test5-分">Problem 5：最终集成测试（Final Integration Test，5 分）</h2>
+<p>正确完成上述全部核函数与 Python 后端集成后，你的代码应能通过全部 CUDA 测试用例：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;cuda&quot;</span>
+</code></pre>
+<blockquote>
+<p><strong>提示（Note）</strong>：本集成测试包含比单个题目测试更全面、更严格的测试用例。如果前面各题的单独测试均已通过，但在此处失败，请重新检查各项算子的边界条件、广播逻辑与步长处理实现。</p>
+</blockquote>
+<h2 id="提交要求submission">提交要求（Submission）</h2>
+<p>请将整个 <code>llmsys_hw1</code> 目录打包为 <code>.zip</code> 压缩文件并提交至 Canvas。助教评分系统将自动重新编译你的代码，并使用隐藏测试集（private test cases）进行评测。</p>
+<h2 id="常见问题解答faqs">常见问题解答（FAQs）</h2>
+<ol>
+<li>
+<p><strong>我确信自己的 CUDA 代码逻辑正确，但仍未通过测试，应该怎么办？</strong>
+请务必确认每次修改 <code>src/combine.cu</code> 后都重新执行了 <code>nvcc</code> 编译命令以更新 <code>combine.so</code>。如果你使用的是 Google Colab，还可以尝试重启 Colab 内核（Restart Kernel），以重新加载最新编译的动态链接库。</p>
+</li>
+<li>
+<p><strong>我的 CUDA 核函数出现了内存访问错误（memory access errors），应当排查哪些地方？</strong>
+常见原因包括：（1）未正确检查线程越界条件；（2）步长（stride）索引计算有误；（3）共享内存访问存在数据竞争（race conditions）。请确保添加完备的边界判断，并在读写共享内存的阶段正确放置 <code>__syncthreads()</code> 同步屏障。</p>
+</li>
+<li>
+<p><strong>我的矩阵乘法核函数运行速度非常慢，该如何优化？</strong>
+建议实现基于共享内存的分块（tiled）版本。让每个线程单独从全局内存读取整行与整列来计算一个输出元素的朴素实现，其内存访问模式效率较低；分块版本通过在共享内存中复用数据，可显著降低全局显存访存次数并大幅提升性能。</p>
+</li>
+<li>
+<p><strong>如何调试 CUDA 核函数？</strong>
+CUDA 核函数调试通常较具挑战性。建议从最简单的小规模测试用例入手，先补全边界检查，并在核函数内部使用 <code>printf</code> 输出关键索引与中间计算值（注意 <code>printf</code> 会影响运行性能，调试完成后应移除）。同时，确保宿主机（host）端代码正确检查了 CUDA API 调用与核函数启动的返回错误码。</p>
+</li>
+<li>
+<p><strong>我对基于步长的索引（stride-based indexing）理解仍有困难，能否再解释一下？</strong>
+步长机制使多维数组能够灵活地映射到一维线性内存。每个维度都对应一个步长值，表示在该维度上坐标前进 1 格时，底层线性数组中需要跳过的元素个数。建议先用简单的二维矩阵示例手算验证（例如转置、切片或广播后的 stride），熟练后再推广到三维及更高维张量。</p>
+</li>
+<li>
+<p><strong>我应该在写完每个 CUDA 核函数后立即完成对应的 Python 集成部分吗？</strong>
+是的。本作业之所以采用“核函数 + 集成”按题成对组织的结构，正是为了让你在写完每个核函数后能够立即通过 Python 后端调用并运行对应的 <code>pytest</code> 单元测试，实现逐题验证。</p>
+</li>
+</ol>
+<h2 id="参考资料与注释">参考资料与注释</h2>
+<ol>
+<li><a id="fn-1"></a> Mark Harris (NVIDIA), <em>Optimizing Parallel Reduction in CUDA</em>: <a href="https://developer.download.nvidia.com/assets/cuda/files/reduction.pdf">https://developer.download.nvidia.com/assets/cuda/files/reduction.pdf</a></li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec30-app-stack-serving/"><span class="pager-dir">← 上一节 (L30)</span><span class="pager-title">L30 · 应用栈与模型服务</span></a>
+        <a class="pager-card next" href="../hw2-minitorch/"><span class="pager-dir">下一节 (HW2) →</span><span class="pager-title">HW2 · MiniTorch 框架</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#题目与分值总览">题目与分值总览</a></li><li class="toc-h2"><a href="#环境配置environment-setup">环境配置（Environment Setup）</a></li><li class="toc-h3"><a href="#先决条件与计算资源">先决条件与计算资源</a></li><li class="toc-h3"><a href="#配置-python-虚拟环境与安装依赖">配置 Python 虚拟环境与安装依赖</a></li><li class="toc-h3"><a href="#验证安装与准备编译目录">验证安装与准备编译目录</a></li><li class="toc-h2"><a href="#代码目录结构code-files-layout">代码目录结构（Code Files Layout）</a></li><li class="toc-h2"><a href="#problem-1map-算子-cuda-核函数与集成15-分">Problem 1：Map 算子 CUDA 核函数与集成（15 分）</a></li><li class="toc-h3"><a href="#实现提示hints">实现提示（Hints）</a></li><li class="toc-h3"><a href="#数据布局与步长data-layout-and-strides">数据布局与步长（Data Layout and Strides）</a></li><li class="toc-h3"><a href="#编译与测试testing-and-compilation">编译与测试（Testing and Compilation）</a></li><li class="toc-h2"><a href="#problem-2zip-算子-cuda-核函数与集成25-分">Problem 2：Zip 算子 CUDA 核函数与集成（25 分）</a></li><li class="toc-h3"><a href="#part-a实现-zipkernel20-分">Part A：实现 zipKernel（20 分）</a></li><li class="toc-h3"><a href="#part-b集成-zip-算子5-分">Part B：集成 Zip 算子（5 分）</a></li><li class="toc-h3"><a href="#编译与测试testing-and-compilation-2">编译与测试（Testing and Compilation）</a></li><li class="toc-h2"><a href="#problem-3reduce-算子-cuda-核函数与集成25-分">Problem 3：Reduce 算子 CUDA 核函数与集成（25 分）</a></li><li class="toc-h3"><a href="#part-a实现-reducekernel20-分">Part A：实现 reduceKernel（20 分）</a></li><li class="toc-h3"><a href="#part-b集成-reduce-算子5-分">Part B：集成 Reduce 算子（5 分）</a></li><li class="toc-h3"><a href="#编译与测试testing-and-compilation-3">编译与测试（Testing and Compilation）</a></li><li class="toc-h2"><a href="#problem-4矩阵乘法-cuda-核函数与集成30-分">Problem 4：矩阵乘法 CUDA 核函数与集成（30 分）</a></li><li class="toc-h3"><a href="#part-a实现-matrixmultiplykernel25-分">Part A：实现 MatrixMultiplyKernel（25 分）</a></li><li class="toc-h3"><a href="#part-b集成矩阵乘法算子5-分">Part B：集成矩阵乘法算子（5 分）</a></li><li class="toc-h3"><a href="#编译与测试testing-and-compilation-4">编译与测试（Testing and Compilation）</a></li><li class="toc-h2"><a href="#problem-5最终集成测试final-integration-test5-分">Problem 5：最终集成测试（Final Integration Test，5 分）</a></li><li class="toc-h2"><a href="#提交要求submission">提交要求（Submission）</a></li><li class="toc-h2"><a href="#常见问题解答faqs">常见问题解答（FAQs）</a></li><li class="toc-h2"><a href="#参考资料与注释">参考资料与注释</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 18：大模型高效微调（LoRA / QLoRA / PEFT） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="低秩适配原理、NF4 双重量化、Paged Optimizers 与多租户 LoRA 服务" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec18-peft/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/" class="active"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L18 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 18：大模型高效微调（LoRA / QLoRA / PEFT）</h1>
+        <p class="chapter-subtitle">低秩适配原理、NF4 双重量化、Paged Optimizers 与多租户 LoRA 服务</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec18-peft/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导览与参数高效微调概览">一、课程导览与参数高效微调概览</h2>
+<h3 id="slide-01-大语言模型的参数高效微调课程封面">Slide 01 · 大语言模型的参数高效微调（课程封面）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-01.jpg" alt="Slide 01：大语言模型的参数高效微调课程封面" loading="lazy" /><figcaption>Slide 01：大语言模型的参数高效微调课程封面</figcaption></figure>
+<ul>
+<li><strong>课程主题</strong>：Parameter Efficient Fine-Tuning for LLM（大语言模型的参数高效微调）</li>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>开课院系</strong>：卡内基梅隆大学计算机科学学院语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+<li><strong>课程系列</strong>：LLM Systems（大语言模型系统，CMU 11-868）</li>
+<li><strong>致谢</strong>（Ack）：Kath Choi、Jiaqi Song、Xianwei Zou、Hanshi Sun、Steven Kolawole</li>
+</ul>
+<hr>
+<h3 id="slide-02-上讲回顾模型量化">Slide 02 · 上讲回顾：模型量化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-02.jpg" alt="Slide 02：模型量化核心技术回顾" loading="lazy" /><figcaption>Slide 02：模型量化核心技术回顾</figcaption></figure>
+<p><strong>回顾</strong>（Recap）：</p>
+<ul>
+<li><strong>面向低比特数值的直接量化</strong>（Direct quantization for low-bit numbers）：
+<ul>
+<li><strong>绝对最大值量化</strong>（<code>absmax</code>）：依据绝对值的最大值进行线性缩放（linearly scale according to max abs value）。</li>
+<li><strong>零点量化</strong>（<code>zero-point</code>）：求解零点偏移量（zero-point）与缩放因子（scale）。</li>
+</ul>
+</li>
+<li><strong>逐层量化方法</strong>（Layer-wise quantization approaches）：
+<ul>
+<li>AdaQuant / 知识蒸馏（KD）：ZeroQuant / <code>LLM.int8()</code>。</li>
+</ul>
+</li>
+<li><strong>GPTQ</strong>：
+<ul>
+<li>逐层量化 + 误差补偿 + 预计算（layer-wise quantization + compensation for errors + precompute）。</li>
+<li>能够将部分规模最大的公开大语言模型精确压缩至 3-bit 与 4-bit，并带来端到端的推理加速。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-03-本讲大纲">Slide 03 · 本讲大纲</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-03.jpg" alt="Slide 03：本讲内容大纲" loading="lazy" /><figcaption>Slide 03：本讲内容大纲</figcaption></figure>
+<p><strong>大纲</strong>（Outline）：</p>
+<ul>
+<li><strong>参数高效微调概览</strong>（Overview of Parameter Efficient Fine-Tuning）</li>
+<li><strong>LoRA</strong>：低秩适配（Low-rank Adaptation，或称抗干扰适配器 Counter-interference adapter，CIAT）</li>
+<li><strong>QLoRA</strong>：量化与低秩联合训练（Quantization + Low-rank training）</li>
+<li><strong>代码走读</strong>（Code Walkthrough）</li>
+</ul>
+<hr>
+<h3 id="slide-04-大语言模型全参数微调的高昂开销">Slide 04 · 大语言模型全参数微调的高昂开销</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-04.jpg" alt="Slide 04：全参数微调显存占用估算" loading="lazy" /><figcaption>Slide 04：全参数微调显存占用估算</figcaption></figure>
+<p><strong>LLM 微调代价高昂</strong>（LLM Fine-tuning is Expensive）：</p>
+<ul>
+<li><strong>全参数微调</strong>（Full-parameter Fine-Tuning）：
+<ul>
+<li>更新模型的全部参数 $\rightarrow$ 需要极高的 GPU 显存。</li>
+</ul>
+</li>
+<li><strong>示例：使用 Adam 优化器的半精度微调单参数开销</strong>（注：原幻灯片拼写为 Harf-precision，即 Half-precision）：
+<ul>
+<li><strong>权重</strong>（Weight）：$16\text{ bits}$（$2\text{ bytes}$）$\times N$</li>
+<li><strong>权重梯度</strong>（Weight Gradient）：$16\text{ bits}$（$2\text{ bytes}$）$\times N$</li>
+<li><strong>优化器状态</strong>（Optimizer States）：$2 \times 16\text{ bits}$（$4\text{ bytes}$）$\times N$（注：此处按半精度一阶与二阶矩估算；若使用混合精度 FP32 优化器状态与主权重，开销将更高）</li>
+<li><strong>前向激活值</strong>（Activations）：约为参数显存的 $1\text{--}2\times$</li>
+<li><strong>以 LLaMA-8B 为例</strong> $\rightarrow$ 约需 <strong>$80\text{ GB}$ 工作显存</strong>（working memory）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-05-参数高效微调peft">Slide 05 · 参数高效微调（PEFT）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-05.jpg" alt="Slide 05：基于 LoRA 的参数高效微调显存估算" loading="lazy" /><figcaption>Slide 05：基于 LoRA 的参数高效微调显存估算</figcaption></figure>
+<p><strong>参数高效微调</strong>（Parameter Efficient Fine-tuning, PEFT）：</p>
+<ul>
+<li>仅更新参数中的极小子集（或低秩增量部分）（Only update a small subset (or low-rank) of parameters）。</li>
+<li><strong>示例：采用 LoRA 时的单参数微调均摊开销</strong>（Fine-tuning cost per parameter with LoRA）：
+<ul>
+<li><strong>基础权重</strong>（Weight）：$16\text{ bits}$</li>
+<li><strong>权重梯度</strong>（Weight Gradient）：约 $0.4\text{ bits}$</li>
+<li><strong>优化器状态</strong>（Optimizer State）：约 $0.8\text{ bits}$</li>
+<li><strong>适配器权重</strong>（Adapter Weights）：约 $0.4\text{ bits}$</li>
+<li><strong>前向激活值</strong>（Activations）：约为参数显存的 $1\text{--}2\times$</li>
+<li><strong>以 LLaMA-8B 为例</strong> $\rightarrow$ 约需 <strong>$33\text{ GB}$ 工作显存</strong>，可装入单张 A100 GPU。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-06-结合量化的参数高效微调qlora">Slide 06 · 结合量化的参数高效微调（QLoRA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-06.jpg" alt="Slide 06：QLoRA 将 LLaMA-8B 微调显存压低至 9.2GB" loading="lazy" /><figcaption>Slide 06：QLoRA 将 LLaMA-8B 微调显存压低至 9.2GB</figcaption></figure>
+<p><strong>结合量化的 PEFT</strong>（PEFT with Quantization）：</p>
+<ul>
+<li>将参数高效微调与模型量化技术结合（Parameter efficient fine-tuning together with quantization）。</li>
+<li><strong>示例：采用 QLoRA 时的单参数微调均摊开销</strong>（Fine-tuning cost per parameter with QLoRA）：
+<ul>
+<li><strong>基础权重</strong>（Weight）：$4\text{ bits}$</li>
+<li><strong>权重梯度</strong>（Weight Gradient）：约 $0.4\text{ bit}$</li>
+<li><strong>优化器状态</strong>（Optimizer State）：约 $0.8\text{ bit}$</li>
+<li><strong>适配器权重</strong>（Adapter Weights）：约 $0.4\text{ bit}$</li>
+<li><strong>前向激活值</strong>（Activations）：约为参数显存的 $1\text{--}2\times$</li>
+<li><strong>以 LLaMA-8B 为例</strong> $\rightarrow$ 约需 <s>$33\text{ GB}$</s> <strong>$9.2\text{ GB}$ 工作显存</strong>（幻灯片以删除线划去 <code>33GB</code>，并用醒目红字标出 <code>9.2GB</code> 与 <code>!!!</code> 强调显存降幅）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLoRA: Efficient Finetuning of Quantized Large Language Models</em>, 2022（正式发表于 NeurIPS 2023）。</p>
+<hr>
+<h3 id="slide-07-参数高效微调方法谱系">Slide 07 · 参数高效微调方法谱系</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-07.jpg" alt="Slide 07：PEFT 方法三大分类与维恩图谱系" loading="lazy" /><figcaption>Slide 07：PEFT 方法三大分类与维恩图谱系</figcaption></figure>
+<p><strong>PEFT 方法分类</strong>（PEFT Approaches）：</p>
+<ul>
+<li><strong>选择式方法</strong>（Selective Methods）：
+<ul>
+<li>仅微调原模型中选定的部分参数子集（fine-tune selected subsets；原幻灯片拼写为 fune-tune）。</li>
+</ul>
+</li>
+<li><strong>重参数化方法</strong>（Reparameterization Method）：
+<ul>
+<li>以低秩表示形式对权重更新进行重参数化（low-rank representation weights）。</li>
+</ul>
+</li>
+<li><strong>加性方法</strong>（Additive Methods）：
+<ul>
+<li>额外引入可训练的网络层或参数（add trainable layers or parameters）。</li>
+<li>例如：适配器（Adapters）、软提示（Soft prompts / Prompt Tuning）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧维恩图解析</strong>（引自 Lialin et al., 2024 综述）：展示三大 PEFT 范式及其交叉子类与代表算法：</p>
+<ol>
+<li><strong>加性范式</strong>（Addition-based，蓝色大圆）：包含 <code>Ladder-Side Tuning</code>、<code>AttentionFusion</code>、<code>(IA)^3</code>、<code>LeTS</code>，以及两个核心子集：
+<ul>
+<li><strong>适配器类</strong>（Adapters，紫色圆）：包含 <code>Adapters</code>、<code>Parallel Adapters</code>、<code>AdaMix</code>、<code>MAM Adapter</code>，以及与重参数化或选择式交叉的 <code>Sparse Adapter</code>、<code>KronA_res^B</code>、<code>S4</code>、<code>PHM Adapter</code>、<code>Compacter</code>、<code>UniPELT</code>。</li>
+<li><strong>软提示类</strong>（Soft prompts，青绿色圆）：包含 <code>IPT</code>、<code>P-tuning</code>、<code>Prefix-Tuning</code>、<code>WARP</code>、<code>Spot</code>、<code>Prompt-tuning</code>。</li>
+</ul>
+</li>
+<li><strong>选择式范式</strong>（Selection-based，黄色大圆）：包含 <code>BitFit</code>、<code>FAR</code>、<code>LN Tuning</code>、<code>Attention Tuning</code>，以及<strong>稀疏子集</strong>（sparse，黄绿色圆）中的 <code>Diff-Pruning</code>、<code>LT-SFT</code>、<code>Fish-Mask</code> 与交叉区的 <code>Sparse LoRA</code>。</li>
+<li><strong>重参数化范式</strong>（Reparameterization-based，橙红色大圆）：包含 <code>KronA</code>、<code>Intrinsic-SAID</code>，以及核心子类 <strong><code>*LoRA</code></strong>（深橙红圆）中的 <code>LoRA</code>、<code>ReLoRA</code>、<code>fLoRA</code>、<code>QLoRA</code>。</li>
+</ol>
+<p><strong>页脚参考文献</strong>：Lialin et al., <em>Scaling Down to Scale Up: A Guide to Parameter-Efficient Fine-Tuning</em>, 2024。</p>
+<hr>
+<h2 id="二lora-与抗干扰适配器ciat">二、LoRA 与抗干扰适配器（CIAT）</h2>
+<h3 id="slide-08-本讲大纲lora-与-ciat">Slide 08 · 本讲大纲：LoRA 与 CIAT</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-08.jpg" alt="Slide 08：大纲定位至 LoRA 与 CIAT 章节" loading="lazy" /><figcaption>Slide 08：大纲定位至 LoRA 与 CIAT 章节</figcaption></figure>
+<p><strong>大纲</strong>（Outline，左侧红色箭头指向第二部分）：</p>
+<ul>
+<li>参数高效微调概览（Overview of Parameter Efficient Fine-Tuning）</li>
+<li>$\Rightarrow$ <strong>LoRA：低秩适配（抗干扰适配器，CIAT）</strong>（LoRA: Low-rank Adaptation, Counter-interference adapter, CIAT）</li>
+<li>QLoRA：量化与低秩联合训练（QLoRA: Quantization + Low-rank training）</li>
+<li>代码走读（Code Walkthrough）</li>
+</ul>
+<hr>
+<h3 id="slide-09-加性微调与低秩更新">Slide 09 · 加性微调与低秩更新</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-09.jpg" alt="Slide 09：加性微调双分支计算示意图" loading="lazy" /><figcaption>Slide 09：加性微调双分支计算示意图</figcaption></figure>
+<p><strong>加性微调</strong>（Additive Fine-tuning）：</p>
+<ul>
+<li>冻结预训练参数 $W_0$（Freeze the pre-trained parameters $W_0$）。</li>
+<li>为参数训练一个低秩更新量 $\delta_W$（Train a low-rank update to the parameters $\delta_W$）：</li>
+</ul>
+<p>\[W' = W_0 + \delta_W\]</p>
+<p><strong>下方结构图解析</strong>：</p>
+<ul>
+<li>底部蓝色模块为输入 $X$（Input），并行分流进入两个计算分支：
+<ul>
+<li><strong>左侧绿色分支</strong>：冻结的预训练权重 $W$（Pre-trained Weights），输出中间结果 $W \cdot x$。</li>
+<li><strong>右侧橙色分支</strong>：可微调的低秩权重更新 $\Delta W$（Weight Update，旁注 <code>fine-tune low-rank</code>），输出增量结果 $\Delta W \cdot x$。</li>
+</ul>
+</li>
+<li>顶部粉色模块将两路输出逐元素相加，得到最终输出 $W \cdot x + \Delta W \cdot x$（Output）。</li>
+</ul>
+<hr>
+<h3 id="slide-10-用于微调的低秩适配lora-ciat">Slide 10 · 用于微调的低秩适配（LoRA / CIAT）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-10.jpg" alt="Slide 10：CIAT 与 LoRA 架构及低秩分解公式" loading="lazy" /><figcaption>Slide 10：CIAT 与 LoRA 架构及低秩分解公式</figcaption></figure>
+<p><strong>用于微调的低秩适配</strong>（Low-rank Adaptation (LoRA) for Fine-tuning；原幻灯片标题拼写为 Adapation）：</p>
+<ul>
+<li><strong>学术源流</strong>：该方法最早在面向多语言机器翻译的<strong>抗干扰适配器</strong>（Counter-Interference Adapter, CIAT）[Zhu et al., EMNLP 2021] 中提出，随后在《大语言模型的低秩适配》（Low-Rank Adaptation of Large Language Models）[Hu et al., ICLR 2022] 中被独立重新提出并推广为 LoRA。</li>
+<li><strong>核心低秩分解公式</strong>（右侧）：</li>
+</ul>
+<p>\[W' = W + A_{d \times r} \cdot B_{r \times d}\]</p>
+<p>其中低秩超参数满足 $r \ll d$（low rank $r \ll d$）。通过将 $d \times d$ 的更新矩阵分解为两个极窄矩阵 $A_{d \times r}$ 与 $B_{r \times d}$ 的乘积，可训练参数量由 $d^2$ 骤降至 $2dr$。</p>
+<ul>
+<li><strong>左侧架构图解析</strong>（CIAT 编码器-解码器结构）：
+<ul>
+<li>在源句（<code>source sentence</code>）和目标句（<code>target sentence</code>）的 <code>Embedding</code> 层之后，并联接入<strong>嵌入适配器</strong>（<code>Emb Adapter</code>，旁路经虚线连接至逐元素加法节点），其内部放大结构自下而上为：<code>Layer Norm</code> $\rightarrow$ <code>Down Projection</code> $\rightarrow$ <code>ReLU</code> $\rightarrow$ <code>Up Projection</code>。</li>
+<li>在 <code>Encoder x N</code> 的 <code>Self Attention</code> 与 <code>Feed Forward</code> 子层旁，以及 <code>Decoder x N</code> 的 <code>Self Attention</code> 与 <code>Feed Forward</code> 子层旁（<code>Cross Attention</code> 位于二者之间），均并联接入<strong>层适配器</strong>（<code>Layer Adapter</code>），其内部放大结构自下而上为：<code>Down Projection</code> $\rightarrow$ <code>ReLU</code> $\rightarrow$ <code>Up Projection</code>（注：标准 LoRA 去掉了非线性激活 <code>ReLU</code>，使旁路保持纯线性，从而支持推理时无损合并回主权重）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-11-将-loraciat-应用于大语言模型">Slide 11 · 将 LoRA/CIAT 应用于大语言模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-11.jpg" alt="Slide 11：LoRA 与 CIAT 在 Transformer 注意力层及 FFN 中的应用位置" loading="lazy" /><figcaption>Slide 11：LoRA 与 CIAT 在 Transformer 注意力层及 FFN 中的应用位置</figcaption></figure>
+<p><strong>将 LoRA/CIAT 应用于 LLM</strong>（Applying LoRA/CIAT to LLM）：</p>
+<ul>
+<li><strong>LoRA 的典型挂载位置</strong>：将 LoRA 应用于注意力层（Attention layer）中的投影权重矩阵：</li>
+</ul>
+<p>\[W_Q,\; W_K,\; W_V,\; W\]</p>
+<p>但不应用于前馈网络（FFN）的线性权重（因其通常被认为主要负责存储世界知识）（but not to FFN's linear weights (storing knowledge)）。</p>
+<ul>
+<li><strong>CIAT 方法的扩展</strong>：在 CIAT 方法中，低秩适配器同样应用于词嵌入层（embeddings）和前馈网络（FFN）层，并取得了进一步的性能提升（In CIAT method, it is also applied to embeddings and FFN layers, and improves）。</li>
+<li><strong>典型秩取值</strong>：$\text{rank}\; r = 8$ 或 $16$。</li>
+<li><strong>左侧与中部图示解析</strong>：左侧为标准 Transformer 编码器-解码器全貌（包含 <code>Input Embedding</code>、<code>Output Embedding</code>、位置编码、<code>Multi-Head Attention</code>、<code>Masked Multi-Head Attention</code>、<code>Feed Forward</code>、<code>Add &amp; Norm</code>、<code>Linear</code> 与 <code>Softmax</code> 输出概率）；中部将 <code>Multi-Head Attention</code> 模块放大展开，展示输入 $Q, K, V$ 分别经由 $h$ 组并行 <code>Linear</code> 投影层（即 $W_Q, W_K, W_V$）进入 <code>Scaled Dot-Product Attention</code>，经 <code>Concat</code> 拼接后再通过最终输出 <code>Linear</code> 层（即 $W$ / $W_O$）。</li>
+</ul>
+<hr>
+<h3 id="slide-12-lora-微调模型的推理与多领域切换">Slide 12 · LoRA 微调模型的推理与多领域切换</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-12.jpg" alt="Slide 12：LoRA 权重合并推理与跨领域快速切换机制" loading="lazy" /><figcaption>Slide 12：LoRA 权重合并推理与跨领域快速切换机制</figcaption></figure>
+<p><strong>LoRA 训练模型的推理</strong>（Inference for LoRA-trained models）：</p>
+<ul>
+<li><strong>零额外推理延迟</strong>：推理阶段，对每个权重矩阵直接预先计算并合并为 $W' = W + A \cdot B$，同时保留 $A, B$ 矩阵以备切换（额外存储开销极小，典型秩 $r = 8$ 或 $16$）。</li>
+<li><strong>多任务 / 多领域热切换</strong>：可以为不同任务或领域快速切换对应的 LoRA 权重：</li>
+</ul>
+<p>\[W'' = W' - \underbrace{A \cdot B}_{\text{当前领域的 LoRA 权重}} + \underbrace{A'' \cdot B''}_{\text{新领域的 LoRA 权重}}\]</p>
+<p>图中通过箭头明确标注：$A \cdot B$ 为当前领域的 LoRA 权重（LoRA weights for current domain），$A'' \cdot B''$ 为新领域的 LoRA 权重（LoRA weights for new domain）。先减去旧适配器乘积恢复基础权重，再叠加新适配器乘积即可完成切换，无需重新加载庞大的基础模型。</p>
+<ul>
+<li><strong>左侧图示</strong>：完整 Transformer 推理架构，表明权重合并后网络拓扑与原始模型完全一致，不增加任何推理算子或延迟。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：</p>
+<ul>
+<li><em>Counter-Interference Adapter (CIAT) for Multilingual Machine Translation</em> [Zhu et al., EMNLP 2021]</li>
+<li><em>Low-Rank Adaptation of Large Language Models</em> [Hu et al., ICLR 2022]</li>
+</ul>
+<hr>
+<h3 id="slide-13-loraciat-的反向传播计算">Slide 13 · LoRA/CIAT 的反向传播计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-13.jpg" alt="Slide 13：LoRA/CIAT 反向传播梯度推导公式" loading="lazy" /><figcaption>Slide 13：LoRA/CIAT 反向传播梯度推导公式</figcaption></figure>
+<p><strong>LoRA/CIAT 的反向计算</strong>（Backward Computation of LoRA/CIAT）：</p>
+<p>\[W' = W_0 + A \cdot B\]</p>
+<ul>
+<li>原始预训练权重矩阵 $W_0$ 保持固定不变，反向传播时只需计算损失函数 $L$ 关于低秩矩阵 $A$ 和 $B$ 的梯度（The original pre-trained weight matrix is fixed. We only need to compute the gradients with respect to $A$ and $B$）：</li>
+</ul>
+<p>\[\frac{\partial L}{\partial A} = g_{\text{out}} \cdot \frac{\partial (W_0 x + A \cdot B x)}{\partial A} = g_{\text{out}} \cdot (Bx)^T\]</p>
+<p>\[\frac{\partial L}{\partial B} = g_{\text{out}} \cdot \frac{\partial (W_0 x + A \cdot B x)}{\partial B} = \left(g_{\text{out}}^T \cdot A\right) x^T\]</p>
+<p>（注：上式按幻灯片原式忠实给出；在列向量约定下，$g_{\text{out}} \in \mathbb{R}^{d \times 1}$ 为输出端传回的梯度，$A \in \mathbb{R}^{d \times r}$、$B \in \mathbb{R}^{r \times d}$、$x \in \mathbb{R}^{d \times 1}$，其中 $\frac{\partial L}{\partial B}$ 维度匹配的转置写法为 $A^T g_{\text{out}} x^T = (g_{\text{out}}^T A)^T x^T$，核心工程意义在于完全省去了针对 $d \times d$ 矩阵 $W_0$ 的梯度计算与存储。）</p>
+<hr>
+<h3 id="slide-14-loraciat-的训练显存组成">Slide 14 · LoRA/CIAT 的训练显存组成</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-14.jpg" alt="Slide 14：LoRA/CIAT 训练期间需存储的显存条目与结构图" loading="lazy" /><figcaption>Slide 14：LoRA/CIAT 训练期间需存储的显存条目与结构图</figcaption></figure>
+<p><strong>训练 LoRA/CIAT</strong>（Training LoRA/CIAT）：</p>
+<ul>
+<li>无需为原始预训练参数存储优化器状态（No need to store original parameter states）。</li>
+<li>训练过程中仅需存储以下内容（Only need to store）：
+<ul>
+<li><strong>原始参数</strong>（original parameters）：只读冻结，无梯度与优化器状态；</li>
+<li><strong>适配器权重</strong>（adapter weights）：每层 $2 \times d \times r$；</li>
+<li><strong>适配器梯度</strong>（adapter gradients）：每层 $2 \times d \times r$；</li>
+<li><strong>适配器优化器状态</strong>（adapter states）：一阶矩与二阶矩（first and second moments），每项 $2 \times d \times r$；</li>
+<li><strong>前向激活值</strong>（activations）。</li>
+</ul>
+</li>
+</ul>
+<p>右侧再次展示 CIAT 编码器-解码器适配器架构图，标明可训练参数集中于旁路低秩投影模块。</p>
+<p><strong>页脚参考文献</strong>：</p>
+<ul>
+<li><em>Counter-Interference Adapter (CIAT) for Multilingual Machine Translation</em> [Zhu et al., EMNLP 2021]</li>
+<li><em>Low-Rank Adaptation of Large Language Models</em> [Hu et al., ICLR 2022]</li>
+</ul>
+<hr>
+<h3 id="slide-15-lora-训练的显存消耗测算">Slide 15 · LoRA 训练的显存消耗测算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-15.jpg" alt="Slide 15：LLaMA 8B 全量微调与 LoRA 微调显存对比" loading="lazy" /><figcaption>Slide 15：LLaMA 8B 全量微调与 LoRA 微调显存对比</figcaption></figure>
+<p><strong>LoRA 训练的显存消耗</strong>（Memory Consumption of LoRA Training）：</p>
+<ul>
+<li>LoRA 大幅减少可训练参数数量，从而显著降低 GPU 显存需求（LoRA reduce the number of trainable parameters thus reducing the GPU memory requirement）。</li>
+<li><strong>LLaMA 8B 全参数微调</strong>：
+<ul>
+<li>$8\text{B}$ 参数 $\rightarrow$ $16\text{ GB}$（BF16 权重）</li>
+<li>优化器状态 $\rightarrow$ $48\text{ GB}$（Adam）</li>
+</ul>
+</li>
+<li><strong>使用 LoRA/CIAT 后</strong>：
+<ul>
+<li>仅 $4\text{M}$ 可训练参数 $\rightarrow$ $8\text{ MB}$</li>
+<li>优化器状态 $\rightarrow$ $24\text{ MB}$（Adam）</li>
+</ul>
+</li>
+</ul>
+<p>优化器状态显存从 $48\text{ GB}$ 锐减至 $24\text{ MB}$（压缩约 $2000\times$），主权重本身仍占 $16\text{ GB}$。</p>
+<hr>
+<h3 id="slide-16-lora-对大模型的优势总结">Slide 16 · LoRA 对大模型的优势总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-16.jpg" alt="Slide 16：LoRA 对大语言模型微调与推理的四大优势" loading="lazy" /><figcaption>Slide 16：LoRA 对大语言模型微调与推理的四大优势</figcaption></figure>
+<p><strong>LoRA 对大模型的优势</strong>（Benefits of LoRA for Large Models）：</p>
+<ul>
+<li><strong>显存占用大幅降低</strong>（Reduced Memory Footprint）：
+<ul>
+<li>无需为冻结参数保存优化器状态（no need to store state for frozen params）；</li>
+<li>以 LLaMA 8B 为例：可训练参数从 $8\text{B} \rightarrow 4\text{M}$。</li>
+</ul>
+</li>
+<li><strong>训练（微调）速度更快</strong>（Faster Training / fine-tuning）：
+<ul>
+<li>缩短整体训练时间（training time）。</li>
+</ul>
+</li>
+<li>$\Rightarrow$ <strong>使大模型微调更加普惠，并可在显存更小的硬件设备上完成微调</strong>（Enable fine-tuning of large models, and on smaller devices）。</li>
+<li><strong>推理过程与常规 LLM 完全一致</strong>（Inference is as normal LLM，合并低秩矩阵后无额外推理开销）。</li>
+</ul>
+<hr>
+<h3 id="slide-17-lora-实验设置任务指标与基线方法">Slide 17 · LoRA 实验设置：任务、指标与基线方法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-17.jpg" alt="Slide 17：LoRA 评估任务、指标与六种对比基线" loading="lazy" /><figcaption>Slide 17：LoRA 评估任务、指标与六种对比基线</figcaption></figure>
+<p><strong>LoRA 实验设置</strong>（Experiments of LoRA）：</p>
+<ul>
+<li><strong>评测任务</strong>（Tasks）：
+<ul>
+<li><strong>自然语言理解</strong>（Natural Language Understanding, NLU）：骨干模型为 RoBERTa、DeBERTa。
+<ul>
+<li>子任务（GLUE 基准）：<code>MNLI</code>、<code>SST-2</code>、<code>MRPC</code>、<code>CoLA</code>、<code>QNLI</code>、<code>QQP</code>、<code>RTE</code>、<code>STS-B</code>。</li>
+</ul>
+</li>
+<li><strong>自然语言生成</strong>（Natural Language Generation, NLG）：骨干模型为 GPT-2、GPT-3。
+<ul>
+<li>评测指标：<code>BLEU</code>、<code>NIST</code>、<code>MET</code>（METEOR）、<code>ROUGE-L</code>、<code>CIDEr</code>。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>六种对比基线</strong>（Six Baselines）：
+<ul>
+<li>全量微调（Fine-Tuning）、仅微调偏置项（Bias-only 或 BitFit）、前缀嵌入微调（Prefix-embedding tuning, PreEmbed）、前缀层微调（Prefix-layer tuning, PreLayer）、适配器微调（Adapter tuning）、LoRA。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-18-lora-对比其他微调方法的-nlu-与-nlg-实验结果">Slide 18 · LoRA 对比其他微调方法的 NLU 与 NLG 实验结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-18.jpg" alt="Slide 18：LoRA 在 GLUE（NLU）与 E2E（NLG）基准上的完整实验对比表" loading="lazy" /><figcaption>Slide 18：LoRA 在 GLUE（NLU）与 E2E（NLG）基准上的完整实验对比表</figcaption></figure>
+<p><strong>LoRA 比其他微调方法更有效</strong>（LoRA is more effective than other fine-tuning methods）：</p>
+<ul>
+<li><strong>核心结论</strong>：LoRA 以更少的可训练参数增强模型适配能力，同时兼顾高效性与更优的任务性能（LoRA enhances model adaptation with fewer parameters, ensuring both efficiency and improved performance）。</li>
+</ul>
+<p><strong>左表（NLU 任务，原文 Table 2）</strong>：$\text{RoBERTa}_{\text{base}}$、$\text{RoBERTa}_{\text{large}}$ 与 $\text{DeBERTa}_{\text{XXL}}$ 在 GLUE 基准上的不同适配方法对比（MNLI 报告 matched 与 mismatched 综合准确率，CoLA 报告 Matthew 相关系数，STS-B 报告 Pearson 相关系数，其余任务报告准确率；所有指标均越高越好；<code>*</code> 表示引自既有文献的数值，<code>†</code> 表示按 Houlsby et al., 2019 设定运行以保证公平对比）。幻灯片用红框标出 <code>Avg.</code> 列，并用紫红框高亮 LoRA 的参数量与平均分：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与方法</th>
+<th style="text-align:left">可训练参数量</th>
+<th style="text-align:left">MNLI</th>
+<th style="text-align:left">SST-2</th>
+<th style="text-align:left">MRPC</th>
+<th style="text-align:left">CoLA</th>
+<th style="text-align:left">QNLI</th>
+<th style="text-align:left">QQP</th>
+<th style="text-align:left">RTE</th>
+<th style="text-align:left">STS-B</th>
+<th style="text-align:left">平均分（Avg.）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{base}}$ (FT)*</td>
+<td style="text-align:left">125.0M</td>
+<td style="text-align:left"><strong>87.6</strong></td>
+<td style="text-align:left">94.8</td>
+<td style="text-align:left">90.2</td>
+<td style="text-align:left"><strong>63.6</strong></td>
+<td style="text-align:left">92.8</td>
+<td style="text-align:left"><strong>91.9</strong></td>
+<td style="text-align:left">78.7</td>
+<td style="text-align:left">91.2</td>
+<td style="text-align:left">86.4</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{base}}$ (BitFit)*</td>
+<td style="text-align:left">0.1M</td>
+<td style="text-align:left">84.7</td>
+<td style="text-align:left">93.7</td>
+<td style="text-align:left"><strong>92.7</strong></td>
+<td style="text-align:left">62.0</td>
+<td style="text-align:left">91.8</td>
+<td style="text-align:left">84.0</td>
+<td style="text-align:left">81.5</td>
+<td style="text-align:left">90.8</td>
+<td style="text-align:left">85.2</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{base}}$ ($\text{Adpt}^{\text{D}}$)*</td>
+<td style="text-align:left">0.3M</td>
+<td style="text-align:left">$87.1_{\pm .0}$</td>
+<td style="text-align:left">$94.2_{\pm .1}$</td>
+<td style="text-align:left">$88.5_{\pm 1.1}$</td>
+<td style="text-align:left">$60.8_{\pm .4}$</td>
+<td style="text-align:left">$93.1_{\pm .1}$</td>
+<td style="text-align:left">$90.2_{\pm .0}$</td>
+<td style="text-align:left">$71.5_{\pm 2.7}$</td>
+<td style="text-align:left">$89.7_{\pm .3}$</td>
+<td style="text-align:left">84.4</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{base}}$ ($\text{Adpt}^{\text{D}}$)*</td>
+<td style="text-align:left">0.9M</td>
+<td style="text-align:left">$87.3_{\pm .1}$</td>
+<td style="text-align:left">$94.7_{\pm .3}$</td>
+<td style="text-align:left">$88.4_{\pm .1}$</td>
+<td style="text-align:left">$62.6_{\pm .9}$</td>
+<td style="text-align:left">$93.0_{\pm .2}$</td>
+<td style="text-align:left">$90.6_{\pm .0}$</td>
+<td style="text-align:left">$75.9_{\pm 2.2}$</td>
+<td style="text-align:left">$90.3_{\pm .1}$</td>
+<td style="text-align:left">85.4</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{base}}$ (LoRA)</td>
+<td style="text-align:left"><strong>0.3M</strong></td>
+<td style="text-align:left">$87.5_{\pm .3}$</td>
+<td style="text-align:left"><strong>$95.1_{\pm .2}$</strong></td>
+<td style="text-align:left">$89.7_{\pm .7}$</td>
+<td style="text-align:left">$63.4_{\pm 1.2}$</td>
+<td style="text-align:left"><strong>$93.3_{\pm .3}$</strong></td>
+<td style="text-align:left">$90.8_{\pm .1}$</td>
+<td style="text-align:left"><strong>$86.6_{\pm .7}$</strong></td>
+<td style="text-align:left"><strong>$91.5_{\pm .2}$</strong></td>
+<td style="text-align:left"><strong>87.2</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ (FT)*</td>
+<td style="text-align:left">355.0M</td>
+<td style="text-align:left">90.2</td>
+<td style="text-align:left"><strong>96.4</strong></td>
+<td style="text-align:left"><strong>90.9</strong></td>
+<td style="text-align:left">68.0</td>
+<td style="text-align:left">94.7</td>
+<td style="text-align:left"><strong>92.2</strong></td>
+<td style="text-align:left">86.6</td>
+<td style="text-align:left">92.4</td>
+<td style="text-align:left">88.9</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ (LoRA)</td>
+<td style="text-align:left">0.8M</td>
+<td style="text-align:left"><strong>$90.6_{\pm .2}$</strong></td>
+<td style="text-align:left">$96.2_{\pm .5}$</td>
+<td style="text-align:left"><strong>$90.9_{\pm 1.2}$</strong></td>
+<td style="text-align:left"><strong>$68.2_{\pm 1.9}$</strong></td>
+<td style="text-align:left"><strong>$94.9_{\pm .3}$</strong></td>
+<td style="text-align:left">$91.6_{\pm .1}$</td>
+<td style="text-align:left"><strong>$87.4_{\pm 2.5}$</strong></td>
+<td style="text-align:left"><strong>$92.6_{\pm .2}$</strong></td>
+<td style="text-align:left"><strong>89.0</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ ($\text{Adpt}^{\text{P}}$)†</td>
+<td style="text-align:left">3.0M</td>
+<td style="text-align:left">$90.2_{\pm .3}$</td>
+<td style="text-align:left">$96.1_{\pm .3}$</td>
+<td style="text-align:left">$90.2_{\pm .7}$</td>
+<td style="text-align:left"><strong>$68.3_{\pm 1.0}$</strong></td>
+<td style="text-align:left"><strong>$94.8_{\pm .2}$</strong></td>
+<td style="text-align:left"><strong>$91.9_{\pm .1}$</strong></td>
+<td style="text-align:left">$83.8_{\pm 2.9}$</td>
+<td style="text-align:left">$92.1_{\pm .7}$</td>
+<td style="text-align:left">88.4</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ ($\text{Adpt}^{\text{P}}$)†</td>
+<td style="text-align:left">0.8M</td>
+<td style="text-align:left">$90.5_{\pm .3}$</td>
+<td style="text-align:left"><strong>$96.6_{\pm .2}$</strong></td>
+<td style="text-align:left">$89.7_{\pm 1.2}$</td>
+<td style="text-align:left">$67.8_{\pm 2.5}$</td>
+<td style="text-align:left"><strong>$94.8_{\pm .3}$</strong></td>
+<td style="text-align:left">$91.7_{\pm .2}$</td>
+<td style="text-align:left">$80.1_{\pm 2.9}$</td>
+<td style="text-align:left">$91.9_{\pm .4}$</td>
+<td style="text-align:left">87.9</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ ($\text{Adpt}^{\text{H}}$)†</td>
+<td style="text-align:left">6.0M</td>
+<td style="text-align:left">$89.9_{\pm .5}$</td>
+<td style="text-align:left">$96.2_{\pm .3}$</td>
+<td style="text-align:left">$88.7_{\pm 2.9}$</td>
+<td style="text-align:left">$66.5_{\pm 4.4}$</td>
+<td style="text-align:left">$94.7_{\pm .2}$</td>
+<td style="text-align:left">$92.1_{\pm .1}$</td>
+<td style="text-align:left">$83.4_{\pm 1.1}$</td>
+<td style="text-align:left">$91.0_{\pm 1.7}$</td>
+<td style="text-align:left">87.8</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ ($\text{Adpt}^{\text{H}}$)†</td>
+<td style="text-align:left">0.8M</td>
+<td style="text-align:left">$90.3_{\pm .3}$</td>
+<td style="text-align:left">$96.3_{\pm .5}$</td>
+<td style="text-align:left">$87.7_{\pm 1.7}$</td>
+<td style="text-align:left">$66.3_{\pm 2.0}$</td>
+<td style="text-align:left">$94.7_{\pm .2}$</td>
+<td style="text-align:left">$91.5_{\pm .1}$</td>
+<td style="text-align:left">$72.9_{\pm 2.9}$</td>
+<td style="text-align:left">$91.5_{\pm .5}$</td>
+<td style="text-align:left">86.4</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{RoB}_{\text{large}}$ (LoRA)†</td>
+<td style="text-align:left"><strong>0.8M</strong></td>
+<td style="text-align:left"><strong>$90.6_{\pm .2}$</strong></td>
+<td style="text-align:left">$96.2_{\pm .5}$</td>
+<td style="text-align:left"><strong>$90.2_{\pm 1.0}$</strong></td>
+<td style="text-align:left">$68.2_{\pm 1.9}$</td>
+<td style="text-align:left"><strong>$94.8_{\pm .3}$</strong></td>
+<td style="text-align:left">$91.6_{\pm .2}$</td>
+<td style="text-align:left"><strong>$85.2_{\pm 1.1}$</strong></td>
+<td style="text-align:left"><strong>$92.3_{\pm .5}$</strong></td>
+<td style="text-align:left"><strong>88.6</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{DeB}_{\text{XXL}}$ (FT)*</td>
+<td style="text-align:left">1500.0M</td>
+<td style="text-align:left">91.8</td>
+<td style="text-align:left"><strong>97.2</strong></td>
+<td style="text-align:left">92.0</td>
+<td style="text-align:left">72.0</td>
+<td style="text-align:left"><strong>96.0</strong></td>
+<td style="text-align:left">92.7</td>
+<td style="text-align:left">93.9</td>
+<td style="text-align:left">92.9</td>
+<td style="text-align:left">91.1</td>
+</tr>
+<tr>
+<td style="text-align:left">$\text{DeB}_{\text{XXL}}$ (LoRA)</td>
+<td style="text-align:left"><strong>4.7M</strong></td>
+<td style="text-align:left"><strong>$91.9_{\pm .2}$</strong></td>
+<td style="text-align:left">$96.9_{\pm .2}$</td>
+<td style="text-align:left"><strong>$92.6_{\pm .6}$</strong></td>
+<td style="text-align:left"><strong>$72.4_{\pm 1.1}$</strong></td>
+<td style="text-align:left"><strong>$96.0_{\pm .1}$</strong></td>
+<td style="text-align:left"><strong>$92.9_{\pm .1}$</strong></td>
+<td style="text-align:left"><strong>$94.9_{\pm .4}$</strong></td>
+<td style="text-align:left"><strong>$93.0_{\pm .2}$</strong></td>
+<td style="text-align:left"><strong>91.3</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>右表（NLG 任务，原文 Table 3）</strong>：GPT-2 Medium（M）与 Large（L）在 E2E NLG Challenge 上的对比（所有指标均越高越好；LoRA 在同等或更少的可训练参数下超越所有基线；幻灯片以红框标出 <code>GPT-2 M (Adapter^H)</code> 一行以对比其 11.09M 参数却显著低于 0.35M 参数的 LoRA）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与方法</th>
+<th style="text-align:left">可训练参数量</th>
+<th style="text-align:left">BLEU</th>
+<th style="text-align:left">NIST</th>
+<th style="text-align:left">MET</th>
+<th style="text-align:left">ROUGE-L</th>
+<th style="text-align:left">CIDEr</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">GPT-2 M (FT)*</td>
+<td style="text-align:left">354.92M</td>
+<td style="text-align:left">68.2</td>
+<td style="text-align:left">8.62</td>
+<td style="text-align:left">46.2</td>
+<td style="text-align:left">71.0</td>
+<td style="text-align:left">2.47</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 M ($\text{Adapter}^{\text{L}}$)*</td>
+<td style="text-align:left">0.37M</td>
+<td style="text-align:left">66.3</td>
+<td style="text-align:left">8.41</td>
+<td style="text-align:left">45.0</td>
+<td style="text-align:left">69.8</td>
+<td style="text-align:left">2.40</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 M ($\text{Adapter}^{\text{L}}$)*</td>
+<td style="text-align:left">11.09M</td>
+<td style="text-align:left">68.9</td>
+<td style="text-align:left">8.71</td>
+<td style="text-align:left">46.1</td>
+<td style="text-align:left">71.3</td>
+<td style="text-align:left">2.47</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 M ($\text{Adapter}^{\text{H}}$)</td>
+<td style="text-align:left">11.09M</td>
+<td style="text-align:left">$67.3_{\pm .6}$</td>
+<td style="text-align:left">$8.50_{\pm .07}$</td>
+<td style="text-align:left">$46.0_{\pm .2}$</td>
+<td style="text-align:left">$70.7_{\pm .2}$</td>
+<td style="text-align:left">$2.44_{\pm .01}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 M ($\text{FT}^{\text{Top2}}$)*</td>
+<td style="text-align:left">25.19M</td>
+<td style="text-align:left">68.1</td>
+<td style="text-align:left">8.59</td>
+<td style="text-align:left">46.0</td>
+<td style="text-align:left">70.8</td>
+<td style="text-align:left">2.41</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 M (PreLayer)*</td>
+<td style="text-align:left">0.35M</td>
+<td style="text-align:left">69.7</td>
+<td style="text-align:left">8.81</td>
+<td style="text-align:left">46.1</td>
+<td style="text-align:left">71.4</td>
+<td style="text-align:left">2.49</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-2 M (LoRA)</strong></td>
+<td style="text-align:left"><strong>0.35M</strong></td>
+<td style="text-align:left"><strong>$70.4_{\pm .1}$</strong></td>
+<td style="text-align:left"><strong>$8.85_{\pm .02}$</strong></td>
+<td style="text-align:left"><strong>$46.8_{\pm .2}$</strong></td>
+<td style="text-align:left"><strong>$71.8_{\pm .1}$</strong></td>
+<td style="text-align:left"><strong>$2.53_{\pm .02}$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 L (FT)*</td>
+<td style="text-align:left">774.03M</td>
+<td style="text-align:left">68.5</td>
+<td style="text-align:left">8.78</td>
+<td style="text-align:left">46.0</td>
+<td style="text-align:left">69.9</td>
+<td style="text-align:left">2.45</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 L ($\text{Adapter}^{\text{L}}$)</td>
+<td style="text-align:left">0.88M</td>
+<td style="text-align:left">$69.1_{\pm .1}$</td>
+<td style="text-align:left">$8.68_{\pm .03}$</td>
+<td style="text-align:left">$46.3_{\pm .0}$</td>
+<td style="text-align:left">$71.4_{\pm .2}$</td>
+<td style="text-align:left"><strong>$2.49_{\pm .0}$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 L ($\text{Adapter}^{\text{L}}$)</td>
+<td style="text-align:left">23.00M</td>
+<td style="text-align:left">$68.9_{\pm .3}$</td>
+<td style="text-align:left">$8.70_{\pm .04}$</td>
+<td style="text-align:left">$46.1_{\pm .1}$</td>
+<td style="text-align:left">$71.3_{\pm .2}$</td>
+<td style="text-align:left">$2.45_{\pm .02}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-2 L (PreLayer)*</td>
+<td style="text-align:left">0.77M</td>
+<td style="text-align:left">70.3</td>
+<td style="text-align:left">8.85</td>
+<td style="text-align:left">46.2</td>
+<td style="text-align:left">71.7</td>
+<td style="text-align:left">2.47</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-2 L (LoRA)</strong></td>
+<td style="text-align:left"><strong>0.77M</strong></td>
+<td style="text-align:left"><strong>$70.4_{\pm .1}$</strong></td>
+<td style="text-align:left"><strong>$8.89_{\pm .02}$</strong></td>
+<td style="text-align:left"><strong>$46.8_{\pm .2}$</strong></td>
+<td style="text-align:left"><strong>$72.0_{\pm .2}$</strong></td>
+<td style="text-align:left">$2.47_{\pm .02}$</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-19-如何在-lora-中选择合适的秩">Slide 19 · 如何在 LoRA 中选择合适的秩</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-19.jpg" alt="Slide 19：不同秩 r 在 WikiSQL 与 MultiNLI 上的消融实验表" loading="lazy" /><figcaption>Slide 19：不同秩 r 在 WikiSQL 与 MultiNLI 上的消融实验表</figcaption></figure>
+<p><strong>如何在 LoRA 中选择合适的秩</strong>（How to choose a proper rank in LoRA?）：</p>
+<ul>
+<li>一味增大秩 $r$ 并不能覆盖更多有意义的子空间（Increasing rank does not cover more meaningful subspaces）$\Rightarrow$ 采用低秩适配矩阵（如 $r = 8$）即可达到最优或近最优效果。</li>
+</ul>
+<p><strong>下方实验对比表</strong>（幻灯片以红框高亮 $r = 8$ 这一列）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">任务</th>
+<th style="text-align:left">适配权重类型（Weight Type）</th>
+<th style="text-align:left">$r = 1$</th>
+<th style="text-align:left">$r = 2$</th>
+<th style="text-align:left">$r = 4$</th>
+<th style="text-align:left">$r = 8$（高亮）</th>
+<th style="text-align:left">$r = 64$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">WikiSQL ($\pm 0.3\%$)</td>
+<td style="text-align:left">$W_q, W_v$</td>
+<td style="text-align:left">73.4</td>
+<td style="text-align:left">73.3</td>
+<td style="text-align:left"><strong>73.7</strong></td>
+<td style="text-align:left"><strong>73.8</strong></td>
+<td style="text-align:left">73.5</td>
+</tr>
+<tr>
+<td style="text-align:left">WikiSQL ($\pm 0.3\%$)</td>
+<td style="text-align:left">$W_q$</td>
+<td style="text-align:left">68.8</td>
+<td style="text-align:left">69.6</td>
+<td style="text-align:left"><strong>70.5</strong></td>
+<td style="text-align:left"><strong>70.4</strong></td>
+<td style="text-align:left">70.0</td>
+</tr>
+<tr>
+<td style="text-align:left">MultiNLI ($\pm 0.1\%$)</td>
+<td style="text-align:left">$W_q, W_v$</td>
+<td style="text-align:left">91.3</td>
+<td style="text-align:left">91.4</td>
+<td style="text-align:left">91.3</td>
+<td style="text-align:left"><strong>91.7</strong></td>
+<td style="text-align:left">91.4</td>
+</tr>
+</tbody>
+</table></div>
+<p>表格表明：在 $W_q, W_v$ 联合适配下，即使 $r = 1$ 或 $r = 2$ 也已经十分接近峰值；当 $r = 8$ 时在 WikiSQL（73.8）和 MultiNLI（91.7）上均取得最高分，而继续扩大到 $r = 64$ 反而略有回落。此外，同时适配 $W_q, W_v$ 明显优于仅适配 $W_q$。</p>
+<hr>
+<h3 id="slide-20-lora-扩展性压力测试gpt-3-175b">Slide 20 · LoRA 扩展性压力测试：GPT-3 175B</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-20.jpg" alt="Slide 20：GPT-3 175B 验证集准确率随可训练参数量变化曲线" loading="lazy" /><figcaption>Slide 20：GPT-3 175B 验证集准确率随可训练参数量变化曲线</figcaption></figure>
+<p><strong>LoRA 实验：扩展至 175B 参数的 GPT-3 压力测试</strong>（NLG Stress Test: Scale up to GPT-3 with 175B parameter）：</p>
+<ul>
+<li><strong>关键发现</strong>（红字标注）：并非所有微调方法都能随着可训练参数量的增加而单调获益（Not all methods benefit monotonically from an increase in trainable parameters）。</li>
+</ul>
+<p><strong>下方双子图解析</strong>（原论文 Figure 2：GPT-3 175B 在 <code>WikiSQL</code> 与 <code>MultiNLI-matched</code> 上的验证集准确率随 $\log_{10}(\text{可训练参数量})$ 的变化；详见原论文 Section F.2）：</p>
+<ul>
+<li>对比五种方法：<code>Fine-Tune</code>（蓝色圆点，参数量位于 $10^{11}$ 量级）、<code>PrefixEmbed</code>（橙黄色加号虚线）、<code>PrefixLayer</code>（绿色星号虚线）、<code>Adapter(H)</code>（橙色叉号虚线）、<code>LoRA</code>（紫色倒三角虚线）。</li>
+<li><strong>左图（WikiSQL）</strong>：红框与红色箭头重点标出 <code>PrefixEmbed</code> 与 <code>PrefixLayer</code>——当可训练参数继续增大（对应前缀 token 过长）时，其验证集准确率呈现先升后骤降的倒 U 形退化（<code>PrefixEmbed</code> 跌至约 0.56，<code>PrefixLayer</code> 跌至约 0.65）；而 <code>LoRA</code> 始终稳定保持在约 0.74 的高位，与 175B 全量微调持平且扩展性更平滑。</li>
+<li><strong>右图（MultiNLI-matched）</strong>：绿框与绿色箭头高亮该任务名称及高参数量区域，展示出相同规律：<code>PrefixEmbed</code> 与 <code>PrefixLayer</code> 随参数增加明显下滑，而 <code>LoRA</code> 在 $10^7$ 量级即可达到约 0.917 的准确率，甚至高于 175B 全量微调（约 0.895）。</li>
+</ul>
+<hr>
+<h3 id="slide-21-lora-在数学推理基准上的表现gsm8k">Slide 21 · LoRA 在数学推理基准上的表现（GSM8K）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-21.jpg" alt="Slide 21：Anyscale 在 GSM8K 上对比 7B/13B/70B 基线、LoRA 与全量微调柱状图" loading="lazy" /><figcaption>Slide 21：Anyscale 在 GSM8K 上对比 7B/13B/70B 基线、LoRA 与全量微调柱状图</figcaption></figure>
+<p><strong>LoRA 在数学推理任务上的表现</strong>（LoRA Performance on Math (GSM8K)）：</p>
+<p>图表来源为 Anyscale 评测（<code>Accuracy on GSM testset</code>），横轴为模型规模（<code>7B</code>、<code>13B</code>、<code>70B</code> 及参考基线 <code>GPT-4</code>），纵轴为测试集准确率（<code>Accuracy</code>，范围 0.0–1.0）。每组开源模型从左到右的三根柱状图依次对应<strong>原始基线</strong>（baseline，深色）、<strong>LoRA 微调</strong>（中色）与<strong>全参数微调</strong>（full-parameter，浅色）：</p>
+<ul>
+<li><strong>7B 模型（红棕色系）</strong>：基线准确率约 0.14，LoRA 微调提升至约 0.23，全参数微调进一步提升至约 0.30（在较小模型且涉及复杂推理的任务上，LoRA 与全量微调之间仍存在可观差距）。</li>
+<li><strong>13B 模型（绿色系）</strong>：基线约 0.28，LoRA 微调约 0.36，全参数微调约 0.47（全参数微调仍明显领先 LoRA）。</li>
+<li><strong>70B 模型（蓝色系）</strong>：基线约 0.58，LoRA 微调约 0.61，全参数微调约 0.62（随着基础模型容量增大，LoRA 与全参数微调的差距显著缩小，二者已非常接近）。</li>
+<li><strong>GPT-4（粉色单柱）</strong>：准确率接近 0.98，作为顶部参照基准。</li>
+</ul>
+<hr>
+<h2 id="三qlora量化与低秩联合训练">三、QLoRA：量化与低秩联合训练</h2>
+<h3 id="slide-22-本讲大纲qlora">Slide 22 · 本讲大纲：QLoRA</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-22.jpg" alt="Slide 22：大纲定位至 QLoRA 章节" loading="lazy" /><figcaption>Slide 22：大纲定位至 QLoRA 章节</figcaption></figure>
+<p><strong>大纲</strong>（Outline，左侧红色箭头指向第三部分）：</p>
+<ul>
+<li>参数高效微调概览（Overview of Parameter Efficient Fine-Tuning）</li>
+<li>LoRA：低秩适配（抗干扰适配器，CIAT）（LoRA: Low-rank Adaptation, Counter-interference adapter, CIAT）</li>
+<li>$\Rightarrow$ <strong>QLoRA：量化与低秩联合训练</strong>（QLoRA: Quantization + Low-rank training）</li>
+<li>代码走读（Code Walkthrough）</li>
+</ul>
+<hr>
+<h3 id="slide-23-量化感知训练与训练后量化">Slide 23 · 量化感知训练与训练后量化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-23.jpg" alt="Slide 23：PTQ 与 QAT 概念对比" loading="lazy" /><figcaption>Slide 23：PTQ 与 QAT 概念对比</figcaption></figure>
+<p><strong>量化感知训练</strong>（Quantization-Aware Training）：</p>
+<ul>
+<li><strong>训练后量化</strong>（Post-Training Quantization, PTQ，如 GPTQ）：将已经训练完成的模型权重直接转换为低精度格式，整个过程不进行任何重新训练（converting the weights of an already trained model to a lower precision without any retraining）。</li>
+<li><strong>量化感知训练</strong>（Quantization-Aware Training, QAT，如 QLoRA）：将权重精度转换过程集成到训练阶段之中，通常能够获得更优越的模型性能（integrates the weight conversion process during the training stage; often superior model performance）。</li>
+</ul>
+<hr>
+<h3 id="slide-24-qlora-概览">Slide 24 · QLoRA 概览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-24.jpg" alt="Slide 24：QLoRA 核心创新与全量微调、LoRA、QLoRA 显存架构对比图" loading="lazy" /><figcaption>Slide 24：QLoRA 核心创新与全量微调、LoRA、QLoRA 显存架构对比图</figcaption></figure>
+<p><strong>QLoRA 概览</strong>（Overview of QLoRA）：</p>
+<p>\[\text{QLoRA} = \text{低秩训练（Low-rank）} + \text{量化训练（Quantized training）}\]</p>
+<ul>
+<li><strong>三大核心创新</strong>（Major innovations）：
+<ul>
+<li><strong>4-bit 正态浮点存储格式</strong>（4-bit Normal Float for storage，NF4）</li>
+<li><strong>双重量化</strong>（Double Quantization，DQ）</li>
+<li><strong>分页优化器</strong>（Paged Optimizer；原幻灯片写作 Page Optimizer）</li>
+</ul>
+</li>
+<li><strong>计算精度</strong>：前向与反向计算统一使用 <strong>BF16</strong>（BF16 for computation）。</li>
+<li><strong>显著成效</strong>：
+<ul>
+<li>$\rightarrow$ 将微调一个 $65\text{B}$ 参数模型的平均 GPU 显存需求从 <strong>$780\text{ GB}$ 降至单卡 $48\text{ GB}$</strong>（Reduces the average memory requirements of fine-tuning a 65B parameter model from 780GB of GPU memory to 48GB on a single GPU）。</li>
+<li>$\rightarrow$ 相比 16-bit 微调完整保持模型性能（Preserving performance compared to a 16-bit finetuning）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧架构对比图解析</strong>（原论文 Figure 1，对比三种微调方式的显存构成与数据流，蓝箭头表示参数更新 Parameter Updates，绿箭头表示梯度流 Gradient Flow，粉红箭头表示分页流 Paging Flow）：</p>
+<ol>
+<li><strong>全量微调</strong>（Full Finetuning, No Adapters）：底部为 16-bit Transformer 基础模型，顶部为庞大的 32-bit 优化器状态，梯度直接贯穿基础模型并更新全部权重。</li>
+<li><strong>LoRA</strong>：基础模型仍为 16-bit Transformer，中间引入极小的 16-bit Adapters，32-bit 优化器状态仅对应 Adapters，体积大幅缩小；梯度穿透基础模型流向 Adapters，并仅更新 Adapters。</li>
+<li><strong>QLoRA</strong>：将基础模型压缩为 <strong>4-bit Transformer</strong>，同时通过粉红色 <code>Paging Flow</code> 箭头将 32-bit 优化器状态在 GPU 与 CPU 内存之间按页动态换出/换入，以平滑应对梯度检查点引发的显存尖峰。</li>
+</ol>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-25-qlora-算法流程">Slide 25 · QLoRA 算法流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-25.jpg" alt="Slide 25：QLoRA 四步算法执行流程" loading="lazy" /><figcaption>Slide 25：QLoRA 四步算法执行流程</figcaption></figure>
+<p><strong>QLoRA 算法</strong>（QLoRA algorithm）：</p>
+<p>QLoRA 采用一种<strong>存储数据类型</strong>（storage data type，通常为 4-bit NormalFloat / NF4）和一种<strong>计算数据类型</strong>（computation data type，BF16）：</p>
+<ol>
+<li>将模型基础权重通过<strong>双重量化</strong>压缩为 NF4 格式（Double Quantize the model weights to NF4 format）。</li>
+<li>在计算前将权重<strong>双重反量化</strong>还原为 BF16 格式（Double De-quantize the weights to BF16）。</li>
+<li>在 BF16 精度下执行前向传播与反向传播（Perform forward and backward pass in BF16）。</li>
+<li>仅针对 LoRA 适配器参数计算 BF16 权重梯度（Compute weight gradients (BF16) only for the LoRA parameters）。</li>
+</ol>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-26-4-bit-数值表示与等宽量化的局限">Slide 26 · 4-bit 数值表示与等宽量化的局限</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-26.jpg" alt="Slide 26：4-bit 量化与标准均匀分箱的误差问题" loading="lazy" /><figcaption>Slide 26：4-bit 量化与标准均匀分箱的误差问题</figcaption></figure>
+<p><strong>4-bit 数值</strong>（4-bit Number）：</p>
+<ul>
+<li>一个 4-bit 数总共只能表示 $2^4 = 16$ 个离散值（A 4-bit number can represent 16 values）。</li>
+<li><strong>标准量化</strong>（如 <code>absmax</code>）将数据范围划分为<strong>等宽分箱</strong>（equal-sized bins）：
+<ul>
+<li>对于非均匀分布的数据（例如神经网络权重通常服从零均值正态分布），会产生很高的量化误差（high quantization error for non-uniform distributed data）；</li>
+<li>大量彼此仅有细微差异的高密度中心区域数据，都会被粗暴地量化到同一个离散值上（lots of data with small difference, all get quantized to the same value）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-27-4-bit-正态浮点量化nf-4">Slide 27 · 4-bit 正态浮点量化（NF-4）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-27.jpg" alt="Slide 27：NF-4 分块归一化与 16 值查找表量化步骤" loading="lazy" /><figcaption>Slide 27：NF-4 分块归一化与 16 值查找表量化步骤</figcaption></figure>
+<p><strong>4-bit 正态浮点量化</strong>（Normal Float 4 bit quantization, NF-4）：</p>
+<ol>
+<li>将权重张量切分为每块包含 <strong>64 个数值</strong>的量化块（split weights into blocks of 64 numbers）。</li>
+<li>计算块内绝对值的最大值作为缩放因子（Find max abs value $\rightarrow$ <code>scale</code>）。</li>
+<li>使用缩放因子对这 64 个数值执行归一化（Normalize the 64 numbers w/ scale）：</li>
+</ol>
+<p>\[\hat{x} = \frac{x}{\text{scale}}\]</p>
+<ol start="4">
+<li>在预定义的 16 值 NF-4 查找表（lookup table）中查找距离 $\hat{x}$ 最近的量化点：</li>
+</ol>
+<pre><code class="hljs language-text">[-1.     -0.6962 -0.5251 -0.3949 -0.2844 -0.1848 -0.0911  0.
+  0.0796  0.1609  0.2461  0.3379  0.4407  0.5626  0.723   1.    ]
+</code></pre>
+<ol start="5">
+<li>输出对应的量化值——即该最近邻元素在查找表中的索引，范围为 $[-7, 8]$（共 16 个整数，恰好占 4 bit）（Output the quantized values (index from lookup table) <code>[-7, 8]</code>）。</li>
+</ol>
+<hr>
+<h3 id="slide-28-nf-4-量化示例图解">Slide 28 · NF-4 量化示例图解</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-28.jpg" alt="Slide 28：NF-4 量化数值映射示例与非均匀分桶色带" loading="lazy" /><figcaption>Slide 28：NF-4 量化数值映射示例与非均匀分桶色带</figcaption></figure>
+<p><strong>图解：NF-4</strong>（Illustration: NF-4）：</p>
+<p>以单个权重数值为例演示完整量化过程：</p>
+<ul>
+<li>原始权重值：<code>value = 0.0045</code></li>
+<li>该 64 元素块的绝对最大值缩放因子：<code>scale = max(abs(x)) = 0.0071</code></li>
+<li>归一化后的数值：</li>
+</ul>
+<p>\[\text{normalized value} = \frac{0.0045}{0.0071} \approx 0.63\]</p>
+<p><strong>中部数轴与色带图示</strong>（<code>NF4 Values</code>）：</p>
+<ul>
+<li>水平数轴标出了 16 个黑点（即 NF-4 查找表中的 16 个数值：<code>-1.</code>、<code>-0.696</code>、<code>-0.525</code>、<code>-0.395</code>、<code>-0.28</code>、<code>-0.18</code>、<code>-0.09</code>、<code>0.</code>、<code>0.08</code>、<code>0.16</code>、<code>0.25</code>、<code>0.34</code>、<code>0.44</code>、<code>0.56</code>、<code>0.72</code>、<code>1.</code>）。</li>
+<li>色带宽度直观呈现了<strong>中心密集、两端稀疏</strong>的非均匀分桶特性：在接近 0 的深紫色高概率密度区域，分箱极窄、分辨率高；越往 $-1$ 和 $+1$ 尾部（青色、黄绿色），分箱越宽。</li>
+<li>箭头从 <code>0.63</code> 指向数轴上 <code>0.56</code> 与 <code>0.72</code> 之间（更靠近 <code>0.56</code>），随后底部箭头回指并输出最终映射结果：
+<ul>
+<li><strong>映射值</strong>（mapped value）= <code>0.56</code>（精确表值 <code>0.5626</code>）</li>
+<li><strong>量化存储值</strong>（quantized value）= <code>6</code>（对应 <code>[-7, 8]</code> 中的索引 6）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-29-构造-nf-4-查找表">Slide 29 · 构造 NF-4 查找表</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-29.jpg" alt="Slide 29：基于标准正态分布分位数构造 NF-4 查找表的五步流程" loading="lazy" /><figcaption>Slide 29：基于标准正态分布分位数构造 NF-4 查找表的五步流程</figcaption></figure>
+<p><strong>构造 NF-4 查找表</strong>（Constructing NF-4 Lookup Table）：</p>
+<p>NF4 数据类型的精确数值基于标准正态分布 $\mathcal{N}(0, 1)$（均值 $\text{Mean} = 0$，标准差 $\text{Standard deviation} = 1$）的分位数构造，确保每个量化分箱包含相等的概率质量（信息论最优量化）。图中自上而下分 5 步展示生成过程（注：图中旁注的 <code>probably quantile</code> 应理解为概率分位数 <code>probability quantile</code>）：</p>
+<ol>
+<li><strong>生成正半轴概率序列</strong>（蓝色，Set I）：在 $[0.56, 0.97]$ 区间生成 <strong>8 个等距概率值</strong>（实际对应正半轴分位中点，含端点数）：
+<code>[0.56, 0.62, 0.68, 0.73, 0.79, 0.85, 0.91, 0.97]</code></li>
+<li><strong>生成负半轴概率序列</strong>（蓝色，Set II）：在 $[0.57, 0.97]$ 区间生成 <strong>7 个等距概率值</strong>（因负半轴比正半轴少一个非零值，从而为精确的 <code>0</code> 留出编码位）：
+<code>[0.97, 0.9, 0.83, 0.77, 0.7, 0.63, 0.57]</code></li>
+<li><strong>计算标准正态分布分位数（z-score）</strong>（绿色）：对 Set I 和 Set II 中的概率值分别求解标准正态分布逆累积分布函数对应的 z-score，并对 Set II 取负值：
+<ul>
+<li>负半轴（Set II 取负）：<code>[-1.85, -1.29, -0.97, -0.73, -0.53, -0.34, -0.17]</code></li>
+<li>正半轴（Set I）：<code>[0.15, 0.3, 0.45, 0.62, 0.81, 1.04, 1.34, 1.85]</code></li>
+</ul>
+</li>
+<li><strong>拼接并插入精确零点</strong>（红色，Concatenation）：将负半轴、精确零值 <code>0</code>、正半轴依次拼接为 16 个元素：
+<code>[-1.85, -1.29, -0.97, -0.73, -0.53, -0.34, -0.17, 0, 0.15, 0.3, 0.45, 0.62, 0.81, 1.04, 1.34, 1.85]</code></li>
+<li><strong>最大值归一化</strong>（橙色，Normalisation）：将全部 16 个值除以绝对最大值（约 <code>1.85</code>），映射到 $[-1, 1]$ 区间，即得最终 NF-4 查找表：
+<code>[-1., -0.7, -0.53, -0.39, -0.28, -0.18, -0.09, 0., 0.08, 0.16, 0.25, 0.34, 0.44, 0.56, 0.72, 1.]</code></li>
+</ol>
+<hr>
+<h3 id="slide-30-nf-4-反量化过程">Slide 30 · NF-4 反量化过程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-30.jpg" alt="Slide 30：NF-4 查表与乘缩放因子反量化图解" loading="lazy" /><figcaption>Slide 30：NF-4 查表与乘缩放因子反量化图解</figcaption></figure>
+<p><strong>NF-4 的反量化</strong>（De-quantization of NF-4）：</p>
+<p>图示展示如何从存储的 4-bit 索引恢复出高精度浮点权重（承接 Slide 28 数值示例）：</p>
+<ol>
+<li><strong>读取索引并查表</strong>（顶部）：从 4-bit 压缩张量中读取各位置索引（图示色块上方标注 <code>Index: -7, -6, -5, -4, -3, ..., 6, ..., 8</code>）。对于索引 <code>6</code>，在 NF-4 查找表 <code>[-1., -0.6962, ..., 0.5626, 0.723, 1.]</code> 中定位到对应的归一化值 <strong><code>0.5626</code></strong>。</li>
+<li><strong>乘以缩放因子还原</strong>（中部，<code>Multiply to Restore</code>）：将查表得到的 <code>0.5626</code> 乘以该块保存的缩放因子（<code>Scaling Factor</code>，例如 <code>0.0071</code>）：</li>
+</ol>
+<p>\[\text{de-quantized value} = 0.5626 \times 0.0071 \approx 0.00399\]</p>
+<ol start="3">
+<li><strong>恢复权重与舍入误差</strong>（底部，<code>Restored Values (with slight rounding error)</code>）：
+<ul>
+<li>还原后的近似值：<code>de-quantized value = 0.00399</code></li>
+<li>舍入误差：<code>rounding error = 0.0045 - 0.00399 = 0.0005</code></li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-31-缩放因子的双重量化动机">Slide 31 · 缩放因子的双重量化动机</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-31.jpg" alt="Slide 31：小量化块引入缩放因子显存开销及双重量化动机" loading="lazy" /><figcaption>Slide 31：小量化块引入缩放因子显存开销及双重量化动机</figcaption></figure>
+<p><strong>针对缩放因子的双重量化</strong>（Double Quantization for Scale Factors）：</p>
+<ul>
+<li><strong>动机</strong>（Motivation）：虽然为了实现高精度的 4-bit 量化必须使用较小的量化块（small blocksize），但小量化块本身也会带来可观的额外存储开销（considerable overhead）。
+<ul>
+<li>例如：若使用 32-bit 浮点数量化常数（FP32 scale）且块大小为 64，则量化常数平均为每个参数额外增加：</li>
+</ul>
+</li>
+</ul>
+<p>\[\frac{32\text{ bits}}{64} = 0.5\text{ bits / param}\]</p>
+<ul>
+<li><strong>核心思想</strong>（红字强调）：<strong>双重量化</strong>（Double Quantization, DQ）通过<strong>对量化常数本身再次进行量化，以获得额外的显存节省</strong>（quantizes the quantization constants for additional memory savings；原幻灯片写作 quantized）。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-32-qlora-双重量化计算与显存核算">Slide 32 · QLoRA 双重量化计算与显存核算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-32.jpg" alt="Slide 32：QLoRA 双重量化流程与每参数 0.52 字节显存核算图" loading="lazy" /><figcaption>Slide 32：QLoRA 双重量化流程与每参数 0.52 字节显存核算图</figcaption></figure>
+<p><strong>QLoRA 双重量化</strong>（QLoRA Double Quantization）：</p>
+<ul>
+<li>对每 <strong>64 个权重值</strong>组成的一级块，应用 <strong>NF-4 量化</strong>，得到 1 个 FP32 缩放因子。</li>
+<li>对每 <strong>256 个一级缩放因子</strong>（来自 NF-4）组成的二级块，再次应用 <strong>FP8 量化</strong>，并将二级缩放因子以 <strong>FP32</strong> 格式存储。</li>
+</ul>
+<p><strong>中部示意图解析</strong>（图源：Tim Dettmers, <em>Democratizing Foundation Models via k-bit Quantization</em>）：</p>
+<ol>
+<li>原始 <code>Weight (16 bit)</code> 经一级量化拆分为：<code>Quantized weight (4 bit)</code> + <code>Absmax constant (0.5 bit)</code>（即每 64 个参数存储 1 个 32-bit 常数）。</li>
+<li>对 <code>Absmax constant (0.5 bit)</code> 执行二次量化（<code>Quantize again</code>），拆分为：
+<ul>
+<li><strong>量化后的一级缩放常数</strong>（<code>Quantized absmax constant</code>，FP8）：每 64 个权重占 $8\text{ bits}$，均摊 $8 / 64 = 0.125\text{ bit/param}$；</li>
+<li><strong>二级缩放常数</strong>（<code>2nd Absmax constant</code>，FP32）：每 $64 \times 256 = 16384$ 个权重占 $32\text{ bits}$，均摊 $32 / (64 \times 256) \approx 0.00195 \approx 0.002\text{ bit/param}$。</li>
+</ul>
+</li>
+</ol>
+<p><strong>底部单参数显存核算公式</strong>（以字节计）：</p>
+<p>\[\text{memory needed} = 0.5 + \frac{1}{64} + \frac{1}{64 \times 256} \times 4 \approx 0.52\text{ bytes per param}\]</p>
+<p>其中 $0.5\text{ byte}$ 对应 4-bit NF4 权重，$\frac{1}{64}\text{ byte}$ 对应 FP8 一级缩放因子，$\frac{4}{64 \times 256}\text{ byte}$ 对应 FP32 二级缩放因子（折合约 $4.127\text{ bits/param}$，相比未双重量化的 $4.5\text{ bits/param}$ 节省约 $0.373\text{ bits/param}$）。</p>
+<hr>
+<h3 id="slide-33-qlora-完整前向与双反量化公式">Slide 33 · QLoRA 完整前向与双反量化公式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-33.jpg" alt="Slide 33：QLoRA 混合精度前向传播与 doubleDequant 数学定义" loading="lazy" /><figcaption>Slide 33：QLoRA 混合精度前向传播与 doubleDequant 数学定义</figcaption></figure>
+<p><strong>QLoRA</strong>：</p>
+<ul>
+<li>以 NF4 配合双重量化存储预训练基础权重（Store pre-trained weights in NF4 with double quantization）：
+<ul>
+<li>$c_1$ 采用 FP32 格式（块大小 256），$c_2$ 采用 FP8 格式（块大小 64）。</li>
+</ul>
+</li>
+<li>挂载 LoRA 适配器，并将 LoRA 权重以 <strong>BF16</strong> 存储（Apply LoRA, store LoRA weights in BF16）。</li>
+<li>输入张量以 <strong>BF16</strong> 存储，前向传播、反向传播与优化器计算均在 <strong>BF16</strong> 精度下完成（Store input in BF16, computing (forward/backward/opt) in BF16）。</li>
+</ul>
+<p><strong>下方核心公式</strong>：单个线性层的前向计算定义为：</p>
+<p>\[\mathbf{Y}^{\text{BF16}} = \mathbf{X}^{\text{BF16}} \operatorname{doubleDequant}\!\left(c_1^{\text{FP32}},\, c_2^{\text{k-bit}},\, \mathbf{W}^{\text{NF4}}\right) + \mathbf{X}^{\text{BF16}} \mathbf{L}_1^{\text{BF16}} \mathbf{L}_2^{\text{BF16}}\]</p>
+<p>其中双重反量化函数 $\operatorname{doubleDequant}(\cdot)$ 定义为：</p>
+<p>\[\operatorname{doubleDequant}\!\left(c_1^{\text{FP32}},\, c_2^{\text{k-bit}},\, \mathbf{W}^{\text{k-bit}}\right) = \operatorname{dequant}\!\left(\operatorname{dequant}\!\left(c_1^{\text{FP32}},\, c_2^{\text{k-bit}}\right),\, \mathbf{W}^{\text{4bit}}\right) = \mathbf{W}^{\text{BF16}}\]</p>
+<p>先用二级缩放因子 $c_1^{\text{FP32}}$ 将量化后的一级常数 $c_2^{\text{k-bit}}$（FP8）还原，再用还原后的一级常数将 4-bit NF4 权重 $\mathbf{W}^{\text{4bit}}$ 反量化为 $\mathbf{W}^{\text{BF16}}$，随后与输入 $\mathbf{X}^{\text{BF16}}$ 相乘，并叠加上 BF16 精度的 LoRA 低秩分支输出 $\mathbf{X}^{\text{BF16}} \mathbf{L}_1^{\text{BF16}} \mathbf{L}_2^{\text{BF16}}$。</p>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-34-分页优化器与统一内存架构">Slide 34 · 分页优化器与统一内存架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-34.jpg" alt="Slide 34：NVIDIA 统一内存连接 CPU 与 GPU 的分页优化器架构图" loading="lazy" /><figcaption>Slide 34：NVIDIA 统一内存连接 CPU 与 GPU 的分页优化器架构图</figcaption></figure>
+<p><strong>分页优化器</strong>（Paged Optimizers）：</p>
+<ul>
+<li>训练大语言模型时，GPU 显存溢出（OOM, Out-of-Memory）错误非常常见（When training LLMs, GPU's OOM error is common），尤其在处理含超长序列的批次引起瞬时激活值尖峰时。</li>
+<li><strong>图示解析</strong>：顶部米黄色矩形为<strong>统一内存</strong>（<code>Unified Memory</code>），通过两条双向箭头分别连接左下角的 <strong>CPU</strong>（示例标注 <code>~670 GFLOPS, Ivy Bridge EX</code>）与右下角的 <strong>GPU</strong>（示例标注 <code>~4 TFLOPS, Tesla K40</code>），展示 CPU 与 GPU 共享统一虚拟地址空间的硬件/驱动级机制。</li>
+<li><strong>核心作用</strong>：分页优化器用于在训练过程中动态管理显存占用，防止偶发显存峰值导致训练崩溃（Paged optimizers are used to manage memory usage during training）。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-35-分页优化器的工作机制">Slide 35 · 分页优化器的工作机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-35.jpg" alt="Slide 35：基于 NVIDIA 统一内存的优化器状态换出与换入机制说明" loading="lazy" /><figcaption>Slide 35：基于 NVIDIA 统一内存的优化器状态换出与换入机制说明</figcaption></figure>
+<p><strong>分页优化器</strong>（Paged Optimizers）：</p>
+<ul>
+<li>利用 <strong>NVIDIA 统一内存</strong>（NVIDIA unified memory）机制，在 CPU 与 GPU 之间自动执行页对页（page-to-page）数据传输，使 GPU 在偶发显存不足时仍能无报错继续运行（error-free GPU processing when the GPU occasionally runs out-of-memory）。
+<ul>
+<li>类比操作系统中 CPU 内存（RAM）与磁盘（disk）之间的常规虚拟内存分页机制（like regular memory paging between CPU RAM and the disk）。</li>
+<li>具体做法：为<strong>优化器状态</strong>分配分页内存（paged memory）；当 GPU 出现显存不足（OOM）压力时，优化器状态页会被自动换出（evicted）至 CPU 内存，待进入优化器参数更新步骤（optimizer update step）需要访问这些状态时，再自动按页换回 GPU 显存。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-36-不同规模-llama-模型的-qlora-显存分解">Slide 36 · 不同规模 LLaMA 模型的 QLoRA 显存分解</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-36.jpg" alt="Slide 36：7B/13B/33B/65B LLaMA 模型在 QLoRA 下的显存占比堆叠柱状图" loading="lazy" /><figcaption>Slide 36：7B/13B/33B/65B LLaMA 模型在 QLoRA 下的显存占比堆叠柱状图</figcaption></figure>
+<p><strong>分页优化器与 QLoRA 显存构成</strong>（Paged Optimizers，原论文 Figure 6）：</p>
+<p>堆叠百分比柱状图展示了四种规模 LLaMA 模型在使用 QLoRA 时的显存分解情况（测试条件：批大小 $\text{batch size} = 1$、序列长度 $512$；输入梯度大小仅针对适配器与基础模型权重估算，未计入注意力激活；柱上数字为各组成部分的绝对显存占用，单位 <strong>MB</strong>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">LLaMA 模型规模（总显存）</th>
+<th style="text-align:left">基础模型（Model，蓝）</th>
+<th style="text-align:left">适配器（Adapters，红）与权重梯度（Weight gradient，黄）</th>
+<th style="text-align:left">优化器状态（Optimizer，绿）</th>
+<th style="text-align:left">输入梯度（Input gradient，橙）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>7B</strong>（$6.9\text{ GB}$）</td>
+<td style="text-align:left">$5046\text{ MB}$</td>
+<td style="text-align:left">各约 $288\text{ MB}$</td>
+<td style="text-align:left">$1152\text{ MB}$</td>
+<td style="text-align:left">顶部极薄橙条</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>13B</strong>（$11.3\text{ GB}$）</td>
+<td style="text-align:left">$8476\text{ MB}$</td>
+<td style="text-align:left">各约 $450\text{ MB}$</td>
+<td style="text-align:left">$1800\text{ MB}$</td>
+<td style="text-align:left">顶部极薄橙条</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>33B</strong>（$24.7\text{ GB}$）</td>
+<td style="text-align:left">$19302\text{ MB}$</td>
+<td style="text-align:left">各约 $877.5\text{ MB}$</td>
+<td style="text-align:left">$3510\text{ MB}$</td>
+<td style="text-align:left">顶部极薄橙条</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>65B</strong>（$45.0\text{ GB}$）</td>
+<td style="text-align:left">$37074\text{ MB}$</td>
+<td style="text-align:left">各约 $1440\text{ MB}$</td>
+<td style="text-align:left">$5760\text{ MB}$</td>
+<td style="text-align:left">顶部极薄橙条</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>图注核心结论</strong>：虽然部分模型总显存略微逼近或超出特定 GPU 的物理显存上限（例如 33B 需 $24.7\text{ GB}$ 接近 24GB 消费级显卡上限，65B 需 $45.0\text{ GB}$ 接近 48GB 显卡上限），但借助<strong>分页优化器</strong>（paged optimizer，将绿色的优化器状态在峰值期换出至 CPU）即可释放足够显存，使这些大模型顺利在单卡上完成微调。</p>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-37-qlora-性能分析超参数配置与-nf4-对比-fp4">Slide 37 · QLoRA 性能分析：超参数配置与 NF4 对比 FP4</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-37.jpg" alt="Slide 37：QLoRA 挂载模块消融、4-bit 数据类型零样本准确率与困惑度对比" loading="lazy" /><figcaption>Slide 37：QLoRA 挂载模块消融、4-bit 数据类型零样本准确率与困惑度对比</figcaption></figure>
+<p><strong>QLoRA 性能分析</strong>（Performance of QLoRA）：</p>
+<ul>
+<li><strong>要点一</strong>：默认 LoRA 超参数配置（仅挂载于注意力层）无法追平 16-bit 全量微调性能（Default LoRA Hyperparameters do not match 16-bit performance），必须将 LoRA 挂载到所有线性层。</li>
+<li><strong>要点二</strong>：<strong>NF4</strong> 的性能显著优于标准 4-bit 浮点格式 <strong>FP4</strong>（NF4 yield better performance than 4-bit Float (FP4)）。</li>
+</ul>
+<p><strong>底部三项实验证据解析</strong>：</p>
+<ol>
+<li><strong>左图（不同模块挂载的 RougeL 散点对比）</strong>：纵轴为 <code>RougeL</code>（60–64+），蓝色为 4-bit QLoRA，橙色为 16-bit 全量微调基线：
+<ul>
+<li>仅将 QLoRA 应用于注意力层（<code>QLoRA-Attention</code>）时，RougeL 仅约 63.4，明显落后于 16-bit 全量微调的 <code>Alpaca (ours)</code>（约 64.3）；</li>
+<li>应用于 FFN 层（<code>QLoRA-FFN</code>）提升至约 64.0；</li>
+<li>应用于<strong>全部线性层</strong>（<code>QLoRA-All</code>）达到约 64.5，全面追平甚至小幅超越 16-bit 全量微调（且远高于 <code>Stanford-Alpaca</code> 的 59.7–61.2）。</li>
+</ul>
+</li>
+<li><strong>中图（4-bit LLaMA 零样本准确率随总比特数变化曲线）</strong>：横轴为对数刻度的总模型比特数（<code>Total model bits</code>，$10^{10}\text{--}10^{11}+$），纵轴为平均零样本准确率（<code>Mean zeroshot accuracy</code>，0.60–0.67+）。在所有模型规模下，<code>NFloat</code>（橙线）和 <code>NFloat + DQ</code>（绿线，且总比特数更少、曲线略微左移占优）均大幅领先标准 <code>Float</code>（蓝线，约高出 1–1.5 个百分点）。</li>
+<li><strong>右表（原文 Table 2：Pile Common Crawl 平均困惑度，覆盖 125M 至 13B 的 OPT、BLOOM、LLaMA 与 Pythia 模型）</strong>：</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据类型（Data type）</th>
+<th style="text-align:left">平均困惑度（Mean PPL，越低越好）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Int4</td>
+<td style="text-align:left">34.34</td>
+</tr>
+<tr>
+<td style="text-align:left">Float4 (E2M1)</td>
+<td style="text-align:left">31.07</td>
+</tr>
+<tr>
+<td style="text-align:left">Float4 (E3M0)</td>
+<td style="text-align:left">29.48</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NFloat4 + DQ</strong></td>
+<td style="text-align:left"><strong>27.41</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h3 id="slide-38-qlora-实验结果5-shot-mmlu-对比-16-bit-微调">Slide 38 · QLoRA 实验结果：5-shot MMLU 对比 16-bit 微调</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-38.jpg" alt="Slide 38：LLaMA 7B-65B 在 Alpaca 与 FLAN v2 上的 5-shot MMLU 准确率对比表" loading="lazy" /><figcaption>Slide 38：LLaMA 7B-65B 在 Alpaca 与 FLAN v2 上的 5-shot MMLU 准确率对比表</figcaption></figure>
+<p><strong>QLoRA 实验结果</strong>（Experiments of QLoRA）：</p>
+<ul>
+<li><strong>核心结论</strong>：4-bit QLoRA 的性能完全追平 16-bit 全参数微调与 16-bit LoRA 微调（4-bit QLoRA matches 16-bit full fine-tuning and 16-bit LoRA performance）。</li>
+</ul>
+<p><strong>原文 Table 4 完整数据</strong>（LLaMA 7B–65B 模型在 Alpaca 与 FLAN v2 数据集上使用不同数据类型微调后的 5-shot MMLU 测试集平均准确率；整体而言，采用双重量化的 NF4 追平 BFloat16 性能，而 FP4 稳定落后约 1 个百分点；幻灯片用红框重点标出最右侧 <code>Mean</code> 列）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据类型 \ 模型与数据集</th>
+<th style="text-align:left">7B Alpaca</th>
+<th style="text-align:left">7B FLAN v2</th>
+<th style="text-align:left">13B Alpaca</th>
+<th style="text-align:left">13B FLAN v2</th>
+<th style="text-align:left">33B Alpaca</th>
+<th style="text-align:left">33B FLAN v2</th>
+<th style="text-align:left">65B Alpaca</th>
+<th style="text-align:left">65B FLAN v2</th>
+<th style="text-align:left">总平均（Mean，高亮）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>BFloat16</strong></td>
+<td style="text-align:left">38.4</td>
+<td style="text-align:left">45.6</td>
+<td style="text-align:left">47.2</td>
+<td style="text-align:left">50.6</td>
+<td style="text-align:left">57.7</td>
+<td style="text-align:left">60.5</td>
+<td style="text-align:left">61.8</td>
+<td style="text-align:left">62.5</td>
+<td style="text-align:left"><strong>53.0</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Float4</strong></td>
+<td style="text-align:left">37.2</td>
+<td style="text-align:left">44.0</td>
+<td style="text-align:left">47.3</td>
+<td style="text-align:left">50.0</td>
+<td style="text-align:left">55.9</td>
+<td style="text-align:left">58.5</td>
+<td style="text-align:left">61.3</td>
+<td style="text-align:left">63.3</td>
+<td style="text-align:left"><strong>52.2</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NFloat4 + DQ</strong></td>
+<td style="text-align:left">39.0</td>
+<td style="text-align:left">44.5</td>
+<td style="text-align:left">47.5</td>
+<td style="text-align:left">50.7</td>
+<td style="text-align:left">57.3</td>
+<td style="text-align:left">59.2</td>
+<td style="text-align:left">61.8</td>
+<td style="text-align:left">63.9</td>
+<td style="text-align:left"><strong>53.1</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>页脚参考文献</strong>：Dettmers et al., <em>QLORA: Efficient Finetuning of Quantized LLMs</em>, NeurIPS 2023。</p>
+<hr>
+<h2 id="四代码走读总结与延伸阅读">四、代码走读、总结与延伸阅读</h2>
+<h3 id="slide-39-本讲大纲代码走读">Slide 39 · 本讲大纲：代码走读</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-39.jpg" alt="Slide 39：大纲定位至代码走读章节" loading="lazy" /><figcaption>Slide 39：大纲定位至代码走读章节</figcaption></figure>
+<p><strong>大纲</strong>（Outline，左侧红色箭头指向第四部分）：</p>
+<ul>
+<li>参数高效微调概览（Overview of Parameter Efficient Fine-Tuning）</li>
+<li>LoRA：低秩适配（抗干扰适配器，CIAT）（LoRA: Low-rank Adaptation, Counter-interference adapter, CIAT）</li>
+<li>QLoRA：量化与低秩联合训练（QLoRA: Quantization + Low-rank training）</li>
+<li>$\Rightarrow$ <strong>代码走读</strong>（Code Walkthrough）</li>
+</ul>
+<hr>
+<h3 id="slide-40-lora-代码走读一定义-loralayer-基类">Slide 40 · LoRA 代码走读（一）：定义 <code>LoRALayer</code> 基类</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-40.jpg" alt="Slide 40：LoRALayer 基类定义代码截图" loading="lazy" /><figcaption>Slide 40：LoRALayer 基类定义代码截图</figcaption></figure>
+<p><strong>LoRA 代码走读</strong>（LoRA Code Walkthrough）：</p>
+<ul>
+<li><strong>定义 LoRA 基础抽象层</strong>（Define the LoRA Layer），用于统一管理秩 $r$、缩放系数 $\alpha$、可选 Dropout 以及权重合并状态标志：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">LoRALayer</span>():
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">
+        self,
+        r: <span class="hljs-built_in">int</span>,
+        lora_alpha: <span class="hljs-built_in">int</span>,
+        lora_dropout: <span class="hljs-built_in">float</span>,
+        merge_weights: <span class="hljs-built_in">bool</span>,
+    </span>):
+        <span class="hljs-variable language_">self</span>.r = r
+        <span class="hljs-variable language_">self</span>.lora_alpha = lora_alpha
+        <span class="hljs-comment"># Optional dropout</span>
+        <span class="hljs-keyword">if</span> lora_dropout &gt; <span class="hljs-number">0.</span>:
+            <span class="hljs-variable language_">self</span>.lora_dropout = nn.Dropout(p=lora_dropout)
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-variable language_">self</span>.lora_dropout = <span class="hljs-keyword">lambda</span> x: x
+        <span class="hljs-comment"># Mark the weight as unmerged</span>
+        <span class="hljs-variable language_">self</span>.merged = <span class="hljs-literal">False</span>
+        <span class="hljs-variable language_">self</span>.merge_weights = merge_weights
+</code></pre>
+<p><strong>逐行要点</strong>：</p>
+<ul>
+<li><code>self.r</code> 与 <code>self.lora_alpha</code> 共同决定低秩增量分支的缩放系数 $\alpha / r$；</li>
+<li>当 <code>lora_dropout &gt; 0.</code> 时构造 <code>nn.Dropout</code>，否则退化为恒等映射 <code>lambda x: x</code>；</li>
+<li><code>self.merged = False</code> 标记当前低秩权重尚未合并进预训练主权重，<code>self.merge_weights</code> 控制切换到评估模式时是否自动合并。</li>
+</ul>
+<hr>
+<h3 id="slide-41-lora-代码走读二在线性层中实现-lora-与参数冻结">Slide 41 · LoRA 代码走读（二）：在线性层中实现 LoRA 与参数冻结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-41.jpg" alt="Slide 41：Linear 类中初始化 LoRA 矩阵 A、B 并冻结原权重代码截图" loading="lazy" /><figcaption>Slide 41：Linear 类中初始化 LoRA 矩阵 A、B 并冻结原权重代码截图</figcaption></figure>
+<p><strong>LoRA 代码走读</strong>（LoRA Code Walkthrough）：</p>
+<ul>
+<li><strong>在全连接线性层中实现 LoRA</strong>（LoRA implement in the linear layer），通过多重继承 <code>nn.Linear</code> 与 <code>LoRALayer</code> 复用标准线性层接口。</li>
+<li><strong>初始化 LoRA 矩阵 A 与 B</strong>（Initialize the LoRA A and B layer，代码中第一处红框高亮）。</li>
+<li><strong>冻结预训练权重矩阵</strong>（Freeze the pre-trained weight matrix，代码中第二处红框高亮）。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Linear</span>(nn.Linear, LoRALayer):
+    <span class="hljs-comment"># LoRA implemented in a dense layer</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">
+        self,
+        in_features: <span class="hljs-built_in">int</span>,
+        out_features: <span class="hljs-built_in">int</span>,
+        r: <span class="hljs-built_in">int</span> = <span class="hljs-number">0</span>,
+        lora_alpha: <span class="hljs-built_in">int</span> = <span class="hljs-number">1</span>,
+        lora_dropout: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.</span>,
+        fan_in_fan_out: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span>, <span class="hljs-comment"># Set this to True if the layer to replace stores weight like (fan_in, fan_out)</span>
+        merge_weights: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">True</span>,
+        **kwargs
+    </span>):
+        nn.Linear.__init__(<span class="hljs-variable language_">self</span>, in_features, out_features, **kwargs)
+        LoRALayer.__init__(<span class="hljs-variable language_">self</span>, r=r, lora_alpha=lora_alpha, lora_dropout=lora_dropout,
+                           merge_weights=merge_weights)
+
+        <span class="hljs-variable language_">self</span>.fan_in_fan_out = fan_in_fan_out
+        <span class="hljs-comment"># Actual trainable parameters</span>
+        <span class="hljs-keyword">if</span> r &gt; <span class="hljs-number">0</span>:
+            <span class="hljs-variable language_">self</span>.lora_A = nn.Parameter(<span class="hljs-variable language_">self</span>.weight.new_zeros((r, in_features)))
+            <span class="hljs-variable language_">self</span>.lora_B = nn.Parameter(<span class="hljs-variable language_">self</span>.weight.new_zeros((out_features, r)))
+            <span class="hljs-variable language_">self</span>.scaling = <span class="hljs-variable language_">self</span>.lora_alpha / <span class="hljs-variable language_">self</span>.r
+            <span class="hljs-comment"># Freezing the pre-trained weight matrix</span>
+            <span class="hljs-variable language_">self</span>.weight.requires_grad = <span class="hljs-literal">False</span>
+        <span class="hljs-variable language_">self</span>.reset_parameters()
+        <span class="hljs-keyword">if</span> fan_in_fan_out:
+            <span class="hljs-variable language_">self</span>.weight.data = <span class="hljs-variable language_">self</span>.weight.data.transpose(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>)
+</code></pre>
+<p><strong>关键实现细节</strong>：</p>
+<ul>
+<li><code>self.lora_A</code> 形状为 <code>(r, in_features)</code>，<code>self.lora_B</code> 形状为 <code>(out_features, r)</code>（随后在 <code>reset_parameters()</code> 中通常对 <code>lora_A</code> 做 Kaiming 均匀初始化、保持 <code>lora_B</code> 为全零，使训练起始时增量 $\Delta W = B A = 0$，保证模型初始输出与原预训练模型完全一致）；</li>
+<li><code>self.weight.requires_grad = False</code> 明确冻结主权重，使其不再产生梯度与优化器状态；</li>
+<li><code>fan_in_fan_out=True</code> 用于兼容 GPT-2 等将权重按 <code>(fan_in, fan_out)</code> 排布的 <code>Conv1D</code> 风格线性层。</li>
+</ul>
+<hr>
+<h3 id="slide-42-lora-代码走读三权重合并与双分支前向传播">Slide 42 · LoRA 代码走读（三）：权重合并与双分支前向传播</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-42.jpg" alt="Slide 42：LoRA Linear 类的 train 模式权重合并与 forward 双分支计算代码截图" loading="lazy" /><figcaption>Slide 42：LoRA Linear 类的 train 模式权重合并与 forward 双分支计算代码截图</figcaption></figure>
+<p><strong>LoRA 代码走读</strong>（LoRA Code Walkthrough）：</p>
+<ul>
+<li><strong><code>train</code> 方法在训练与评估模式间自动拆分或合并权重</strong>（Train module merge the weights of LoRA layer into the pre-train weights）：
+<ul>
+<li>当切换到<strong>评估模式</strong>（<code>mode=False</code>）且 <code>self.merge_weights</code> 为真、尚未合并时，直接执行 <code>self.weight.data += T(self.lora_B @ self.lora_A) * self.scaling</code>（红框高亮）并置 <code>self.merged = True</code>，消除推理额外开销；</li>
+<li>当切回<strong>训练模式</strong>（<code>mode=True</code>）且当前已合并时，减去对应增量以还原未合并状态。</li>
+</ul>
+</li>
+<li><strong>前向传播计算双分支之和</strong>（Given an input $x$, the forward process compute the sum of the result from two branches，红框高亮）：</li>
+</ul>
+<p>\[h = W_0 x + \Delta W x = W_0 x + B A x\]</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">train</span>(<span class="hljs-params">self, mode: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">True</span></span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">T</span>(<span class="hljs-params">w</span>):
+        <span class="hljs-keyword">return</span> w.transpose(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>) <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.fan_in_fan_out <span class="hljs-keyword">else</span> w
+    nn.Linear.train(<span class="hljs-variable language_">self</span>, mode)
+    <span class="hljs-keyword">if</span> mode:
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.merge_weights <span class="hljs-keyword">and</span> <span class="hljs-variable language_">self</span>.merged:
+            <span class="hljs-comment"># Make sure that the weights are not merged</span>
+            <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.r &gt; <span class="hljs-number">0</span>:
+                <span class="hljs-variable language_">self</span>.weight.data -= T(<span class="hljs-variable language_">self</span>.lora_B @ <span class="hljs-variable language_">self</span>.lora_A) * <span class="hljs-variable language_">self</span>.scaling
+            <span class="hljs-variable language_">self</span>.merged = <span class="hljs-literal">False</span>
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.merge_weights <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.merged:
+            <span class="hljs-comment"># Merge the weights and mark it</span>
+            <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.r &gt; <span class="hljs-number">0</span>:
+                <span class="hljs-variable language_">self</span>.weight.data += T(<span class="hljs-variable language_">self</span>.lora_B @ <span class="hljs-variable language_">self</span>.lora_A) * <span class="hljs-variable language_">self</span>.scaling
+            <span class="hljs-variable language_">self</span>.merged = <span class="hljs-literal">True</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">T</span>(<span class="hljs-params">w</span>):
+        <span class="hljs-keyword">return</span> w.transpose(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>) <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.fan_in_fan_out <span class="hljs-keyword">else</span> w
+    <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.r &gt; <span class="hljs-number">0</span> <span class="hljs-keyword">and</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.merged:
+        result = F.linear(x, T(<span class="hljs-variable language_">self</span>.weight), bias=<span class="hljs-variable language_">self</span>.bias)
+        result += (<span class="hljs-variable language_">self</span>.lora_dropout(x) @ <span class="hljs-variable language_">self</span>.lora_A.transpose(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>) @ <span class="hljs-variable language_">self</span>.lora_B.transpose(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>)) * <span class="hljs-variable language_">self</span>.scaling
+        <span class="hljs-keyword">return</span> result
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">return</span> F.linear(x, T(<span class="hljs-variable language_">self</span>.weight), bias=<span class="hljs-variable language_">self</span>.bias)
+</code></pre>
+<hr>
+<h3 id="slide-43-qlora-代码实现与-bitsandbytesconfig-配置">Slide 43 · QLoRA 代码实现与 <code>BitsAndBytesConfig</code> 配置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-43.jpg" alt="Slide 43：使用 Hugging Face Transformers 与 BitsAndBytesConfig 加载 4-bit QLoRA 模型代码" loading="lazy" /><figcaption>Slide 43：使用 Hugging Face Transformers 与 BitsAndBytesConfig 加载 4-bit QLoRA 模型代码</figcaption></figure>
+<p><strong>QLoRA 代码</strong>（QLoRA code）：</p>
+<p>使用 QLoRA 进行训练时，只需在加载预训练模型时传入量化配置，随后按常规方式挂载 LoRA 运行即可。<code>BitsAndBytes</code> 库内置了面向 CUDA 量化与反量化算子的定制封装（To train with QLoRA, load the model with the quantization config, then run with LoRA. BitsAndBytes contains custom wrapper for CUDA quantization operations）：</p>
+<pre><code class="hljs language-python">AutoModelForCausalLM.from_pretrained(
+    <span class="hljs-string">&quot;meta-llama/Llama-2-70b&quot;</span>,
+    quantization_config=BitsAndBytesConfig(
+        load_in_4bit=args.bits == <span class="hljs-number">4</span>,
+        load_in_8bit=args.bits == <span class="hljs-number">8</span>,
+        llm_int8_threshold=<span class="hljs-number">6.0</span>,
+        llm_int8_has_fp16_weight=<span class="hljs-literal">False</span>,
+        bnb_4bit_compute_dtype=compute_dtype,
+        bnb_4bit_use_double_quant=args.double_quant,
+        bnb_4bit_quant_type=args.quant_type,
+    )
+)
+</code></pre>
+<p><strong>关键配置项说明</strong>：</p>
+<ul>
+<li><code>load_in_4bit</code> / <code>load_in_8bit</code>：控制是否以 4-bit（QLoRA）或 8-bit 加载基础权重；</li>
+<li><code>bnb_4bit_compute_dtype</code>：指定反量化后的计算精度（通常设为 <code>torch.bfloat16</code>）；</li>
+<li><code>bnb_4bit_use_double_quant</code>：是否启用双重量化（DQ）；</li>
+<li><code>bnb_4bit_quant_type</code>：指定 4-bit 量化格式（如 <code>&quot;nf4&quot;</code> 或 <code>&quot;fp4&quot;</code>）。</li>
+</ul>
+<p><strong>推理演示链接</strong>（Inference Demo）：https://github.com/artidoro/qlora/blob/main/examples/guanaco_7B_demo_colab.ipynb</p>
+<hr>
+<h3 id="slide-44-总结一loraciat-核心要点">Slide 44 · 总结（一）：LoRA/CIAT 核心要点</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-44.jpg" alt="Slide 44：LoRA/CIAT 总结" loading="lazy" /><figcaption>Slide 44：LoRA/CIAT 总结</figcaption></figure>
+<p><strong>总结</strong>（Summary）：</p>
+<ul>
+<li><strong>高性价比的大模型适配</strong>：LoRA/CIAT 通过以低秩形式仅修改极少数参数，实现了低成本的大模型微调（enables cost-effective adaptation of large models by modifying fewer parameters (low-rank)）。</li>
+<li><strong>良好的扩展性</strong>（Scalability）：在 GPT-3 等超大规模模型上依然表现出色，大幅降低了大模型适配的硬件门槛（Effective for giant models like GPT-3, making adaptation more accessible）。</li>
+<li><strong>低数据场景优势</strong>（Low-Data Efficacy）：在数据量受限的场景下表现尤为突出，减少了对海量微调数据的依赖（Superior in low-data settings, reducing the need for large datasets）。</li>
+</ul>
+<hr>
+<h3 id="slide-45-总结二qlora-核心要点">Slide 45 · 总结（二）：QLoRA 核心要点</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-45.jpg" alt="Slide 45：QLoRA 总结" loading="lazy" /><figcaption>Slide 45：QLoRA 总结</figcaption></figure>
+<p><strong>总结</strong>（Summary）：</p>
+<ul>
+<li><strong>核心技术组合</strong>：QLoRA 使用 <strong>NF4</strong> 对基础权重执行<strong>双重量化</strong>，并在 <strong>BF16</strong> 精度下完成前向与反向计算（double quantizing weights using NF4, computing in BF16）。</li>
+<li><strong>无损微调质量</strong>：QLoRA 能够达到与原始 16-bit 低秩适配器（LoRA）相媲美的微调效果（matches original Low-rank Adapter performance）。</li>
+<li><strong>单卡微调里程碑</strong>：这是首个能够在<strong>单张消费级 GPU</strong> 上微调 <strong>33B 参数大语言模型</strong>的方法（1st method that enables fine-tuning of 33B LLM on a single consumer GPU）。</li>
+</ul>
+<hr>
+<h3 id="slide-46-下一讲延伸阅读flashattention-系列论文">Slide 46 · 下一讲延伸阅读：FlashAttention 系列论文</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-46.jpg" alt="Slide 46：下一讲推荐阅读文献 FlashAttention 1/2/3" loading="lazy" /><figcaption>Slide 46：下一讲推荐阅读文献 FlashAttention 1/2/3</figcaption></figure>
+<p><strong>下一讲延伸阅读</strong>（Reading for Next Lecture）：</p>
+<ul>
+<li>Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, Christopher Ré. <em>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</em>. NeurIPS 2022.</li>
+<li>Tri Dao. <em>FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning</em>. ICLR 2024.</li>
+<li>Jay Shah, Ganesh Bikshandi, Ying Zhang, Vijay Thakkar, Pradeep Ramani, Tri Dao. <em>FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision</em>. NeurIPS 2024.</li>
+</ul>
+<hr>
+<h3 id="slide-47-课堂测验quiz">Slide 47 · 课堂测验（Quiz）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec18-peft/slide-47.jpg" alt="Slide 47：课堂测验页" loading="lazy" /><figcaption>Slide 47：课堂测验页</figcaption></figure>
+<p><strong>课堂测验</strong>（Quiz）：本页为课堂随堂测验过渡页，用于检验本讲关于参数高效微调（PEFT）、LoRA/CIAT 显存与低秩推导，以及 QLoRA（NF4、双重量化与分页优化器）的核心概念掌握情况。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec17-quantization2/"><span class="pager-dir">← 上一节 (L17)</span><span class="pager-title">L17 · 模型量化进阶 GPTQ</span></a>
+        <a class="pager-card next" href="../lec19-flashattention/"><span class="pager-dir">下一节 (L19) →</span><span class="pager-title">L19 · FlashAttention 1–4</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览与参数高效微调概览">一、课程导览与参数高效微调概览</a></li><li class="toc-h3"><a href="#slide-01-大语言模型的参数高效微调课程封面">Slide 01 · 大语言模型的参数高效微调（课程封面）</a></li><li class="toc-h3"><a href="#slide-02-上讲回顾模型量化">Slide 02 · 上讲回顾：模型量化</a></li><li class="toc-h3"><a href="#slide-03-本讲大纲">Slide 03 · 本讲大纲</a></li><li class="toc-h3"><a href="#slide-04-大语言模型全参数微调的高昂开销">Slide 04 · 大语言模型全参数微调的高昂开销</a></li><li class="toc-h3"><a href="#slide-05-参数高效微调peft">Slide 05 · 参数高效微调（PEFT）</a></li><li class="toc-h3"><a href="#slide-06-结合量化的参数高效微调qlora">Slide 06 · 结合量化的参数高效微调（QLoRA）</a></li><li class="toc-h3"><a href="#slide-07-参数高效微调方法谱系">Slide 07 · 参数高效微调方法谱系</a></li><li class="toc-h2"><a href="#二lora-与抗干扰适配器ciat">二、LoRA 与抗干扰适配器（CIAT）</a></li><li class="toc-h3"><a href="#slide-08-本讲大纲lora-与-ciat">Slide 08 · 本讲大纲：LoRA 与 CIAT</a></li><li class="toc-h3"><a href="#slide-09-加性微调与低秩更新">Slide 09 · 加性微调与低秩更新</a></li><li class="toc-h3"><a href="#slide-10-用于微调的低秩适配lora-ciat">Slide 10 · 用于微调的低秩适配（LoRA / CIAT）</a></li><li class="toc-h3"><a href="#slide-11-将-loraciat-应用于大语言模型">Slide 11 · 将 LoRA/CIAT 应用于大语言模型</a></li><li class="toc-h3"><a href="#slide-12-lora-微调模型的推理与多领域切换">Slide 12 · LoRA 微调模型的推理与多领域切换</a></li><li class="toc-h3"><a href="#slide-13-loraciat-的反向传播计算">Slide 13 · LoRA/CIAT 的反向传播计算</a></li><li class="toc-h3"><a href="#slide-14-loraciat-的训练显存组成">Slide 14 · LoRA/CIAT 的训练显存组成</a></li><li class="toc-h3"><a href="#slide-15-lora-训练的显存消耗测算">Slide 15 · LoRA 训练的显存消耗测算</a></li><li class="toc-h3"><a href="#slide-16-lora-对大模型的优势总结">Slide 16 · LoRA 对大模型的优势总结</a></li><li class="toc-h3"><a href="#slide-17-lora-实验设置任务指标与基线方法">Slide 17 · LoRA 实验设置：任务、指标与基线方法</a></li><li class="toc-h3"><a href="#slide-18-lora-对比其他微调方法的-nlu-与-nlg-实验结果">Slide 18 · LoRA 对比其他微调方法的 NLU 与 NLG 实验结果</a></li><li class="toc-h3"><a href="#slide-19-如何在-lora-中选择合适的秩">Slide 19 · 如何在 LoRA 中选择合适的秩</a></li><li class="toc-h3"><a href="#slide-20-lora-扩展性压力测试gpt-3-175b">Slide 20 · LoRA 扩展性压力测试：GPT-3 175B</a></li><li class="toc-h3"><a href="#slide-21-lora-在数学推理基准上的表现gsm8k">Slide 21 · LoRA 在数学推理基准上的表现（GSM8K）</a></li><li class="toc-h2"><a href="#三qlora量化与低秩联合训练">三、QLoRA：量化与低秩联合训练</a></li><li class="toc-h3"><a href="#slide-22-本讲大纲qlora">Slide 22 · 本讲大纲：QLoRA</a></li><li class="toc-h3"><a href="#slide-23-量化感知训练与训练后量化">Slide 23 · 量化感知训练与训练后量化</a></li><li class="toc-h3"><a href="#slide-24-qlora-概览">Slide 24 · QLoRA 概览</a></li><li class="toc-h3"><a href="#slide-25-qlora-算法流程">Slide 25 · QLoRA 算法流程</a></li><li class="toc-h3"><a href="#slide-26-4-bit-数值表示与等宽量化的局限">Slide 26 · 4-bit 数值表示与等宽量化的局限</a></li><li class="toc-h3"><a href="#slide-27-4-bit-正态浮点量化nf-4">Slide 27 · 4-bit 正态浮点量化（NF-4）</a></li><li class="toc-h3"><a href="#slide-28-nf-4-量化示例图解">Slide 28 · NF-4 量化示例图解</a></li><li class="toc-h3"><a href="#slide-29-构造-nf-4-查找表">Slide 29 · 构造 NF-4 查找表</a></li><li class="toc-h3"><a href="#slide-30-nf-4-反量化过程">Slide 30 · NF-4 反量化过程</a></li><li class="toc-h3"><a href="#slide-31-缩放因子的双重量化动机">Slide 31 · 缩放因子的双重量化动机</a></li><li class="toc-h3"><a href="#slide-32-qlora-双重量化计算与显存核算">Slide 32 · QLoRA 双重量化计算与显存核算</a></li><li class="toc-h3"><a href="#slide-33-qlora-完整前向与双反量化公式">Slide 33 · QLoRA 完整前向与双反量化公式</a></li><li class="toc-h3"><a href="#slide-34-分页优化器与统一内存架构">Slide 34 · 分页优化器与统一内存架构</a></li><li class="toc-h3"><a href="#slide-35-分页优化器的工作机制">Slide 35 · 分页优化器的工作机制</a></li><li class="toc-h3"><a href="#slide-36-不同规模-llama-模型的-qlora-显存分解">Slide 36 · 不同规模 LLaMA 模型的 QLoRA 显存分解</a></li><li class="toc-h3"><a href="#slide-37-qlora-性能分析超参数配置与-nf4-对比-fp4">Slide 37 · QLoRA 性能分析：超参数配置与 NF4 对比 FP4</a></li><li class="toc-h3"><a href="#slide-38-qlora-实验结果5-shot-mmlu-对比-16-bit-微调">Slide 38 · QLoRA 实验结果：5-shot MMLU 对比 16-bit 微调</a></li><li class="toc-h2"><a href="#四代码走读总结与延伸阅读">四、代码走读、总结与延伸阅读</a></li><li class="toc-h3"><a href="#slide-39-本讲大纲代码走读">Slide 39 · 本讲大纲：代码走读</a></li><li class="toc-h3"><a href="#slide-40-lora-代码走读一定义-loralayer-基类">Slide 40 · LoRA 代码走读（一）：定义 LoRALayer 基类</a></li><li class="toc-h3"><a href="#slide-41-lora-代码走读二在线性层中实现-lora-与参数冻结">Slide 41 · LoRA 代码走读（二）：在线性层中实现 LoRA 与参数冻结</a></li><li class="toc-h3"><a href="#slide-42-lora-代码走读三权重合并与双分支前向传播">Slide 42 · LoRA 代码走读（三）：权重合并与双分支前向传播</a></li><li class="toc-h3"><a href="#slide-43-qlora-代码实现与-bitsandbytesconfig-配置">Slide 43 · QLoRA 代码实现与 BitsAndBytesConfig 配置</a></li><li class="toc-h3"><a href="#slide-44-总结一loraciat-核心要点">Slide 44 · 总结（一）：LoRA/CIAT 核心要点</a></li><li class="toc-h3"><a href="#slide-45-总结二qlora-核心要点">Slide 45 · 总结（二）：QLoRA 核心要点</a></li><li class="toc-h3"><a href="#slide-46-下一讲延伸阅读flashattention-系列论文">Slide 46 · 下一讲延伸阅读：FlashAttention 系列论文</a></li><li class="toc-h3"><a href="#slide-47-课堂测验quiz">Slide 47 · 课堂测验（Quiz）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

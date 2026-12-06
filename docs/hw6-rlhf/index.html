@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 6：RLHF 强化学习对齐系统实践 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="奖励模型、策略优化、KL 约束与分布式后训练流程实现" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw6-rlhf/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/" class="active"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW6 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 6：RLHF 强化学习对齐系统实践</h1>
+        <p class="chapter-subtitle">奖励模型、策略优化、KL 约束与分布式后训练流程实现</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw6-rlhf/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业属于 <strong>CMU 11-868 LLM Systems — Fall 2026</strong>，要求实现一套精简的基于人类反馈的强化学习（Reinforcement Learning from Human Feedback，RLHF）端到端流水线：在人类偏好对话对上训练奖励模型（Reward Model），并利用近端策略优化（Proximal Policy Optimization，PPO）微调 GPT-2 策略模型，最后在保留测试集上完成系统性评测与奖励利用（Reward Exploitation）分析。</p>
+<h3 id="题目与分值总览">题目与分值总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:left">核心任务</th>
+<th style="text-align:left">涉及文件与标记</th>
+<th style="text-align:center">分值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1</strong></td>
+<td style="text-align:left">奖励模型成对偏好损失实现与训练验证</td>
+<td style="text-align:left"><code>src/reward_model.py</code>（<code>ASSIGN6_1</code>）</td>
+<td style="text-align:center">40 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2</strong></td>
+<td style="text-align:left">类 verl 框架下的单步 TD 优势、PPO 裁剪目标与熵计算</td>
+<td style="text-align:left"><code>src/rlhf_trainer.py</code>（<code>ASSIGN6_2_1</code>、<code>ASSIGN6_2_2</code>、<code>ASSIGN6_2_3</code>）</td>
+<td style="text-align:center">40 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3</strong></td>
+<td style="text-align:left">基座与对齐策略对比评测及奖励利用分析</td>
+<td style="text-align:left"><code>scripts/evaluate.py</code>、<code>evaluation_results/</code>、<code>plots/</code></td>
+<td style="text-align:center">20 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"><strong>100 分</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="作业概述overview">作业概述（Overview）</h2>
+<p>本作业要求实现一套小型 RLHF 流水线：首先在人类偏好成对数据上训练奖励模型，然后使用近端策略优化（PPO）对 GPT-2 进行策略优化。代码结构借鉴了 <a href="https://verl.readthedocs.io/en/latest/">verl</a> 与 <a href="https://arxiv.org/abs/2409.19256">HybridFlow</a> 的设计思路，将采样生成（Rollout Generation）与策略更新（Policy Updates）解耦。提供的框架基于 PyTorch，在单设备上运行。</p>
+<p>本作业的核心目标是理解奖励学习、Token 级优势（Token-level Advantages）以及 PPO 算法，并审视优化学习得到的奖励函数所面临的固有局限性。规模较小的奖励模型与基础版 GPT-2 模型本身并不能保证生成有用（Helpful）或无害（Harmless）的回复。</p>
+<h2 id="学习目标与推荐阅读learning-objectives-and-reading">学习目标与推荐阅读（Learning Objectives and Reading）</h2>
+<p>完成本作业后，你将掌握以下核心能力：</p>
+<ul>
+<li>训练并验证成对偏好（Pairwise Preference）奖励模型。</li>
+<li>实现给定的 Token 级优势计算、裁剪版 PPO 目标函数（Clipped PPO Objective）以及熵奖励项（Entropy Bonus）。</li>
+<li>正确处理回复掩码（Response Masks）、序列结束符（EOS Token）以及冻结的参考策略（Frozen Reference Policy）。</li>
+<li>在保留测试集上对比奖励得分与生成文本质量，识别并分析奖励利用（Reward Exploitation）现象的证据。</li>
+</ul>
+<p>推荐阅读材料：请阅读 <a href="https://huggingface.co/blog/rlhf">RLHF 导论（Hugging Face Blog）</a> 与 <a href="https://arxiv.org/abs/1707.06347">PPO 原始论文</a>。verl 官方文档与 HybridFlow 论文用于补充大规模 RLHF 系统的工程背景；实现它们的分布式系统架构不在本作业要求范围内。</p>
+<h2 id="环境配置setup">环境配置（Setup）</h2>
+<p>请使用 <strong>Python 3.10–3.13</strong>。完整训练流程建议使用配备 CUDA 的 GPU；离线单元测试在 CPU 上即可正常运行，但若在 CPU 上执行完整训练，耗时将大幅增加。默认流水线会在显存/内存中同时维护独立的策略模型（Policy）、参考模型（Reference）与价值模型（Value）骨干网络；如果显存或内存受限，请调小采样批次大小（Rollout Batch Size）与序列最大长度。当前框架未实现混合精度训练（Mixed Precision）与分布式训练。</p>
+<pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw7.git llmsys_hw6
+<span class="hljs-built_in">cd</span> llmsys_hw6
+python3 -m venv .venv
+<span class="hljs-built_in">source</span> .venv/bin/activate
+python -m pip install -r requirements.txt
+</code></pre>
+<p>所有命令均须在<strong>代码仓库根目录</strong>下执行。首次下载预训练模型与数据集需要网络连接以及充足的本地磁盘空间。</p>
+<h2 id="数据准备prepare-data">数据准备（Prepare Data）</h2>
+<p>运行以下命令下载、预处理并校验偏好数据集与提示词集合：</p>
+<pre><code class="hljs language-bash">python scripts/prepare_data.py --dataset Anthropic/hh-rlhf --output_dir data --max_samples 10000 --seed 42
+python scripts/prepare_data.py --output_dir data --validate
+</code></pre>
+<p><a href="https://huggingface.co/datasets/Anthropic/hh-rlhf">Anthropic HH-RLHF 数据集</a> 包含优选回复与劣选回复（chosen / rejected）成对对话。数据准备脚本会同时从 <code>helpful-base</code> 与 <code>harmless-base</code> 子集采样，要求成对样本共享相同的对话前缀，并仅保留最终回复长度在 <strong>10 至 500 个字符</strong>之间的样本。脚本对每个唯一提示词（Unique Prompt）保留一组偏好对，按固定随机种子进行确定性打乱（Deterministic Shuffle），并按 <strong>80% 训练集、10% 验证集、10% 测试集</strong>（含取整）的比例划分数据。参数 <code>--max_samples</code> 用于限制划分前接收的样本总数上限。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">文件路径</th>
+<th style="text-align:left">用途说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>data/preference_data.json</code></td>
+<td style="text-align:left">奖励模型训练用偏好对</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>data/preference_data_val.json</code></td>
+<td style="text-align:left">奖励模型验证用偏好对</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>data/preference_data_test.json</code></td>
+<td style="text-align:left">奖励模型保留测试集（Held-out Test）偏好对</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>data/train_prompts.json</code></td>
+<td style="text-align:left">来自训练集的策略采样（Rollout）提示词</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>data/val_prompts.json</code></td>
+<td style="text-align:left">策略验证与最优检查点选择用提示词</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>data/eval_prompts.json</code></td>
+<td style="text-align:left">测试集上的最终策略评测提示词</td>
+</tr>
+</tbody>
+</table></div>
+<p>运行任何训练脚本前请先完成数据准备。请仅使用验证集进行检查点选择与超参数调优，将测试集严格保留至最终评测阶段。奖励模型的分词（Tokenization）过程采用<strong>左侧截断</strong>（Left Truncation）以尽可能保留最终回复内容；因此较长的历史对话前缀可能会被裁切丢弃。</p>
+<h2 id="problem-1奖励模型40-分">Problem 1：奖励模型（40 分）</h2>
+<p>请在 <code>src/reward_model.py</code> 中补全 <code>RewardModelTrainer.compute_loss</code> 方法（代码标记为 <code>ASSIGN6_1</code>）。框架提供的奖励模型基于预训练 DistilBERT 编码器，提取其首个 Token 的隐藏表征，并接一个标量奖励输出头（Scalar Reward Head）。</p>
+<p>具体实现要求如下：</p>
+<ol>
+<li>为每一组优选对话（chosen）与劣选对话（rejected）分别计算一个标量奖励分数。</li>
+<li>使用代码已提供的 <code>MarginRankingLoss</code>，设置边界值（margin）为 <code>1</code> 且目标标签为正（<code>+1</code>），使得优选回复获得比劣选回复更高的分数。</li>
+<li>返回三元组 <code>(loss, chosen_rewards, rejected_rewards)</code>：其中 <code>loss</code> 为标量平均损失，两个奖励张量的形状均为 <code>[batch_size]</code>。整个计算图必须保持可微（Differentiable）。</li>
+</ol>
+<blockquote>
+<p><strong>公式参考</strong>：当间隔 $m = 1$、目标标签 $y_i = +1$ 时，批大小 $B$ 上的 <code>MarginRankingLoss</code> 定义为：</p>
+<p>\[\mathcal{L}_{\text{margin}} = \frac{1}{B} \sum_{i=1}^{B} \max\Bigl(0,\; -y_i \bigl(r_{\text{chosen}}^{(i)} - r_{\text{rejected}}^{(i)}\bigr) + m\Bigr) = \frac{1}{B} \sum_{i=1}^{B} \max\Bigl(0,\; 1 - \bigl(r_{\text{chosen}}^{(i)} - r_{\text{rejected}}^{(i)}\bigr)\Bigr)\]</p>
+</blockquote>
+<p>完成实现后，运行以下命令训练奖励模型：</p>
+<pre><code class="hljs language-bash">python scripts/train_reward_model.py
+</code></pre>
+<p>训练脚本依据<strong>验证集偏好准确率</strong>（Validation Preference Accuracy）筛选并保存最优模型 <code>outputs/reward_model/best_reward_model.pt</code>，同时单独保存训练结束时的最终模型，并输出指标日志与训练曲线图 <code>logs/reward_model_training_curves.png</code>。</p>
+<p>偏好准确率定义为满足 <code>chosen_reward &gt; rejected_reward</code> 的样本对所占比例；<strong>平局（相等）计为预测错误</strong>。请分别汇报验证集准确率与测试集准确率。奖励模型实验必须达到<strong>至少 60% 的验证集偏好准确率</strong>；若你的运行结果低于该标准，须附上相应的诊断分析说明。</p>
+<h2 id="problem-2基于类-verl-框架的-rlhf-训练40-分">Problem 2：基于类 verl 框架的 RLHF 训练（40 分）</h2>
+<p>请在 <code>src/rlhf_trainer.py</code> 中补全以下三个标记区域：</p>
+<ul>
+<li><code>_compute_gae</code>（<code>ASSIGN6_2_1</code>）：按代码注释说明实现简化版单步时序差分（One-step TD）优势计算。</li>
+<li><code>_train_step_custom</code>（<code>ASSIGN6_2_2</code>）：实现裁剪版 PPO 代理策略损失（Clipped Surrogate Policy Loss）与熵奖励项（Entropy Bonus）。</li>
+<li><code>_compute_entropy</code>（<code>ASSIGN6_2_3</code>）：从词表 Logits 计算分类分布熵（Categorical Entropy），并在给定的有效回复状态上求平均。</li>
+</ul>
+<h3 id="核心算法与掩码约束">核心算法与掩码约束</h3>
+<p><strong>单步 TD 优势计算</strong>：采用单步 TD 目标值（One-step TD Targets）：每个有效回复状态获得的回报目标等于其即时奖励加上折扣后的下一状态价值，其优势值（Advantage）等于该 TD 目标减去当前状态价值。序列的<strong>最后一个有效回复状态</strong>接收整条序列的奖励，且其自举下一状态价值（Bootstrap Value）为 <code>0</code>。在该简化计算中，配置项 <code>ppo_gae_lambda</code> 不参与计算。</p>
+<p><strong>回复状态掩码</strong>（Response-state Mask）：调用方会传入回复状态掩码，其中状态位置 <code>t</code> 对应预测位置 <code>t+1</code> 的 Token（相关自回归生成机制可参考 <a href="../lec07-decoding/">Lecture 07：自回归生成与投机解码</a>）。掩码必须<strong>包含首个 EOS 动作</strong>，<strong>排除填充符（Padding）与纯提示词（Prompt-only）状态</strong>，并在掩码之外的位置返回 <code>0</code>。其余两处 TODO 实现标准的裁剪 PPO 代理目标与分类熵。</p>
+<blockquote>
+<p><strong>公式参考</strong>：对应 <code>src/rlhf_trainer.py</code> 中三处 TODO 的数学定义如下：</p>
+<ol>
+<li><strong>单步 TD 目标与优势</strong>（<code>_compute_gae</code>）：设有效回复状态掩码集合为 $\mathcal{M}$，序列最后一个有效回复状态索引为 $T_{\text{last}}$，折扣因子为 $\gamma$：</li>
+</ol>
+<p>\[y_t = r_t + \gamma V(s_{t+1}) \cdot \mathbb{I}(t < T_{\text{last}}), \qquad A_t = \begin{cases} y_t - V(s_t), & t \in \mathcal{M} \\ 0, & t \notin \mathcal{M} \end{cases}\]</p>
+<ol start="2">
+<li><strong>裁剪 PPO 策略损失与熵正则</strong>（<code>_train_step_custom</code>）：记新旧策略概率比 $\rho_t(\theta) = \exp\bigl(\log \pi_\theta(a_t \mid s_t) - \log \pi_{\theta_{\text{old}}}(a_t \mid s_t)\bigr)$，裁剪阈值 $\epsilon = \texttt{verl.ppo\_clip\_eps}$：</li>
+</ol>
+<p>\[\mathcal{L}_{\text{policy}}(\theta) = -\frac{1}{|\mathcal{M}|}\sum_{t \in \mathcal{M}} \min\Bigl(\rho_t(\theta)\hat{A}_t,\; \operatorname{clip}\bigl(\rho_t(\theta),\, 1-\epsilon,\, 1+\epsilon\bigr)\hat{A}_t\Bigr)\]</p>
+<p>结合熵系数 $c_{\text{ent}} = \texttt{training.ppo\_entropy\_coef}$，最大化策略熵对应在总最小化损失中加入 $-c_{\text{ent}} \cdot H(\pi_\theta)$。</p>
+<ol start="3">
+<li><strong>分类分布熵</strong>（<code>_compute_entropy</code>）：给定词表维度为 $|V|$ 的 Logits 向量 $z_t$ 与概率分布 $p_t = \operatorname{softmax}(z_t)$：</li>
+</ol>
+<p>\[H\bigl(\pi_\theta(\cdot \mid s_t)\bigr) = -\sum_{v=1}^{|V|} p_t(v) \log p_t(v), \qquad \bar{H} = \frac{1}{|\mathcal{M}|}\sum_{t \in \mathcal{M}} H\bigl(\pi_\theta(\cdot \mid s_t)\bigr)\]</p>
+</blockquote>
+<h3 id="采样设置与训练执行">采样设置与训练执行</h3>
+<p>训练阶段的 Rollout 从<strong>未修饰的原始策略分布</strong>中采样（温度 <code>temperature = 1</code>、<code>top-p = 1</code>、关闭 <code>top-k</code>），以确保采样分布与 PPO 更新时计算的对数概率严格一致。评测阶段允许启用 temperature 或 top-p 采样。<code>rollout_max_length</code> 表示提示词与生成回复合计的总 Token 上限，提示词本身会被截断至该长度的一半。每个 Rollout 批次作为一个整体连续执行 <code>verl.ppo_epochs</code> 轮策略更新。</p>
+<p>运行以下命令启动 RLHF 训练：</p>
+<pre><code class="hljs language-bash">python scripts/run_rlhf.py --model_name gpt2
+</code></pre>
+<p>该脚本利用验证集提示词筛选并保存最优模型目录 <code>outputs/rlhf_model/best_rlhf_model</code>，同时保存最终模型 <code>final_rlhf_model</code> 与逐 Epoch 的完整训练检查点，并绘制训练曲线 <code>plots/rlhf_training_curves.png</code>。请注意，完整训练检查点包含优化器状态、参考模型权重与价值模型权重，其磁盘占用会明显大于纯推理模型目录。</p>
+<h2 id="problem-3评测与分析20-分">Problem 3：评测与分析（20 分）</h2>
+<p>运行以下命令，在同一组保留测试提示词上对比原始基座模型与 RLHF 训练后模型：</p>
+<pre><code class="hljs language-bash">python scripts/evaluate.py --base_model gpt2 \
+  --rlhf_model outputs/rlhf_model/best_rlhf_model \
+  --reward_model outputs/reward_model/best_reward_model.pt \
+  --num_samples 3 --max_prompts 100
+</code></pre>
+<p>参数说明与回退逻辑：</p>
+<ul>
+<li><code>--rlhf_model</code> 接收包含 Hugging Face 模型权重与分词器的实际目录路径。</li>
+<li><code>--reward_model</code> 接收精确的奖励模型检查点文件路径。</li>
+<li>若省略上述参数，评测脚本会按配置的输出目录依次查找最优检查点（best）与最终检查点（final）。</li>
+<li>若未找到策略模型检查点，脚本将仅评测基座模型（base model）。</li>
+</ul>
+<p>请检查 <code>plots/reward_comparison.png</code> 以及 <code>evaluation_results/</code> 目录下的生成文本样例，对基座策略与训练后策略展开对比分析。务必确保两个模型使用<strong>完全相同的保留测试提示词与生成解码参数</strong>。</p>
+<blockquote>
+<p><strong>关于奖励利用（Reward Exploitation）的重要提示</strong>：在实验结果中，你可能会观察到语义不连贯甚至退化的生成文本却获得了很高的奖励分数——这正是奖励利用（Reward Hacking / Exploitation）的典型信号。学习得到的奖励分数升高，本身并不足以证明模型回复变得更有用或更无害。此外，独立采样得到的两组奖励均值差异，<strong>并不等同于</strong>人类偏好胜率（Human Preference Win Rate）。</p>
+</blockquote>
+<h2 id="配置说明configuration">配置说明（Configuration）</h2>
+<p>三个核心脚本（奖励模型训练、RLHF 训练、评测脚本）均支持通过 <code>--config path/to/config.yaml</code> 加载配置文件。命令行显式传入的参数会覆盖 YAML 中的对应值；未在命令行指定的参数则保留 YAML 配置。所有配置段均定义在 <code>src/config.py</code> 中，示例如下：</p>
+<pre><code class="hljs language-yaml"><span class="hljs-attr">training:</span>
+  <span class="hljs-attr">reward_num_epochs:</span> <span class="hljs-number">3</span>
+  <span class="hljs-attr">ppo_num_epochs:</span> <span class="hljs-number">2</span>
+  <span class="hljs-attr">ppo_learning_rate:</span> <span class="hljs-number">1.0e-6</span>
+<span class="hljs-attr">verl:</span>
+  <span class="hljs-attr">rollout_batch_size:</span> <span class="hljs-number">2</span>
+  <span class="hljs-attr">rollout_max_length:</span> <span class="hljs-number">128</span>
+  <span class="hljs-attr">ppo_epochs:</span> <span class="hljs-number">4</span>
+<span class="hljs-attr">experiment:</span>
+  <span class="hljs-attr">seed:</span> <span class="hljs-number">42</span>
+</code></pre>
+<p>PPO 关键超参数说明：</p>
+<ul>
+<li><code>training.ppo_kl_penalty</code>：控制相对参考策略的 KL 散度惩罚系数（默认为 <code>0</code>）。</li>
+<li><code>training.ppo_value_coef</code>：价值函数回归损失（Value Regression Loss）的权重。</li>
+<li><code>training.ppo_entropy_coef</code>：策略熵正则化（Entropy Regularization）的权重。</li>
+<li><code>verl.ppo_clip_eps</code>：PPO 概率比裁剪范围 $\epsilon$。</li>
+</ul>
+<p>提交打包脚本会自动收集实际生效的配置文件以及 Python 依赖包版本信息。</p>
+<h2 id="测试与自检tests">测试与自检（Tests）</h2>
+<p>在提交前运行单元测试与官方自检脚本：</p>
+<pre><code class="hljs language-bash">python -m pytest tests/ -v
+python scripts/check_implementation.py
+</code></pre>
+<p>所有测试用例均使用小型本地初始化模型，在 CPU 上<strong>完全离线</strong>运行。请在提交前补全所有标记的 TODO 代码并运行测试；尚未完成的函数段会抛出 <code>NotImplementedError</code>。</p>
+<p><code>scripts/check_implementation.py</code> 是面向学生的自检工具：它会在禁用 Hugging Face 网络下载的离线环境下执行公开测试集，并将逐项测试反馈写入 <code>self_check.json</code> 与 <code>self_check.log</code>。脚本退出码含义如下：</p>
+<ul>
+<li><code>0</code>：全部测试通过。</li>
+<li><code>1</code>：存在失败（Failed）或跳过（Skipped）的测试。</li>
+<li><code>2</code>：发生环境配置错误或执行超时（默认超时时间为 <code>300</code> 秒，可通过 <code>--timeout</code> 调整）。</li>
+</ul>
+<h2 id="提交与评分标准submission-and-grading">提交与评分标准（Submission and Grading）</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:center">分值</th>
+<th style="text-align:left">评分依据与提交证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">奖励模型（Reward model）</td>
+<td style="text-align:center">40</td>
+<td style="text-align:left">通过奖励模型相关单元测试，且验证集偏好准确率达到至少 60%</td>
+</tr>
+<tr>
+<td style="text-align:left">RLHF 训练（RLHF training）</td>
+<td style="text-align:center">40</td>
+<td style="text-align:left">补全训练器三处 TODO、通过相关单元测试，并在 <code>plots/rlhf_training_curves.png</code> 中展示奖励提升趋势</td>
+</tr>
+<tr>
+<td style="text-align:left">评测与分析（Evaluation）</td>
+<td style="text-align:center">20</td>
+<td style="text-align:left">完成基座模型与训练后模型的对比评测，提交 <code>plots/reward_comparison.png</code> 及配套指标与生成样例</td>
+</tr>
+</tbody>
+</table></div>
+<p>请使用<strong>同一个训练好的奖励模型</strong>对比 RLHF 训练前后的奖励得分。如果训练后奖励未能提升，请在提交结果中附上一份简短的原因分析说明。</p>
+<h3 id="构建提交压缩包build-the-submission">构建提交压缩包（Build the Submission）</h3>
+<p><strong>严禁上传模型权重、训练检查点、数据集或 Python 虚拟环境目录</strong>。请在本地妥善保留选定的奖励模型与策略模型检查点，课程助教如有需要可能会另行要求提供。常规提交压缩包的大小限制为：<strong>压缩后与解压后均不得超过 50 MiB</strong>，且<strong>单个文件不得超过 10 MiB</strong>。</p>
+<p>完成三项实验后，运行下方的提交打包命令。训练与评测脚本会自动将最终生效的配置（包含随机种子与命令行覆盖后的实际参数）分别保存为 <code>logs/reward_model_config.yaml</code>、<code>logs/rlhf_config.yaml</code> 与 <code>logs/evaluation_config.yaml</code>。请保持使用默认输出目录以便顺利打包提交：</p>
+<pre><code class="hljs language-bash">python scripts/submission.py --andrew-id YOUR_ANDREW_ID
+</code></pre>
+<p>你还可以选择通过 <code>--report report.md</code>（或 PDF 文件）附加分析说明文档，以及通过 <code>--commands commands.txt</code> 附加精确的复现命令记录。</p>
+<p>脚本将生成 <code>assignment6_YOUR_ANDREW_ID.zip</code>。如果缺少任何一项必需的实验证据文件，打包流程将立即中止并指明缺失文件。打包脚本还会自动运行公开的学生自检流程，并将其 JSON 反馈结果一并纳入压缩包。即便部分实现测试未通过，脚本仍允许打包提交；但环境配置类错误必须在打包前解决。脚本永远不会删除本地检查点，也不会覆盖已存在的同名压缩包；如需生成新的压缩包，请使用 <code>--output another_name.zip</code>。</p>
+<p>生成的提交压缩包<strong>仅包含</strong>以下内容：</p>
+<ul>
+<li><code>src/</code>、<code>scripts/</code> 与 <code>tests/</code> 目录下的 Python 源代码，以及 <code>README</code> 与 <code>requirements.txt</code>。</li>
+<li>自动生成的 <code>package_versions.txt</code> 与学生自检反馈 <code>self_check.json</code>，以及你手动附加的说明文档或命令文件（若提供）。</li>
+<li>来自 <code>logs/</code>、<code>plots/</code> 与 <code>evaluation_results/</code> 的轻量级指标文件、配置文件、图表与文本生成样例。</li>
+<li>记录你的 Andrew ID、各文件体积与 SHA-256 校验和的清单文件 <code>submission_manifest.json</code>。</li>
+</ul>
+<p>必需的 11 项实验证据文件列表如下：</p>
+<pre><code class="hljs language-text">logs/reward_model_metrics.json
+logs/rlhf_training_metrics.json
+logs/reward_model_config.yaml
+logs/rlhf_config.yaml
+logs/evaluation_config.yaml
+logs/reward_model_training_curves.png
+plots/rlhf_training_curves.png
+plots/reward_comparison.png
+evaluation_results/detailed_comparison.json
+evaluation_results/base_model_outputs.json
+evaluation_results/rlhf_model_outputs.json
+</code></pre>
+<p>以下内容会被自动排除：<code>outputs/</code>、<code>data/</code>、隐藏文件、缓存目录、模型权重格式文件以及虚拟环境目录；符号链接（Symlinks）会被直接拒绝。如果某张图表或 JSON 文件超出单文件大小上限，请适当降低图像分辨率或减少保存的评测样例数量后重新生成压缩包。最终请提交脚本生成的 ZIP 压缩包，<strong>切勿</strong>直接上传整个代码仓库目录或手动压缩 <code>outputs/</code> 目录。</p>
+<hr>
+<h2 id="附录历史版本-assignment-6-参考fall-2025高级训练与推理系统">附录：历史版本 Assignment 6 参考（Fall 2025：高级训练与推理系统）</h2>
+<blockquote>
+<p><strong>版本说明</strong>：Fall 2026 学期将上述 RLHF 流水线调整为 Assignment 6（沿用仓库 <code>llmsys_hw7.git</code>），而上游存档 <code>llmsys_hw6.md</code> 记录的是 <strong>Fall 2025 学期的 Assignment 6</strong>（Advanced Training and Inference Systems）。该版本聚焦于工业界常用的大模型高效训练框架 DeepSpeed（ZeRO + LoRA）与高性能推理框架 SGLang，与本课程的 <a href="../lec15-zero/">Lecture 15：分布式训练显存优化（DeepSpeed ZeRO）</a>、<a href="../lec18-peft/">Lecture 18：大模型高效微调（LoRA / QLoRA / PEFT）</a> 和 <a href="../lec21-sglang-serving/">Lecture 21：SGLang 结构化生成与高效推理</a> 直接对应。以下完整保留原文全部规范与配置命令供对照学习。</p>
+</blockquote>
+<p>本历史作业旨在帮助学生熟悉大模型训练与推理阶段广泛采用的工业级系统框架。</p>
+<h3 id="代码获取与依赖安装setting-up-the-code">代码获取与依赖安装（Setting up the code）</h3>
+<p>初始代码仓库地址为 <a href="https://github.com/llmsystem/llmsys_f25_hw6">https://github.com/llmsystem/llmsys_f25_hw6</a>。首先需要安装依赖包，<strong>请创建 Python 3.9 的 conda 虚拟环境以避免依赖冲突</strong>：</p>
+<pre><code class="hljs language-bash">module load cuda/12.6.1
+module load gcc/10.2.0
+pip install datasets
+pip install <span class="hljs-string">&quot;sglang[all]&gt;=0.4.4.post3&quot;</span> --find-links https://flashinfer.ai/whl/cu124/torch2.5/flashinfer-python
+</code></pre>
+<h3 id="计算环境配置set-up-environment">计算环境配置（Set up environment）</h3>
+<p>推荐使用 PSC 集群完成本作业，可按如下命令申请包含 2 张 GPU 的交互式计算会话：</p>
+<pre><code class="hljs language-bash">srun --partition=GPU-shared --gres=gpu:2 --<span class="hljs-keyword">time</span>=4:00:00 --pty bash
+</code></pre>
+<p>为避免模型权重下载到个人主目录（Home Directory）触发磁盘配额超限错误（Disk Quota Exceeded），请预先指定 Hugging Face 的默认缓存目录：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">export</span> HF_HOME=/ocean/projects/cis240137p/&lt;access-id&gt;/huggingface
+<span class="hljs-built_in">export</span> HF_HUB_CACHE=/ocean/projects/cis240137p/&lt;access-id&gt;/huggingface_cache
+</code></pre>
+<h3 id="历史-problem-1基于-deepspeed-zero-与-lora-的训练5-分">历史 Problem 1：基于 DeepSpeed ZeRO 与 LoRA 的训练（5 分）</h3>
+<p>本任务延续课程示例中的训练流程，要求启用 LoRA 使 7B 规模模型能够在 2 张 GPU 上完成训练。</p>
+<p>首先需要在 Hugging Face 页面 <a href="https://huggingface.co/meta-llama/Llama-2-7b-hf">https://huggingface.co/meta-llama/Llama-2-7b-hf</a> 申请 Llama-2-7b 模型访问权限。接着修改 <code>deepspeed/run_llama2_7b_lora.sh</code> 以启用 LoRA，并探索可行的超参数与 ZeRO 配置，确保训练能够在 <strong>2 张 V100 GPU</strong>（单卡 16GB 显存）上顺利运行：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> deepspeed
+pip install -r requirements.txt
+huggingface-cli login
+bash run_llama2_7b_lora.sh
+</code></pre>
+<h3 id="历史-problem-2基于-sglang-的高效推理5-分">历史 Problem 2：基于 SGLang 的高效推理（5 分）</h3>
+<p><a href="https://arxiv.org/abs/2312.07104">SGLang</a> 是一套旨在大幅提升大模型服务吞吐量的高效推理系统，由前端编程原语（Frontend Language Primitives）与后端运行时加速引擎（Runtime Acceleration）两部分组成。具体到运行时加速层面，SGLang 引入了以下核心机制：</p>
+<ul>
+<li>
+<p><strong>基于 RadixAttention 的高效 KV Cache 复用</strong></p>
+<p>为了实现跨多次调用与多实例的 KV Cache 共享，SGLang 提出了 <strong>RadixAttention</strong>，在生成结束后不再直接丢弃提示词与生成结果的 KV Cache，而是将其保留在一棵基数树（Radix Tree）中。相较于传统的字典树（Trie Tree），基数树具有更高的空间效率，能够支持更快速的前缀查找、缓存复用、节点插入与淘汰。</p>
+<p>系统同时实现了 <strong>LRU 淘汰策略</strong>（LRU Eviction Policy）与<strong>缓存感知调度策略</strong>（Cache-aware Scheduling Policy）以进一步提高缓存命中率。其中，LRU 淘汰策略每次优先驱逐最近最少使用的叶子节点，从而尽可能保留公共祖先节点的前缀缓存供后续请求复用，直到祖先节点自身也成为叶子并被淘汰为止。（原文配图路径：<code>hw6/SGLang-LRU-example.png</code>，展示 RadixAttention 基数树按 LRU 顺序淘汰叶子节点的示例。）</p>
+</li>
+<li>
+<p><strong>缓存感知调度</strong>（Cache-aware Scheduling）</p>
+<p>在批处理（Batch Processing）调度阶段，请求会按照其在前缀树中匹配到的缓存前缀长度进行排序；与传统的先入先出（FIFO）调度不同，拥有更长已匹配前缀的请求将被赋予更高优先级，从而最大化 KV Cache 命中率。</p>
+</li>
+<li>
+<p><strong>基于压缩有限状态机的高效受限解码</strong>（Efficient Constrained Decoding with Compressed FSM）</p>
+<p>SGLang 构建了一套基于压缩有限状态机（Compressed Finite State Machine，FSM）的高速受限解码运行时。通过对状态转移图进行静态分析，系统将相邻的单一转移边（Singular-transition Edges）压缩合并为单条跳转边，从而在解码阶段实现<strong>单步前向一次解码多个确定性 Token</strong>。（原文配图路径：<code>hw6/SGLang-FSM-example.png</code>，展示压缩有限状态机合并连续单一转移边以实现多 Token 跳跃解码的示例。）</p>
+</li>
+</ul>
+<p>SGLang 的底层注意力算子后端构建于 <a href="https://arxiv.org/abs/2501.01005">FlashInfer</a> 之上。</p>
+<p>使用 SGLang 执行推理的接口非常简洁：请补全 <code>sglang/run_sglang.py</code> 中的 TODO 代码。全部生成任务应当能够在 <strong>15 分钟以内</strong>完成；欢迎尝试不同的并行与调度参数配置以进一步加快运行速度：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> sglang
+python run_sglang.py
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw5-distributed/"><span class="pager-dir">← 上一节 (HW5)</span><span class="pager-title">HW5 · 分布式训练与微调</span></a>
+        <a class="pager-card next" href="../hw7-tpu-inference/"><span class="pager-dir">下一节 (HW7) →</span><span class="pager-title">HW7 · TPU v5e 推理</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#题目与分值总览">题目与分值总览</a></li><li class="toc-h2"><a href="#作业概述overview">作业概述（Overview）</a></li><li class="toc-h2"><a href="#学习目标与推荐阅读learning-objectives-and-reading">学习目标与推荐阅读（Learning Objectives and Reading）</a></li><li class="toc-h2"><a href="#环境配置setup">环境配置（Setup）</a></li><li class="toc-h2"><a href="#数据准备prepare-data">数据准备（Prepare Data）</a></li><li class="toc-h2"><a href="#problem-1奖励模型40-分">Problem 1：奖励模型（40 分）</a></li><li class="toc-h2"><a href="#problem-2基于类-verl-框架的-rlhf-训练40-分">Problem 2：基于类 verl 框架的 RLHF 训练（40 分）</a></li><li class="toc-h3"><a href="#核心算法与掩码约束">核心算法与掩码约束</a></li><li class="toc-h3"><a href="#采样设置与训练执行">采样设置与训练执行</a></li><li class="toc-h2"><a href="#problem-3评测与分析20-分">Problem 3：评测与分析（20 分）</a></li><li class="toc-h2"><a href="#配置说明configuration">配置说明（Configuration）</a></li><li class="toc-h2"><a href="#测试与自检tests">测试与自检（Tests）</a></li><li class="toc-h2"><a href="#提交与评分标准submission-and-grading">提交与评分标准（Submission and Grading）</a></li><li class="toc-h3"><a href="#构建提交压缩包build-the-submission">构建提交压缩包（Build the Submission）</a></li><li class="toc-h2"><a href="#附录历史版本-assignment-6-参考fall-2025高级训练与推理系统">附录：历史版本 Assignment 6 参考（Fall 2025：高级训练与推理系统）</a></li><li class="toc-h3"><a href="#代码获取与依赖安装setting-up-the-code">代码获取与依赖安装（Setting up the code）</a></li><li class="toc-h3"><a href="#计算环境配置set-up-environment">计算环境配置（Set up environment）</a></li><li class="toc-h3"><a href="#历史-problem-1基于-deepspeed-zero-与-lora-的训练5-分">历史 Problem 1：基于 DeepSpeed ZeRO 与 LoRA 的训练（5 分）</a></li><li class="toc-h3"><a href="#历史-problem-2基于-sglang-的高效推理5-分">历史 Problem 2：基于 SGLang 的高效推理（5 分）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

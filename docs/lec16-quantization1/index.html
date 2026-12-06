@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 16：模型量化基础（Model Quantization I） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="仿射/对称量化、PTQ/QAT、AdaQuant 与 LLM.int8() 离群通道分解" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec16-quantization1/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/" class="active"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L16 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 16：模型量化基础（Model Quantization I）</h1>
+        <p class="chapter-subtitle">仿射/对称量化、PTQ/QAT、AdaQuant 与 LLM.int8() 离群通道分解</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec16-quantization1/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导论与低精度数值表示">一、课程导论与低精度数值表示</h2>
+<h3 id="slide-01-大语言模型量化基础课程封面">Slide 01 · 大语言模型量化基础（课程封面）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-01.jpg" alt="Slide 01：大语言模型量化基础课程封面" loading="lazy" /><figcaption>Slide 01：大语言模型量化基础课程封面</figcaption></figure>
+<ul>
+<li><strong>课程主题</strong>：LLM Quantization -- Basic methods（大语言模型量化——基础方法）</li>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>开课院系</strong>：卡内基梅隆大学计算机科学学院语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+<li><strong>课程系列</strong>：LLM Systems（大语言模型系统）</li>
+<li><strong>致谢</strong>（Ack）：Kath Choi、Aashiq Muhamed、Zhen Wu、Hongyi Jin、Wayne Wang</li>
+</ul>
+<hr>
+<h3 id="slide-02-本讲主题大纲">Slide 02 · 本讲主题大纲</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-02.jpg" alt="Slide 02：本讲内容主题大纲" loading="lazy" /><figcaption>Slide 02：本讲内容主题大纲</figcaption></figure>
+<p><strong>今日主题</strong>（Today's Topic）：</p>
+<ul>
+<li><strong>计算机中的低精度数值表示</strong>（Low precision numbers in computer）</li>
+<li><strong>基础量化方法</strong>（Basic Quantization Methods）</li>
+</ul>
+<hr>
+<h3 id="slide-03-大语言模型训练与推理的高昂成本">Slide 03 · 大语言模型训练与推理的高昂成本</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-03.jpg" alt="Slide 03：Llama-70B 与 DeepSeek V3 的训练算力及推理显存开销" loading="lazy" /><figcaption>Slide 03：Llama-70B 与 DeepSeek V3 的训练算力及推理显存开销</figcaption></figure>
+<p><strong>大语言模型的训练与推理极其昂贵</strong>（LLM Training and Inference are Costly!）。页面以两个代表性大模型为例展示算力与显存门槛：</p>
+<ul>
+<li><strong>Llama-70B</strong>：
+<ul>
+<li>训练耗时：39.3M H100-80GB GPU 小时（39.3M H100-80GB GPU hours to train）</li>
+<li>推理显存：需要 140GB GPU 显存（requires 140GB GPU memory for inference，对应 70B 参数在 FP16/BF16 下每参数占 2 字节）</li>
+</ul>
+</li>
+<li><strong>Deepseek V3 (671GB)</strong>（注：原幻灯片标注为 671GB，实际对应 671B 总参数量）：
+<ul>
+<li>训练耗时：2.8M H800 GPU 小时（2.8M H800 GPU hours to train）</li>
+<li>推理显存：需要超过 400GB GPU 显存（requires &gt; 400GB GPU memory for inference）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-04-模型量化核心概念与权衡">Slide 04 · 模型量化核心概念与权衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-04.jpg" alt="Slide 04：模型量化的定义、收益与精度代价" loading="lazy" /><figcaption>Slide 04：模型量化的定义、收益与精度代价</figcaption></figure>
+<p><strong>模型量化</strong>（Model Quantization）：</p>
+<ul>
+<li><strong>核心做法</strong>：使用低比特精度存储模型参数与各层输出（Use low-bit precision to store parameters and layer outputs）。</li>
+<li><strong>量化收益</strong>（Quantization can）：
+<ul>
+<li>降低显存占用 $\rightarrow$ 支持更大的批处理大小（reduce memory $\rightarrow$ larger batch size）。</li>
+<li>加速数值计算，在单个时钟周期内执行更多运算（speed up calculation, more operations in one cycle）。</li>
+</ul>
+</li>
+<li><strong>主要缺点</strong>（Cons）：可能降低模型精度（potentially reduce accuracy）。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：<em>A White Paper on Neural Network Quantization</em> (Nagel et al., 2021)</p>
+<hr>
+<h3 id="slide-05-计算机中的低精度数值格式fp32-bf16-fp16-int8">Slide 05 · 计算机中的低精度数值格式（FP32 / BF16 / FP16 / INT8）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-05.jpg" alt="Slide 05：FP32、BF16、FP16 与 INT8 的比特布局及动态范围与精度对比" loading="lazy" /><figcaption>Slide 05：FP32、BF16、FP16 与 INT8 的比特布局及动态范围与精度对比</figcaption></figure>
+<p><strong>精度格式</strong>（Precision Formats）。页面顶部给出浮点数的数值表示公式（保留原幻灯片记法）：</p>
+<p>\[\pm 1.(\text{mantissa}) \times 2^{\{a - 2^{\{\text{exponent}-1\}}\}}\]</p>
+<p>（注：式中 $a$ 为指数位编码值；严格按 IEEE-754 规格化浮点数标准，指数偏置为 $2^{e-1}-1$，即实际指数为 $a - (2^{e-1}-1)$，其中 $e$ 为指数位宽。）</p>
+<p><strong>各格式比特位布局图示</strong>（符号位为蓝色，指数位为绿色，尾数位为红色）：</p>
+<ul>
+<li><strong>FP32</strong>（32 位，位序 <code>31</code> 至 <code>0</code>）：1 位符号位 + 8 位指数位（8 bits exponent）+ 23 位尾数位（23 bits mantissa）。</li>
+<li><strong>BF16</strong>（16 位半精度，位序 <code>15</code> 至 <code>0</code>）：1 位符号位 + 8 位指数位（8 bits exponent）+ 7 位尾数位（7 bits mantissa）。灰色底纹标注出 BF16 的前 16 位布局与 FP32 的高 16 位完全一致，截断低 16 位尾数即可转换。</li>
+<li><strong>FP16</strong>（16 位半精度，位序 <code>15</code> 至 <code>0</code>）：1 位符号位 + 5 位指数位（5 bits exponent）+ 10 位尾数位（10 bits mantissa）。左侧花括号将 BF16 与 FP16 共同归类为<strong>半精度</strong>（half precision）。</li>
+<li><strong>INT8</strong>（8 位有符号整数，位序 <code>7</code> 至 <code>0</code>，1 位符号位为蓝色、7 位数值位为灰色）：取值范围 <code>-128~127</code>，精度为整数（INT8 range: -128~127, Precision: integer）。</li>
+</ul>
+<p><strong>动态范围与精度对比表</strong>（按原图数据忠实列出）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据类型（Data Type）</th>
+<th style="text-align:left">动态范围（Dynamic Range）</th>
+<th style="text-align:left">精度（Precision）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32</strong></td>
+<td style="text-align:left">$-3.4 \times 10^{38} \sim 3.4 \times 10^{38}$</td>
+<td style="text-align:left">$7 \times 10^{-46}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong></td>
+<td style="text-align:left">$-3.4 \times 10^{38} \sim 3.4 \times 10^{38}$</td>
+<td style="text-align:left">$3.05 \times 10^{-5}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP16</strong></td>
+<td style="text-align:left">$-8.59 \times 10^{9} \sim 8.59 \times 10^{9}$</td>
+<td style="text-align:left">$2.98 \times 10^{-8}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>（注：图中红色椭圆高亮了 FP32 与 BF16 拥有相同的动态范围 $-3.4 \times 10^{38} \sim 3.4 \times 10^{38}$；另注，原引图表格中 FP16 的动态范围标注为 $-8.59 \times 10^{9} \sim 8.59 \times 10^{9}$，而标准 IEEE-754 FP16 最大规格化数实际约为 $\pm 6.55 \times 10^{4}$。）</p>
+<ul>
+<li><strong>红色结论标注</strong>：BF16 相比精度更侧重动态范围（BF16 favors Dynamic Range than Precision.），这使得它在大模型训练中能有效避免梯度上溢与下溢。</li>
+<li><strong>图片来源</strong>：<a href="https://deeprec.readthedocs.io/en/latest/BFloat16.html">https://deeprec.readthedocs.io/en/latest/BFloat16.html</a></li>
+</ul>
+<hr>
+<h3 id="slide-06-为什么-bf16fp16-计算更快hfma2-硬件级并行机制">Slide 06 · 为什么 BF16/FP16 计算更快：HFMA2 硬件级并行机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-06.jpg" alt="Slide 06：基于 HFMA2 指令的双半精度打包并行乘加执行流程图" loading="lazy" /><figcaption>Slide 06：基于 HFMA2 指令的双半精度打包并行乘加执行流程图</figcaption></figure>
+<p><strong>BF16/FP16 计算更快</strong>（BF16/FP16 Calculations are faster!）。</p>
+<ul>
+<li><strong>核心硬件指令</strong>：<strong>HFMA2</strong>（Half-precision Fused Multiply-Add for 2 elements in one cycle），在单个时钟周期内对 2 个半精度元素执行融合乘加，实现 <strong>2 倍加速</strong>（2x speedup）。</li>
+</ul>
+<p><strong>GPU 访存与寄存器并行执行流程图解</strong>：</p>
+<ol>
+<li><strong>全局显存到缓存行</strong>（Global Memory $\rightarrow$ Cache Line）：在 A100 上单条缓存行（Cache Line）为 128 字节；一个线程束（warp，包含 32 个线程）中每个线程加载 2 个 BF16 元素（<code>32 × 2 × 2 bytes = 128 bytes</code>，恰好填满一条 128 字节缓存行）。</li>
+<li><strong>双半精度打包进单 32 位寄存器</strong>（Pack two bf16 into one 32-bits register）：
+<ul>
+<li>将两个操作数 <code>[a1, a2]</code> 打包加载至 32 位寄存器 <strong>Register A</strong>；</li>
+<li>将两个操作数 <code>[b1, b2]</code> 打包加载至 32 位寄存器 <strong>Register B</strong>。</li>
+</ul>
+</li>
+<li><strong>并行计算并写回</strong>（Then, compute in parallel, and write back to register C）：
+<ul>
+<li>硬件单元在同一周期内并行执行两条乘加运算 <code>a1*b1 + c1</code> 与 <code>a2*b2 + c2</code>；</li>
+<li>将计算结果 <code>[c1, c2]</code> 打包写回 32 位寄存器 <strong>Register C</strong>。</li>
+</ul>
+</li>
+</ol>
+<ul>
+<li><strong>硬件支持说明</strong>：NVIDIA A100 / A6000 及更新架构的 GPU 原生支持 BF16（A100/A6000 or later GPUs support BF16）。</li>
+</ul>
+<hr>
+<h3 id="slide-07-半精度向量计算的-cuda-编程接口">Slide 07 · 半精度向量计算的 CUDA 编程接口</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-07.jpg" alt="Slide 07：CUDA 半精度双元素向量加法与融合乘加设备端 API" loading="lazy" /><figcaption>Slide 07：CUDA 半精度双元素向量加法与融合乘加设备端 API</figcaption></figure>
+<p><strong>半精度 CUDA API</strong>（CUDA APIs for Half Precision）。页面列出 CUDA 提供的两个核心 <code>__half2</code> 向量化设备端内建函数：</p>
+<ol>
+<li><strong>半精度双元素向量加法</strong>：以向最近偶数舍入（round-to-nearest-even）模式执行 <code>half2</code> 向量加法（Performs half2 vector addition in round-to-nearest-even mode.）：</li>
+</ol>
+<pre><code class="hljs">__device__ __half2 __hadd2(const __half2 a, const __half2 b)
+</code></pre>
+<ol start="2">
+<li><strong>半精度双元素向量融合乘加</strong>：以向最近偶数舍入（round-to-nearest-even）模式执行 <code>half2</code> 向量融合乘加（Performs half2 vector fused multiply-add in round-to-nearest-even mode.）：</li>
+</ol>
+<pre><code class="hljs">__device__ __half2 __hfma2(const __half2 a, const __half2 b, const __half2 c)
+</code></pre>
+<hr>
+<h2 id="二直接量化方法与代码实现">二、直接量化方法与代码实现</h2>
+<h3 id="slide-08-直接量化方法及其精度损失来源">Slide 08 · 直接量化方法及其精度损失来源</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-08.jpg" alt="Slide 08：直接量化方法概述与三大精度退化原因" loading="lazy" /><figcaption>Slide 08：直接量化方法概述与三大精度退化原因</figcaption></figure>
+<p><strong>直接量化方法</strong>（Direct Quantization Approach）：</p>
+<ul>
+<li><strong>使用更低精度</strong>（Using lower precision）：
+<ul>
+<li>将模型参数从 FP32 转换为 INT8 或 INT4（converting parameters from FP32 to INT8 or INT4）。</li>
+<li>在更低精度下执行全部计算（perform all computation in lower precision；原片拼写为 <code>prevision</code>）。</li>
+</ul>
+</li>
+<li><strong>导致模型精度下降的三大原因</strong>（Reduce model accuracy）：
+<ul>
+<li><strong>精度损失</strong>（Loss of Precision）$\rightarrow$ 逐层累积量化噪声（accumulate quantization noise）。</li>
+<li><strong>数值范围不匹配</strong>（Range mismatch）$\rightarrow$ 超出表示范围的数值被截断（clipped），造成信息丢失（values are clipped and lead to information loss）。</li>
+<li><strong>量化误差</strong>（Quantization error）$\rightarrow$ 离散化引入舍入误差（rounding errors）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-09-数值量化公式与映射图示absmax-与-zero-point-量化">Slide 09 · 数值量化公式与映射图示：Absmax 与 Zero-point 量化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-09.jpg" alt="Slide 09：Absmax 对称量化与 Zero-point 非对称量化的公式及数值映射图解" loading="lazy" /><figcaption>Slide 09：Absmax 对称量化与 Zero-point 非对称量化的公式及数值映射图解</figcaption></figure>
+<p><strong>如何量化一个数值</strong>（Quantize a number）。页面左右并列对比两种基础线性量化方案（目标格式为有符号 INT8）：</p>
+<h4>1. 最大绝对值量化（Absmax quant / 对称量化）</h4>
+<p>将浮点张量 $\mathbf{X}$ 按绝对值最大值线性缩放至对称整数区间 $[-127, 127]$：</p>
+<p>\[\mathbf{X}_{\text{quant}} = \text{round}\left(\frac{127}{\max |\mathbf{X}|} \cdot \mathbf{X}\right)\]</p>
+<p>\[\mathbf{X}_{\text{dequant}} = \frac{\max |\mathbf{X}|}{127} \cdot \mathbf{X}_{\text{quant}}\]</p>
+<ul>
+<li><strong>左侧映射图解</strong>：输入实数（Inputs）范围为 <code>-3.0</code> 至 <code>3.2</code>，其中绿色标注点为 <code>0.1</code>。经过单一缩放因子 $127 / 3.2 \approx 39.69$ 线性映射后，输出整数（Outputs）落在 <code>[-127, 127]</code> 区间内，且 <code>0.1</code> 被精确映射至 $\text{round}(39.69 \times 0.1) = 4$（图示中两端蓝色箭头示意浮点区间直接映射至对称整数边界 <code>-127</code> 与 <code>127</code>，绿色箭头标示 <code>0.1 -&gt; 4</code>）。</li>
+</ul>
+<h4>2. 零点量化（Zero-point quant / 非对称仿射量化）</h4>
+<p>根据张量的实际最小值与最大值确定缩放因子 $\text{scale}$ 与整数偏移量 $\text{zeropoint}$，充分利用有符号 INT8 的完整区间 $[-128, 127]$（共 255 个间隔）：</p>
+<p>\[\text{scale} = \frac{255}{\max(\mathbf{X}) - \min(\mathbf{X})}\]</p>
+<p>\[\text{zeropoint} = -\text{round}\big(\text{scale} \cdot \min(\mathbf{X})\big) - 128\]</p>
+<p>\[\mathbf{X}_{\text{quant}} = \text{round}\big(\text{scale} \cdot \mathbf{X} + \text{zeropoint}\big)\]</p>
+<p>\[\mathbf{X}_{\text{dequant}} = \frac{\mathbf{X}_{\text{quant}} - \text{zeropoint}}{\text{scale}}\]</p>
+<ul>
+<li><strong>右侧两阶段映射图解</strong>：对同一组输入（Inputs）<code>[-3.0, 0.1, 3.2]</code>，跨度为 $3.2 - (-3.0) = 6.2$，缩放因子 $\text{scale} = 255 / 6.2 \approx 41.13$：
+<ol>
+<li><strong>第一步缩放</strong>（乘以 $\text{scale}$）：将 <code>[-3.0, 0.1, 3.2]</code> 映射至中间量 <code>[-123, 4, 132]</code>；此时最大端 <code>132</code> 超出 INT8 上限 <code>127</code>。</li>
+<li><strong>第二步零点平移</strong>（加上 $\text{zeropoint} = -(-123) - 128 = -5$）：整体左移 5 个单位，将中间量 <code>[-123, 4, 132]</code> 平移至最终输出（Outputs）<code>[-128, -1, 127]</code>，使原区间精确铺满 $[-128, 127]$。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-10-量化与反量化的-pytorch-代码实现">Slide 10 · 量化与反量化的 PyTorch 代码实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-10.jpg" alt="Slide 10：absmax_quantize 与 zeropoint_quantize 的完整 PyTorch 实现代码" loading="lazy" /><figcaption>Slide 10：absmax_quantize 与 zeropoint_quantize 的完整 PyTorch 实现代码</figcaption></figure>
+<p><strong><code>quant(.)</code> 的代码实现</strong>（Code implementation for quant(.)）。原幻灯片完整给出了基于 PyTorch 的 <code>absmax_quantize</code> 与 <code>zeropoint_quantize</code> 两个函数，分别返回量化后的 <code>torch.int8</code> 张量以及反量化重建后的浮点张量：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">absmax_quantize</span>(<span class="hljs-params">X</span>):
+    <span class="hljs-comment"># Calculate scale</span>
+    scale = <span class="hljs-number">127</span> / torch.<span class="hljs-built_in">max</span>(torch.<span class="hljs-built_in">abs</span>(X))
+    <span class="hljs-comment"># Quantize</span>
+    X_quant = (scale * X).<span class="hljs-built_in">round</span>()
+    <span class="hljs-comment"># Dequantize</span>
+    X_dequant = X_quant / scale
+    <span class="hljs-keyword">return</span> X_quant.to(torch.int8), X_dequant
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">zeropoint_quantize</span>(<span class="hljs-params">X</span>):
+    <span class="hljs-comment"># Calculate value range (denominator)</span>
+    x_range = torch.<span class="hljs-built_in">max</span>(X) - torch.<span class="hljs-built_in">min</span>(X)
+    x_range = <span class="hljs-number">1</span> <span class="hljs-keyword">if</span> x_range == <span class="hljs-number">0</span> <span class="hljs-keyword">else</span> x_range
+    <span class="hljs-comment"># Calculate scale</span>
+    scale = <span class="hljs-number">255</span> / x_range
+    <span class="hljs-comment"># Shift by zero-point</span>
+    zeropoint = (-scale * torch.<span class="hljs-built_in">min</span>(X) - <span class="hljs-number">128</span>).<span class="hljs-built_in">round</span>()
+    <span class="hljs-comment"># Scale and round the inputs</span>
+    X_quant = torch.clip((X * scale + zeropoint).<span class="hljs-built_in">round</span>(), -<span class="hljs-number">128</span>, <span class="hljs-number">127</span>)
+    <span class="hljs-comment"># Dequantize</span>
+    X_dequant = (X_quant - zeropoint) / scale
+    <span class="hljs-keyword">return</span> X_quant.to(torch.int8), X_dequant
+</code></pre>
+<p>（代码要点：<code>zeropoint_quantize</code> 中当 <code>x_range == 0</code> 时将分母保护设为 <code>1</code> 以避免除零错误，并在量化后通过 <code>torch.clip(..., -128, 127)</code> 防止舍入导致的数值越界。）</p>
+<hr>
+<h3 id="slide-11-直接量化实践-colab-链接">Slide 11 · 直接量化实践 Colab 链接</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-11.jpg" alt="Slide 11：直接量化实验 Google Colab 笔记本链接" loading="lazy" /><figcaption>Slide 11：直接量化实验 Google Colab 笔记本链接</figcaption></figure>
+<p><strong>直接量化 Colab 实验</strong>（Direct Quantization Colab）：</p>
+<ul>
+<li>课程演示笔记本链接：<a href="https://colab.research.google.com/drive/1DPr4mUQ92Cc-xf4GgAaB6dFcFnWIvqYi?usp=sharing">https://colab.research.google.com/drive/1DPr4mUQ92Cc-xf4GgAaB6dFcFnWIvqYi?usp=sharing</a></li>
+</ul>
+<hr>
+<h2 id="三模型量化方法谱系与逐层校准adaquant">三、模型量化方法谱系与逐层校准（AdaQuant）</h2>
+<h3 id="slide-12-章节过渡基础量化方法">Slide 12 · 章节过渡：基础量化方法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-12.jpg" alt="Slide 12：课程进度指示页，进入基础量化方法章节" loading="lazy" /><figcaption>Slide 12：课程进度指示页，进入基础量化方法章节</figcaption></figure>
+<p><strong>今日主题</strong>（Today's Topic）：</p>
+<ul>
+<li>计算机中的低精度数值表示（Low precision numbers in computer）</li>
+<li>$\Rightarrow$ <strong>基础量化方法</strong>（Basic Quantization Methods，页面左侧红色箭头标示当前进入第二部分主题）</li>
+</ul>
+<hr>
+<h3 id="slide-13-模型量化方法分类一训练期量化与训练后量化">Slide 13 · 模型量化方法分类（一）：训练期量化与训练后量化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-13.jpg" alt="Slide 13：量化方法顶层分类树，指出训练期量化重训练成本高昂" loading="lazy" /><figcaption>Slide 13：量化方法顶层分类树，指出训练期量化重训练成本高昂</figcaption></figure>
+<p><strong>模型量化方法</strong>（Model Quantization Approaches）。分类树首先将量化（Quantization）划分为两大范式：</p>
+<ul>
+<li><strong>训练期量化</strong>（during training，即量化感知训练 QAT，图中以红框高亮）$\Rightarrow$ <strong>需要昂贵的重新训练或微调</strong>（expensive re-training / finetuning），对大语言模型而言成本难以承受。</li>
+<li><strong>训练后量化</strong>（post training，即 PTQ）：在模型训练完成后直接压缩权重与激活。</li>
+</ul>
+<hr>
+<h3 id="slide-14-模型量化方法分类二训练后量化的两条技术路线">Slide 14 · 模型量化方法分类（二）：训练后量化的两条技术路线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-14.jpg" alt="Slide 14：排除训练期量化后，训练后量化细分为保精度与扩展至大参数两条分支" loading="lazy" /><figcaption>Slide 14：排除训练期量化后，训练后量化细分为保精度与扩展至大参数两条分支</figcaption></figure>
+<p><strong>模型量化方法</strong>（Model Quantization Approaches）。在排除了开销过高的 <s>训练期量化（during training）</s> 后，<strong>训练后量化</strong>（post training）进一步细分为两大分支：</p>
+<ol>
+<li><strong>注重保持精度</strong>（preserve accuracy）：
+<ul>
+<li><strong>AdaQuant</strong> (Hubara et al., 2021)</li>
+<li><strong>BRECQ</strong> (Li et al., 2021)</li>
+<li><strong>OBQ</strong> (Frantar et al., 2022)</li>
+</ul>
+</li>
+<li><strong>注重扩展至大规模参数</strong>（scale to large parameters）：
+<ul>
+<li><strong>ZeroQuant</strong> (Yao et al., 2022)</li>
+<li><strong>LLM.int8()</strong> (Dettmers et al., 2022)</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-15-模型量化方法分类三保精度逐层方法的可扩展性瓶颈">Slide 15 · 模型量化方法分类（三）：保精度逐层方法的可扩展性瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-15.jpg" alt="Slide 15：红框高亮保精度分支，指出逐层或连续层优化难以扩展至十亿级参数模型" loading="lazy" /><figcaption>Slide 15：红框高亮保精度分支，指出逐层或连续层优化难以扩展至十亿级参数模型</figcaption></figure>
+<p><strong>模型量化方法</strong>（Model Quantization Approaches）。页面用红框高亮「保持精度」分支，揭示其核心机制与局限：</p>
+<ul>
+<li><strong>保精度分支机制</strong>（preserve accuracy）：通过对单个层或连续若干层分别执行精细化量化校准来维持精度（by quantizing each individual / consecutive layers），代表工作包括 AdaQuant (Hubara et al., 2021)、BRECQ (Li et al., 2021) 与 OBQ (Frantar et al., 2022)。</li>
+<li><strong>核心瓶颈</strong>（右上角灰色框标注）：<strong>难以扩展到十亿级大规模参数</strong>（hard to scale to large parameters (billions)）。</li>
+<li>下方的「扩展至大规模参数」（scale to large parameters）分支则包含 ZeroQuant (Yao et al., 2022) 与 LLM.int8() (Dettmers et al., 2022)。</li>
+</ul>
+<hr>
+<h3 id="slide-16-基础方法逐层量化layer-wise-quantization">Slide 16 · 基础方法：逐层量化（Layer-Wise Quantization）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-16.jpg" alt="Slide 16：逐层线性投影量化的最小二乘优化目标与误差累积局限" loading="lazy" /><figcaption>Slide 16：逐层线性投影量化的最小二乘优化目标与误差累积局限</figcaption></figure>
+<p><strong>基础方法：逐层量化</strong>（Basic Approach: Layer-Wise Quantization）：</p>
+<ul>
+<li><strong>优化思路</strong>：寻找量化后的权重矩阵 $\widehat{W}$，使该线性层的输出重建误差最小化（Find the quantized matrix $\widehat{W}$ that minimizes the linear layer's output [error]）。</li>
+<li><strong>逐层线性投影量化目标</strong>（Performs quantization layer-by-layer linear projection）：</li>
+</ul>
+<p>\[\operatorname*{argmin}_{\widehat{W}} \| W X - \widehat{W} X \|_2^2\]</p>
+<p>其中：</p>
+<ul>
+<li>$W$：线性投影层的权重矩阵，例如前馈网络（FFN）和注意力机制（attention）中的线性层权重（linear projection weights, e.g. in FFN and attention）。</li>
+<li>$X$：该层的输入激活（layer input）。</li>
+<li><strong>局限性</strong>（Limitation）：逐层独立优化仍可能导致跨层的量化误差不断累积（could still lead to accumulation of quantization error）。</li>
+</ul>
+<hr>
+<h3 id="slide-17-adaquant引入连续补偿项的逐层校准优化">Slide 17 · AdaQuant：引入连续补偿项的逐层校准优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-17.jpg" alt="Slide 17：AdaQuant 优化目标公式，引入连续偏移矩阵 V 并联合优化权重与激活量化步长" loading="lazy" /><figcaption>Slide 17：AdaQuant 优化目标公式，引入连续偏移矩阵 V 并联合优化权重与激活量化步长</figcaption></figure>
+<p><strong>AdaQuant</strong>：</p>
+<ul>
+<li><strong>核心思想</strong>：
+<ul>
+<li>针对每一层，最小化量化后层输出与全精度层输出之间的误差（minimize the error between the quantized / full-precision layer outputs for each layer）。</li>
+<li>在原始权重 $W$ 上叠加一个连续优化变量 $V$ 后再进行量化（adding continuous $V$ to $W$ and quantize），从而允许权重在舍入到离散网格时具备超越简单就近取整的调节自由度。</li>
+</ul>
+</li>
+<li><strong>优化公式</strong>：</li>
+</ul>
+<p>\[\left(\widehat{\Delta_w}, \widehat{\Delta_x}, \widehat{V}\right) = \operatorname*{argmin}_{\Delta_w, \Delta_x, V} \left\| W X - Q_{\Delta_w}(W + V) \cdot Q_{\Delta_x}(X) \right\|^2\]</p>
+<ul>
+<li>图中红框重点圈出待求解的连续调整量 $\widehat{V}$ 与 $V$；</li>
+<li>底部双箭头将 $Q_{\Delta_w}(W + V)$ 与 $Q_{\Delta_x}(X)$ 标注为<strong>量化结果</strong>（quantized results）；</li>
+<li>权重量化步长 $\Delta_w$ 与激活量化步长 $\Delta_x$ 既可以人工设定，也可以作为参数通过校准学习得到（the quantization step size $\Delta_w$ and $\Delta_x$ can be set or learned.）。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Hubara et al. <em>Improving Post Training Neural Quantization: Layer-wise Calibration and Integer Programming</em>. 2020.</p>
+<hr>
+<h3 id="slide-18-量化精度实测对比mobilenet-v2">Slide 18 · 量化精度实测对比（MobileNet-v2）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-18.jpg" alt="Slide 18：MobileNet-v2 在浮点模型、直接量化与 AdaQuant 下的体积及准确率对比表" loading="lazy" /><figcaption>Slide 18：MobileNet-v2 在浮点模型、直接量化与 AdaQuant 下的体积及准确率对比表</figcaption></figure>
+<p><strong>量化是否准确</strong>（Is Quantization Accurate?）。下表展示 MobileNet-v2 在浮点原始模型、直接量化模型与基于 AdaQuant 校准后的量化模型上的体积和准确率对比：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">MobileNet-v2 指标</th>
+<th style="text-align:center">浮点模型（Float Model）</th>
+<th style="text-align:center">直接量化模型（Direct Quantized Model）</th>
+<th style="text-align:center">AdaQuant 量化模型（Quantized Model with ADAQUANT）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>模型体积</strong>（Model Size）</td>
+<td style="text-align:center">8.4 MB</td>
+<td style="text-align:center">2.3 MB</td>
+<td style="text-align:center">2.4 MB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Top-1 准确率</strong>（P rec@1）</td>
+<td style="text-align:center">65.4 %</td>
+<td style="text-align:center">1.7 %</td>
+<td style="text-align:center">52.3 %</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Top-5 准确率</strong>（P rec@5）</td>
+<td style="text-align:center">85.7 %</td>
+<td style="text-align:center">5.6 %</td>
+<td style="text-align:center">75.7 %</td>
+</tr>
+</tbody>
+</table></div>
+<p>数据清晰表明：直接量化虽将模型体积压缩至约四分之一（8.4 MB $\rightarrow$ 2.3 MB），但精度几乎完全崩塌（Top-1 跌至 1.7%）；引入 AdaQuant 逐层校准后，在几乎相同的压缩体积（2.4 MB）下，Top-1 准确率大幅恢复至 52.3%、Top-5 恢复至 75.7%。</p>
+<hr>
+<h2 id="四面向大规模参数的训练后量化zeroquant-与-llmint8">四、面向大规模参数的训练后量化（ZeroQuant 与 LLM.int8()）</h2>
+<h3 id="slide-19-为何量化大语言模型如此困难">Slide 19 · 为何量化大语言模型如此困难</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-19.jpg" alt="Slide 19：分类树高亮可扩展大参数分支，指出 3-4 bit 等更低比特量化时的精度损失难题" loading="lazy" /><figcaption>Slide 19：分类树高亮可扩展大参数分支，指出 3-4 bit 等更低比特量化时的精度损失难题</figcaption></figure>
+<p><strong>为什么量化大语言模型很困难</strong>（Why is Quantizing LLMs Difficult?）。页面回到量化方法分类树，并用红框将焦点转向右下角的<strong>扩展至大规模参数</strong>（scale to large parameters）分支：</p>
+<ul>
+<li><strong>实现方式</strong>：通常通过将权重直接舍入到最近的量化等级来实现大参数量下的可扩展性（by rounding weights to the nearest quantization level），代表方法为 ZeroQuant (Yao et al., 2022) 与 LLM.int8() (Dettmers et al., 2022)。</li>
+<li><strong>核心难题</strong>（左下角灰色框标注）：当进一步压低位宽（例如每参数 3 比特或 4 比特）时，这类面向大规模参数的轻量方法会出现明显的精度损失（accuracy loss when lower-bit precision, ex. 3, 4 bits per parameter）。这也引出了下一讲将介绍的 <a href="../lec17-quantization2/">GPTQ</a> 等二阶误差补偿方法。</li>
+</ul>
+<hr>
+<h3 id="slide-20-zeroquant一逐层知识蒸馏layer-by-layer-kd">Slide 20 · ZeroQuant（一）：逐层知识蒸馏（Layer-by-Layer KD）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-20.jpg" alt="Slide 20：ZeroQuant 逐层知识蒸馏目标公式与师生层结构示意图" loading="lazy" /><figcaption>Slide 20：ZeroQuant 逐层知识蒸馏目标公式与师生层结构示意图</figcaption></figure>
+<p><strong>ZeroQuant</strong>（逐层知识蒸馏）：</p>
+<ul>
+<li><strong>核心方法</strong>：采用<strong>逐层知识蒸馏</strong>（Layer-by-layer knowledge distillation，简称 LKD）：
+<ul>
+<li>将原始全精度模型作为<strong>教师模型</strong>（Teacher）；</li>
+<li>将量化后的模型作为<strong>学生模型</strong>（student）。</li>
+</ul>
+</li>
+<li><strong>第 $k$ 层蒸馏损失函数</strong>：</li>
+</ul>
+<p>\[\mathcal{L}_{LKD, k} = \left| L_k \cdot L_{k-1} \cdot L_{k-2} \cdot \cdots \cdot L_1(X) - \widehat{L}_k \cdot L_{k-1} \cdot L_{k-2} \cdot \cdots \cdot L_1(X) \right|^2\]</p>
+<p>其中 $L_1, \dots, L_k$ 为原始全精度模型的各层，$\widehat{L}_k$ 为第 $k$ 层的量化版本。两者共享前 $k-1$ 层的输出作为输入，仅最小化当前第 $k$ 层输出的均方误差，因此无需在显存中同时保留完整模型的反向计算图。</p>
+<ul>
+<li><strong>结构图解</strong>：
+<ul>
+<li>顶部的 <code>Layer L_{k-1}</code> 输出同时分流输入至左侧蓝色模块 <code>Teacher Layer L_k</code> 与右侧绿色模块 <code>Student Layer</code> $\widehat{L}_k$；</li>
+<li>两路输出汇入底部的橙色椭圆节点计算 <code>Distillation Loss</code>；</li>
+<li>左侧弯曲反馈箭头依据该蒸馏损失反向更新第 $k$ 层的量化方案与权重参数（Update quantization scheme for $L_k$）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Yao et al. <em>ZeroQuant: Efficient and Affordable Post-Training Quantization for Large-Scale Transformers</em>. NeurIPS 2022.</p>
+<hr>
+<h3 id="slide-21-zeroquant二量化算子融合内核与可扩展性分析">Slide 21 · ZeroQuant（二）：量化算子融合内核与可扩展性分析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-21.jpg" alt="Slide 21：ZeroQuant 融合 INT8 GeMM 核函数对比图及 20B 规模可扩展性评估" loading="lazy" /><figcaption>Slide 21：ZeroQuant 融合 INT8 GeMM 核函数对比图及 20B 规模可扩展性评估</figcaption></figure>
+<p><strong>ZeroQuant</strong>（系统核函数优化与工程特性）：</p>
+<ul>
+<li><strong>面向量化优化的 Transformer 算子融合内核</strong>（Quantization-Optimized Transformer Kernels (fusion)）：
+<ul>
+<li>图中引用论文 Figure 2（<em>The illustration of normal (left) and our fused (right) INT8 GeMM</em>）对比常规实现与融合内核的数据流：
+<ul>
+<li><strong>常规未融合流程（左侧）</strong>：输入 <code>X</code> 依次经过独立执行的 <code>LN/GeLU</code> $\rightarrow$ <code>Quantize</code>（红虚线框）$\rightarrow$ <code>GeMM</code> $\rightarrow$ <code>Dequantize</code>（红虚线框）。独立的量化与反量化核函数会引入额外的显存读写与核函数启动开销。</li>
+<li><strong>ZeroQuant 融合流程（右侧）</strong>：绿色箭头指示将相邻算子合并为两个融合核函数——<code>LN/GeLU + Quantize</code>（绿虚线框）将归一化/激活与动态量化融合在片上完成，随后由 <code>GeMM + Dequante</code>（蓝虚线框，原图拼写为 <code>Dequante</code>，即 Dequantize）将整数矩阵乘与反量化融合输出，大幅削减 HBM 访存流量。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>可扩展性验证</strong>：已在最大 20B 参数量级的模型（$\text{GPT-NeoX}_{\text{20B}}$）上验证可扩展性（The scalability is verified up to 20B models）。</li>
+<li><strong>量化校准耗时</strong>：在 1.3B 规模模型上的计算耗时约 3 小时（At 1.3B scale, computation time is ~3 hours）：
+<ul>
+<li>但仍慢于 GPTQ——GPTQ 可在约 4 小时内完成规模大 100 倍的模型量化（but slower than GPTQ, x100 larger in ~4 hours）。</li>
+</ul>
+</li>
+<li><strong>生态集成</strong>：已集成于 DeepSpeed 框架中（integrated in Deepspeed）。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Yao et al. <em>ZeroQuant: Efficient and Affordable Post-Training Quantization for Large-Scale Transformers</em>. NeurIPS 2022.</p>
+<hr>
+<h3 id="slide-22-llmint8一大规模激活离群值的涌现与-8-bit-精度崩塌">Slide 22 · LLM.int8()（一）：大规模激活离群值的涌现与 8-bit 精度崩塌</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-22.jpg" alt="Slide 22：LLM.int8() 与 8-bit/16-bit 基线随模型参数规模变化的零样本准确率曲线图" loading="lazy" /><figcaption>Slide 22：LLM.int8() 与 8-bit/16-bit 基线随模型参数规模变化的零样本准确率曲线图</figcaption></figure>
+<p><strong>LLM.int8() 方法</strong>（问题发现与动机）：</p>
+<ul>
+<li><strong>基本目标</strong>：使用 8-bit 量化加速 Transformer 中的矩阵乘法（Using 8-bit quantization for matrix multiplications）。</li>
+<li><strong>核心瓶颈——激活特征中的极端离群值</strong>（extreme outliers in features / activation values）：
+<ul>
+<li>极端离群值要求更宽的数值动态范围（need for wider numerical ranges）；</li>
+<li>如果不加区分地对所有参数和激活统一执行 8-bit 量化，会导致普通数值被过度压缩到极少数离散等级，从而引发严重的精度退化（Quantize all parameters without distinguishing them separately can result in accuracy degradation）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧实验曲线图解读</strong>（横轴为模型参数量 <code>Parameters</code>，涵盖 <code>125M</code>、<code>350M</code>、<code>1.3B</code>、<code>2.7B</code>、<code>6.7B</code>、<code>13B</code>、<code>30B</code>、<code>66B</code>、<code>175B</code>；纵轴为平均零样本准确率 <code>Mean zeroshot accuracy</code>，范围 <code>0.3</code> 至 <code>~0.77</code>）：</p>
+<ul>
+<li>图例包含三条曲线：<code>LLM.int8()</code>（蓝色）、<code>8-bit baseline</code>（橙色）、<code>16-bit baseline</code>（绿色）。</li>
+<li>当模型规模在 <code>125M</code> 至 <code>2.7B</code> 之间时，三条曲线紧密重合，随规模上升从约 <code>0.45</code> 提升至约 <code>0.65</code>。</li>
+<li>到达 <code>6.7B</code> 处的灰色竖直虚线时，出现<strong>离群特征涌现现象</strong>（emergence of outlier features）：
+<ul>
+<li>常规 <strong>8-bit baseline</strong>（橙色曲线）断崖式下跌——在 <code>6.7B</code> 处骤降至约 <code>0.46</code>，到 <code>13B</code>–<code>30B</code> 跌至约 <code>0.33</code>，在 <code>66B</code>–<code>175B</code> 进一步退化至约 <code>0.31</code>–<code>0.32</code>（接近随机猜测）；</li>
+<li>与之形成鲜明对比，<strong>LLM.int8()</strong>（蓝色曲线）在直至 <code>175B</code> 的全尺度范围内几乎与 <strong>16-bit baseline</strong>（绿色曲线）完全重合，最终稳定达到约 <code>0.76</code> 的平均零样本准确率。</li>
+</ul>
+</li>
+</ul>
+<p><strong>页脚参考文献</strong>：<em>LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale</em>. Dettmers et al. NeurIPS 2022.</p>
+<hr>
+<h3 id="slide-23-llmint8二混合精度分解与向量级-8-bit-矩阵乘法">Slide 23 · LLM.int8()（二）：混合精度分解与向量级 8-bit 矩阵乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-23.jpg" alt="Slide 23：LLM.int8() 混合精度分解与向量级 INT8 量化矩阵乘法完整计算图" loading="lazy" /><figcaption>Slide 23：LLM.int8() 混合精度分解与向量级 INT8 量化矩阵乘法完整计算图</figcaption></figure>
+<p><strong>LLM.int8() 方法</strong>（混合精度分解算法）：</p>
+<ul>
+<li><strong>核心策略</strong>：将离群特征维度保留在更高精度（FP16）中计算，而将其余绝大部分常规特征量化为 8-bit 进行计算（Keep outliers in higher precision (FP16) while quantizing the rest (8bit)）。</li>
+<li><strong>离群特征的经验判定条件</strong>（Outliers）：特征幅值大（$\ge 6.0$），且系统性地出现在 $\ge 25\%$ 的网络层以及 $\ge 6\%$ 的序列位置维度中（large magnitude (&gt;= 6.0), affects &gt;= 25% layers, and affects &gt;= 6% sequence dimensions）。</li>
+</ul>
+<p><strong>底部算法计算流程详图解析</strong>：</p>
+<p>输入为 FP16 激活矩阵 $X$（$3 \times 5$）与 FP16 权重矩阵 $W$（$5 \times 2$）。图例以浅蓝色标注<strong>常规数值</strong>（Regular values），以黄色标注<strong>离群值</strong>（Outliers）：</p>
+<ul>
+<li>$X$ 的第 2 列 <code>[45, 12, 37]</code> 与第 4 列 <code>[-17, -63, -83]</code> 属于离群特征列（黄色），其余 3 列为常规值（浅蓝色）；</li>
+<li>对应地，抽取 $W$ 的第 2 行 <code>[2, 0]</code> 与第 4 行 <code>[3, -2]</code>（黄色）参与高精度支路，其余 3 行（浅蓝色）进入 8-bit 支路。</li>
+</ul>
+<p>矩阵乘 $X W$ 被等价拆分为上下两条并行支路：</p>
+<ol>
+<li><strong>上支路：8-bit 向量级量化</strong>（8-bit Vector-wise Quantization，处理常规子矩阵）：
+<ul>
+<li><strong>(1) 提取向量级缩放常数 $C_w$ 与 $C_x$</strong>（Find vector-wise constants: $C_w$ &amp; $C_x$）：对常规激活子矩阵 $X_{\text{F16}}$（$3 \times 3$，元素为 <code>[[2, -1, -1], [0, 3, 2], [-1, -1, 0]]</code>）按<strong>行</strong>求最大绝对值得到 $C_x = [2, 3, 1]^T$；对常规权重子矩阵 $W_{\text{F16}}$（$3 \times 2$，元素为 <code>[[-1, 0], [0, -2], [-1, 2]]</code>）按<strong>列</strong>求最大绝对值得到 $C_w = [1, 2]$。</li>
+<li><strong>(2) 量化</strong>（Quantize）：</li>
+</ul>
+</li>
+</ol>
+<p>\[X_{\text{I8}} = X_{\text{F16}} \cdot \frac{127}{C_x}, \qquad W_{\text{I8}} = W_{\text{F16}} \cdot \frac{127}{C_w}\]</p>
+<ul>
+<li><strong>(3) INT8 矩阵乘</strong>（Int8 Matmul）：执行整数矩阵乘并以 INT32 累加防止溢出：</li>
+</ul>
+<p>\[\text{Out}_{\text{I32}} = X_{\text{I8}} W_{\text{I8}}\]</p>
+<ul>
+<li><strong>(4) 反量化</strong>（Dequantize）：利用向量外积 $C_x \otimes C_w$ 恢复 FP16 尺度：</li>
+</ul>
+<p>\[\text{Out}_{\text{F16}} = \frac{\text{Out}_{\text{I32}} \cdot (C_x \otimes C_w)}{127 \times 127}\]</p>
+<ol start="2">
+<li>
+<p><strong>下支路：16-bit 离群分解计算</strong>（16-bit Decomposition，处理占比极小的离群子矩阵）：</p>
+<ul>
+<li><strong>(1) 分解离群维度</strong>（Decompose outliers）：分离出 $X_{\text{F16}}$（$3 \times 2$，<code>[[45, -17], [12, -63], [37, -83]]</code>）与对应权重行 $W_{\text{F16}}$（$2 \times 2$，<code>[[2, 0], [3, -2]]</code>）。</li>
+<li><strong>(2) FP16 矩阵乘</strong>（FP16 Matmul）：直接以 FP16 计算 $\text{Out}_{\text{F16}} = X_{\text{F16}} W_{\text{F16}}$。</li>
+</ul>
+</li>
+<li>
+<p><strong>结果汇总</strong>：两条支路输出的 FP16 结果通过加法节点（<code>+</code>）逐元素相加，得到最终无损精度的输出矩阵 $\text{Out}_{\text{FP16}}$。</p>
+</li>
+</ol>
+<p><strong>页脚参考文献</strong>：<em>LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale</em>. Dettmers et al. NeurIPS 2022.</p>
+<hr>
+<h2 id="五全讲总结预习阅读与随堂测验">五、全讲总结、预习阅读与随堂测验</h2>
+<h3 id="slide-24-全讲总结">Slide 24 · 全讲总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-24.jpg" alt="Slide 24：本讲低精度格式、直接量化与逐层量化方法核心要点总结" loading="lazy" /><figcaption>Slide 24：本讲低精度格式、直接量化与逐层量化方法核心要点总结</figcaption></figure>
+<p><strong>总结</strong>（Summary）：</p>
+<ul>
+<li><strong>计算机中的低比特数值表示</strong>（low-bit number representation in computer）：
+<ul>
+<li><strong>BF16</strong>：16 位半精度浮点数，动态范围与 FP32 一致，更适合机器学习负载（16-bit half precision floating point numbers, better for ML）。</li>
+<li><strong>INT8</strong>：8 位有符号整数表示。</li>
+</ul>
+</li>
+<li><strong>直接量化</strong>（Direct quantization）：
+<ul>
+<li><strong>absmax</strong>：依据最大绝对值进行对称线性缩放（linearly scale according to max abs value）。</li>
+<li><strong>zero-point</strong>：通过计算零点偏移与缩放因子实现非对称线性映射（finding zero-point and scale）。</li>
+</ul>
+</li>
+<li><strong>逐层量化与训练后量化方法</strong>（Layer-wise quantization approaches）：
+<ul>
+<li><strong>AdaQuant</strong></li>
+<li><strong>基于知识蒸馏（KD）的方法</strong>：ZeroQuant</li>
+<li><strong>混合精度离群值分解</strong>：<code>LLM.int8()</code></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-25-下一讲预习阅读材料">Slide 25 · 下一讲预习阅读材料</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-25.jpg" alt="Slide 25：下一讲 GPTQ 论文预习阅读清单" loading="lazy" /><figcaption>Slide 25：下一讲 GPTQ 论文预习阅读清单</figcaption></figure>
+<p><strong>下一讲阅读材料</strong>（Reading for Next，对应 <a href="../lec17-quantization2/">Lecture 17：模型量化进阶（GPTQ）</a>）：</p>
+<ul>
+<li><em>GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</em>. Frantar et al. ICLR 2023.</li>
+</ul>
+<hr>
+<h3 id="slide-26-随堂测验quiz">Slide 26 · 随堂测验（Quiz）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec16-quantization1/slide-26.jpg" alt="Slide 26：随堂测验过渡页" loading="lazy" /><figcaption>Slide 26：随堂测验过渡页</figcaption></figure>
+<p><strong>随堂测验</strong>（Quiz）：本页为课堂随堂测验环节过渡页，无正文题目文本。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec15-zero/"><span class="pager-dir">← 上一节 (L15)</span><span class="pager-title">L15 · ZeRO 显存优化</span></a>
+        <a class="pager-card next" href="../lec17-quantization2/"><span class="pager-dir">下一节 (L17) →</span><span class="pager-title">L17 · 模型量化进阶 GPTQ</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导论与低精度数值表示">一、课程导论与低精度数值表示</a></li><li class="toc-h3"><a href="#slide-01-大语言模型量化基础课程封面">Slide 01 · 大语言模型量化基础（课程封面）</a></li><li class="toc-h3"><a href="#slide-02-本讲主题大纲">Slide 02 · 本讲主题大纲</a></li><li class="toc-h3"><a href="#slide-03-大语言模型训练与推理的高昂成本">Slide 03 · 大语言模型训练与推理的高昂成本</a></li><li class="toc-h3"><a href="#slide-04-模型量化核心概念与权衡">Slide 04 · 模型量化核心概念与权衡</a></li><li class="toc-h3"><a href="#slide-05-计算机中的低精度数值格式fp32-bf16-fp16-int8">Slide 05 · 计算机中的低精度数值格式（FP32 / BF16 / FP16 / INT8）</a></li><li class="toc-h3"><a href="#slide-06-为什么-bf16fp16-计算更快hfma2-硬件级并行机制">Slide 06 · 为什么 BF16/FP16 计算更快：HFMA2 硬件级并行机制</a></li><li class="toc-h3"><a href="#slide-07-半精度向量计算的-cuda-编程接口">Slide 07 · 半精度向量计算的 CUDA 编程接口</a></li><li class="toc-h2"><a href="#二直接量化方法与代码实现">二、直接量化方法与代码实现</a></li><li class="toc-h3"><a href="#slide-08-直接量化方法及其精度损失来源">Slide 08 · 直接量化方法及其精度损失来源</a></li><li class="toc-h3"><a href="#slide-09-数值量化公式与映射图示absmax-与-zero-point-量化">Slide 09 · 数值量化公式与映射图示：Absmax 与 Zero-point 量化</a></li><li class="toc-h3"><a href="#slide-10-量化与反量化的-pytorch-代码实现">Slide 10 · 量化与反量化的 PyTorch 代码实现</a></li><li class="toc-h3"><a href="#slide-11-直接量化实践-colab-链接">Slide 11 · 直接量化实践 Colab 链接</a></li><li class="toc-h2"><a href="#三模型量化方法谱系与逐层校准adaquant">三、模型量化方法谱系与逐层校准（AdaQuant）</a></li><li class="toc-h3"><a href="#slide-12-章节过渡基础量化方法">Slide 12 · 章节过渡：基础量化方法</a></li><li class="toc-h3"><a href="#slide-13-模型量化方法分类一训练期量化与训练后量化">Slide 13 · 模型量化方法分类（一）：训练期量化与训练后量化</a></li><li class="toc-h3"><a href="#slide-14-模型量化方法分类二训练后量化的两条技术路线">Slide 14 · 模型量化方法分类（二）：训练后量化的两条技术路线</a></li><li class="toc-h3"><a href="#slide-15-模型量化方法分类三保精度逐层方法的可扩展性瓶颈">Slide 15 · 模型量化方法分类（三）：保精度逐层方法的可扩展性瓶颈</a></li><li class="toc-h3"><a href="#slide-16-基础方法逐层量化layer-wise-quantization">Slide 16 · 基础方法：逐层量化（Layer-Wise Quantization）</a></li><li class="toc-h3"><a href="#slide-17-adaquant引入连续补偿项的逐层校准优化">Slide 17 · AdaQuant：引入连续补偿项的逐层校准优化</a></li><li class="toc-h3"><a href="#slide-18-量化精度实测对比mobilenet-v2">Slide 18 · 量化精度实测对比（MobileNet-v2）</a></li><li class="toc-h2"><a href="#四面向大规模参数的训练后量化zeroquant-与-llmint8">四、面向大规模参数的训练后量化（ZeroQuant 与 LLM.int8()）</a></li><li class="toc-h3"><a href="#slide-19-为何量化大语言模型如此困难">Slide 19 · 为何量化大语言模型如此困难</a></li><li class="toc-h3"><a href="#slide-20-zeroquant一逐层知识蒸馏layer-by-layer-kd">Slide 20 · ZeroQuant（一）：逐层知识蒸馏（Layer-by-Layer KD）</a></li><li class="toc-h3"><a href="#slide-21-zeroquant二量化算子融合内核与可扩展性分析">Slide 21 · ZeroQuant（二）：量化算子融合内核与可扩展性分析</a></li><li class="toc-h3"><a href="#slide-22-llmint8一大规模激活离群值的涌现与-8-bit-精度崩塌">Slide 22 · LLM.int8()（一）：大规模激活离群值的涌现与 8-bit 精度崩塌</a></li><li class="toc-h3"><a href="#slide-23-llmint8二混合精度分解与向量级-8-bit-矩阵乘法">Slide 23 · LLM.int8()（二）：混合精度分解与向量级 8-bit 矩阵乘法</a></li><li class="toc-h2"><a href="#五全讲总结预习阅读与随堂测验">五、全讲总结、预习阅读与随堂测验</a></li><li class="toc-h3"><a href="#slide-24-全讲总结">Slide 24 · 全讲总结</a></li><li class="toc-h3"><a href="#slide-25-下一讲预习阅读材料">Slide 25 · 下一讲预习阅读材料</a></li><li class="toc-h3"><a href="#slide-26-随堂测验quiz">Slide 26 · 随堂测验（Quiz）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

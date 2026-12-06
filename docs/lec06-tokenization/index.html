@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 06：分词与嵌入系统（Tokenization &amp; Embedding） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="BPE、SentencePiece、Unigram、VOLT 与大词表嵌入层计算开销" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec06-tokenization/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/" class="active"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L06 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 06：分词与嵌入系统（Tokenization &amp; Embedding）</h1>
+        <p class="chapter-subtitle">BPE、SentencePiece、Unigram、VOLT 与大词表嵌入层计算开销</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec06-tokenization/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导览与前置回顾">一、课程导览与前置回顾</h2>
+<h3 id="slide-01-分词与词嵌入">Slide 01 · 分词与词嵌入</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-01.jpg" alt="Slide 01：分词与词嵌入" loading="lazy" /><figcaption>Slide 01：分词与词嵌入</figcaption></figure>
+<p><strong>分词与词嵌入</strong>（Tokenization and Embedding）</p>
+<ul>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>所属机构</strong>：卡内基梅隆大学计算机科学学院（Carnegie Mellon University, School of Computer Science）语言技术研究所（Language Technologies Institute, LTI）</li>
+<li><strong>课程标识</strong>：LLM Systems（大语言模型系统，CMU 11-868）</li>
+</ul>
+<hr>
+<h3 id="slide-02-上节回顾transformer-与-llm-核心架构组件">Slide 02 · 上节回顾：Transformer 与 LLM 核心架构组件</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-02.jpg" alt="Slide 02：上节回顾 Transformer 与 LLM 核心架构组件" loading="lazy" /><figcaption>Slide 02：上节回顾 Transformer 与 LLM 核心架构组件</figcaption></figure>
+<p>回顾上一讲 <a href="../lec05-llm-architecture/">Lecture 05（大语言模型架构与预训练）</a> 中的 Transformer 与大语言模型核心架构组件：</p>
+<ul>
+<li><strong>位置编码</strong>（Positional Embedding）：用于区分不同位置上的词元（Token）。</li>
+<li><strong>多头注意力机制</strong>（Multihead Attention）。</li>
+<li><strong>残差连接</strong>（Residual Connection）。</li>
+<li><strong>层归一化</strong>（Layer Norm）。</li>
+<li><strong>前馈网络与 SwishGLU</strong>（FFN and SwishGLU）。</li>
+<li><strong>旋转位置编码</strong>（RoPE）。</li>
+</ul>
+<hr>
+<h3 id="slide-03-上节回顾训练技巧预训练与指令微调">Slide 03 · 上节回顾：训练技巧、预训练与指令微调</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-03.jpg" alt="Slide 03：上节回顾 训练技巧、预训练与指令微调" loading="lazy" /><figcaption>Slide 03：上节回顾 训练技巧、预训练与指令微调</figcaption></figure>
+<p>继续回顾大语言模型训练范式与关键技术：</p>
+<ul>
+<li><strong>训练技巧</strong>（Training Technique）：
+<ul>
+<li>Dropout（随机失活）</li>
+<li>Label Smoothing（标签平滑）</li>
+<li>优化算法（Optimization Algorithm）</li>
+</ul>
+</li>
+<li><strong>预训练</strong>（Pretraining）：随机跨度掩码恢复（Mask-labeled recovery of random spans）与下一词元预测（Next token prediction）。</li>
+<li><strong>基于指令模板的多任务有监督微调</strong>（Multitask supervised fine-tuning with instruction templates）：
+<ul>
+<li>代表工作：T5、InstructGPT（原页拼写为 InsturctGPT）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-04-本讲议程总览">Slide 04 · 本讲议程总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-04.jpg" alt="Slide 04：本讲议程总览" loading="lazy" /><figcaption>Slide 04：本讲议程总览</figcaption></figure>
+<p>本讲围绕以下五个核心模块展开：</p>
+<ul>
+<li><strong>子词分词：字节对编码</strong>（Subword tokenization: Byte-Pair-Encoding）
+<ul>
+<li>代码走查（Code walk through）</li>
+</ul>
+</li>
+<li><strong>基于信息论的词表学习</strong>（Information-theoretic vocabulary, VOLT）</li>
+<li><strong>大语言模型中的工程实践考量</strong>（Practical Considerations in LLM）</li>
+<li><strong>词表共享及其对多语言性能的影响</strong>（Vocabulary sharing and impact on multilingual performance）</li>
+<li><strong>无分词器模型</strong>（Tokenizer-free model, BLT）</li>
+</ul>
+<hr>
+<h2 id="二分词基础与子词分词bpe">二、分词基础与子词分词（BPE）</h2>
+<h3 id="slide-05-分词器与嵌入表查找流程">Slide 05 · 分词器与嵌入表查找流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-05.jpg" alt="Slide 05：分词器与嵌入表查找流程" loading="lazy" /><figcaption>Slide 05：分词器与嵌入表查找流程</figcaption></figure>
+<p><strong>分词器——将文本切分为基本单元</strong>（Tokenizer – split text into basic units）</p>
+<p>页面示意图展示了原始文本进入语言模型的两阶段前端流水线：</p>
+<ol>
+<li><strong>输入文本</strong>：<code>Many words don’t map to one token: indivisible.</code>（许多单词并不会映射到单个词元，例如 <code>indivisible</code>）。</li>
+<li><strong>分词阶段</strong>（tokenizer）：
+<ul>
+<li>分词器将句子切分为 13 个带边界信息的子词片段（按色块区分）：<code>Many</code> | <code> words</code> | <code> don</code> | <code>'t</code> | <code> map</code> | <code> to</code> | <code> one</code> | <code> token</code> | <code>:</code> | <code> ind</code> | <code>iv</code> | <code>isible</code> | <code>.</code>（可见 <code>don't</code> 被切分为 <code> don</code> 与 <code>'t</code>，<code>indivisible</code> 被切分为 <code> ind</code>、<code>iv</code>、<code>isible</code> 三个子词）。</li>
+<li>每个片段映射为词表中的整数索引序列：</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-text">[7085, 2456, 836, 470, 3975, 284, 530, 11241, 25, 773, 452, 12843, 13]
+</code></pre>
+<ol start="3">
+<li><strong>嵌入表查找</strong>（embedding table lookup）：依据词元 ID 从嵌入矩阵中取出对应的稠密浮点向量列（图中示例各列向量如 <code>[2.3, 4.5, ..., 3.8]</code>、<code>[-3.2, 5.9, ..., 1.2]</code>、<code>[8.3, 4.5, ..., 3.8]</code> 等），构成后续 Transformer 层的连续输入表示。</li>
+</ol>
+<hr>
+<h3 id="slide-06-简单分词词级分词">Slide 06 · 简单分词：词级分词</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-06.jpg" alt="Slide 06：简单分词 词级分词" loading="lazy" /><figcaption>Slide 06：简单分词 词级分词</figcaption></figure>
+<p><strong>简单分词——词级分词</strong>（Simple Tokenization – Word-level）</p>
+<ul>
+<li><strong>词级分词</strong>（Word-level Tokenization）：
+<ul>
+<li>按空格和标点符号进行切分。</li>
+<li>适用于英语、法语、德语、西班牙语等自带显式词间空格的语言。</li>
+<li><strong>特殊处理</strong>：将数字统一替换为特殊词元 <code>[number]</code>。</li>
+<li><strong>词表规模如何确定</strong>：按词频截断（Cut-off by frequency），其余低频词统一替换为未知词元 <code>[UNK]</code>。</li>
+</ul>
+</li>
+</ul>
+<p>页面中部示例展示了句子 <code>The most eager is Oregon which is enlisting 5,000 drivers in the country’s biggest experiment.</code> 的词级切分结果（每个蓝底框为一个独立词元）：</p>
+<pre><code class="hljs language-text">[The] [most] [eager] [is] [Oregon] [which] [is] [enlisting] [5,000] [drivers] [in] [the] [country] [’s] [biggest] [experiment] [.]
+</code></pre>
+<hr>
+<h3 id="slide-07-词表构建的极简代码示例">Slide 07 · 词表构建的极简代码示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-07.jpg" alt="Slide 07：词表构建的极简代码示例" loading="lazy" /><figcaption>Slide 07：词表构建的极简代码示例</figcaption></figure>
+<p><strong>词表——简单示例</strong>（Vocabulary – simple example）</p>
+<p>以下 Python 代码展示了按空格切分语料并统计词频字典的最简实现：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> collections <span class="hljs-keyword">import</span> defaultdict
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">build_word_dict</span>(<span class="hljs-params">file_path</span>):
+    word_dict = defaultdict(<span class="hljs-built_in">int</span>)
+    <span class="hljs-keyword">with</span> <span class="hljs-built_in">open</span>(file_path, <span class="hljs-string">&#x27;r&#x27;</span>, encoding=<span class="hljs-string">&#x27;utf-8&#x27;</span>) <span class="hljs-keyword">as</span> file:
+        <span class="hljs-keyword">for</span> line <span class="hljs-keyword">in</span> file:
+            words = line.split()  <span class="hljs-comment"># Split by spaces</span>
+            <span class="hljs-keyword">for</span> word <span class="hljs-keyword">in</span> words:
+                word_dict[word] += <span class="hljs-number">1</span>
+
+    <span class="hljs-keyword">return</span> word_dict
+</code></pre>
+<hr>
+<h3 id="slide-08-什么是词边界切分的语言学难题">Slide 08 · 什么是“词”：边界切分的语言学难题</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-08.jpg" alt="Slide 08：什么是词 边界切分的语言学难题" loading="lazy" /><figcaption>Slide 08：什么是词 边界切分的语言学难题</figcaption></figure>
+<p><strong>什么是词</strong>（What is a word?）</p>
+<p>提问：下面这句话中究竟包含多少个词（How many words?）？</p>
+<blockquote>
+<p><code>Bob’s handyman is a do-it-yourself kinda guy, isn’t he?</code></p>
+</blockquote>
+<p>图中用箭头标注了英语句子中导致词边界模糊的四类典型语言学现象：</p>
+<ul>
+<li><strong>附着词素</strong>（Clitic）：指向 <code>Bob’s</code> 中的所有格后缀 <code>’s</code>。</li>
+<li><strong>名词-名词复合词</strong>（noun-noun compound）：分别指向 <code>handyman</code> 中的 <code>handy</code> 与 <code>man</code> 两部分。</li>
+<li><strong>多词表达</strong>（multi-word expression）：分别指向连字符短语 <code>do-it-yourself</code> 中的 <code>do</code>、<code>it</code>、<code>yourself</code>。</li>
+<li><strong>缩略形式</strong>（contraction）：同时指向口语缩略词 <code>kinda</code>（kind of）与否定缩略词 <code>isn’t</code>（is not）。</li>
+</ul>
+<hr>
+<h3 id="slide-09-正字法词定义与无空格语言切分">Slide 09 · 正字法词定义与无空格语言切分</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-09.jpg" alt="Slide 09：正字法词定义与无空格语言切分" loading="lazy" /><figcaption>Slide 09：正字法词定义与无空格语言切分</figcaption></figure>
+<p><strong>词的定义与跨语言边界挑战</strong>（Words）</p>
+<ul>
+<li><strong>正字法定义</strong>（Orthographic definition）：
+<ul>
+<li>书面语中由空白字符（white spaces）分隔的字符串。</li>
+<li>口语中对应书面词、由停顿分隔的语音单元。</li>
+<li><strong>存在的问题</strong>：面对 <code>Bob’s handy man is a do-it-yourself kinda guy, isn’t he?</code> 这类包含附着词素、复合词写法变体（<code>handy man</code> 与 <code>handyman</code>）、连字符多词表达与缩略词的句子时，单纯按空格切分难以保持一致性。</li>
+</ul>
+</li>
+<li><strong>不使用空格的语言如何处理</strong>（What about languages that do not use white spaces?）：
+<ul>
+<li>中文例句（图中通过不同颜色标出了各个语义词的切分边界）：
+<ul>
+<li>原句：<code>他</code> | <code>昨天</code> | <code>晚上</code> | <code>去</code> | <code>看</code> | <code>了</code> | <code>消失</code> | <code>的</code> | <code>她</code>（连续书写为“他昨天晚上去看了消失的她”）</li>
+<li>对应英文释义：<code>he yesterday night watched lost in stars</code></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-10-词级分词的优缺点">Slide 10 · 词级分词的优缺点</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-10.jpg" alt="Slide 10：词级分词的优缺点" loading="lazy" /><figcaption>Slide 10：词级分词的优缺点</figcaption></figure>
+<p><strong>词级分词的优缺点</strong>（Pros and Cons of Word-level Tokenization）</p>
+<ul>
+<li><strong>优点</strong>：实现简单（Easy to implement）。</li>
+<li><strong>缺点</strong>：
+<ul>
+<li><strong>未登录词（OOV）或未知词元问题</strong>：例如新词 <code>Covid</code> 在既有词表中不存在。</li>
+<li><strong>参数规模与未登录词概率之间的权衡</strong>：
+<ul>
+<li><strong>较小词表</strong>：需要学习的嵌入层和输出层参数更少，生成时从更小字典中选择词元更容易，但 OOV 比例更高。</li>
+<li><strong>较大词表</strong>：需要学习的参数更多，生成难度增大，但 OOV 比例更低。</li>
+</ul>
+</li>
+<li><strong>难以处理连续书写文字的语言</strong>：如日语、中文、韩语、高棉语（Khmer）等，必须额外依赖独立的分词工具（通常还需要借助神经网络模型完成分词）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-11-字符级分词">Slide 11 · 字符级分词</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-11.jpg" alt="Slide 11：字符级分词" loading="lazy" /><figcaption>Slide 11：字符级分词</figcaption></figure>
+<p><strong>字符级分词</strong>（Character-level Tokenization）</p>
+<p>页面顶部绿底框图展示了句子按单字符逐个切分后的序列：</p>
+<pre><code class="hljs language-text">[T] [h] [e] [m] [o] [s] [t] [e] [a] [g] [e] [r] [i] [s] [O] [r] [e] [g] [...]
+</code></pre>
+<ul>
+<li><strong>基本机制</strong>：每个字母和标点符号都作为一个独立的词元（Each letter and punctuation is a token）。</li>
+<li><strong>优点</strong>（Pros）：
+<ul>
+<li>词表规模极小（部分语言除外，例如汉字数量庞大的中文）。</li>
+<li>不存在未登录词（No Out-of-Vocabulary token）。</li>
+</ul>
+</li>
+<li><strong>缺点</strong>（Cons）：
+<ul>
+<li>单个句子会被展开为极长的序列，显著增加序列建模的计算开销。</li>
+<li>单个字符词元本身不承载完整的语义信息（Tokens do not represent semantic meaning）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-12-子词级分词与-bpe-思想">Slide 12 · 子词级分词与 BPE 思想</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-12.jpg" alt="Slide 12：子词级分词与 BPE 思想" loading="lazy" /><figcaption>Slide 12：子词级分词与 BPE 思想</figcaption></figure>
+<p><strong>子词级分词</strong>（Subword-level Tokenization）</p>
+<p>页面顶部橙底框图展示了同一例句的子词级切分结果，高频词保持完整，派生词与较长词拆分为子词组合：</p>
+<pre><code class="hljs language-text">[The] [most] [eager] [is] [Oregon] [which] [is] [en] [listing] [5,000] [driver] [s] [in] [the] [country] [’s] [big] [g] [est] [experiment] [.]
+</code></pre>
+<ul>
+<li><strong>目标</strong>（Goal）：
+<ul>
+<li>保持适中规模的词表（moderate size vocabulary）。</li>
+<li>消除未登录词（no OOV）。</li>
+</ul>
+</li>
+<li><strong>核心思想</strong>（Idea）：
+<ul>
+<li>用子词序列来表示罕见词或未登录词（represent rare words / OOV by sequence of subwords）。</li>
+</ul>
+</li>
+<li><strong>字节对编码</strong>（Byte Pair Encoding, BPE）：
+<ul>
+<li>切分出的子词不一定具有语言学上的语义含义（如上例中的 <code>big</code> + <code>g</code> + <code>est</code>）。</li>
+<li>最初源于数据压缩算法。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：Philip Gage. <em>A New Algorithm for Data Compression</em>, 1994.</p>
+</blockquote>
+<hr>
+<h3 id="slide-13-面向文本的-bpe-词表构建算法">Slide 13 · 面向文本的 BPE 词表构建算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-13.jpg" alt="Slide 13：面向文本的 BPE 词表构建算法" loading="lazy" /><figcaption>Slide 13：面向文本的 BPE 词表构建算法</figcaption></figure>
+<p><strong>面向文本的字节对编码（BPE）——构建词表</strong>（Byte Pair Encoding (BPE) for Text: Building Vocabulary）</p>
+<ol>
+<li><strong>初始化词表</strong>：将所有单字符作为初始词元加入词表（同时加入词尾标记符号 end-of-word symbol），并统计语料中各词的出现频次。</li>
+<li><strong>循环迭代直到词表规模达到预设容量</strong>：
+<ol>
+<li>统计语料中所有相邻词元对（successive pairs of tokens）的出现频次；</li>
+<li>对频次排序并选出出现最频繁的词元对；</li>
+<li>将该词元对合并为一个新的词元，并加入词表。</li>
+</ol>
+</li>
+<li><strong>输出最终词表</strong>（Output final vocabulary）。</li>
+</ol>
+<blockquote>
+<p>参考文献：Rico Sennrich et al. <em>Neural Machine Translation of Rare Words with Subword Units</em>. 2016.</p>
+</blockquote>
+<hr>
+<h3 id="slide-14-bpe-合并过程分步示例">Slide 14 · BPE 合并过程分步示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-14.jpg" alt="Slide 14：BPE 合并过程分步示例" loading="lazy" /><figcaption>Slide 14：BPE 合并过程分步示例</figcaption></figure>
+<p><strong>字节对编码分词过程演示</strong>（Byte-Pair-Encoding Tokenization）</p>
+<p>核心步骤概述：</p>
+<ol>
+<li>从单字符出发（starting from chars）；</li>
+<li>反复合并最高频的相邻词元对以生成新词元（repeatedly merge most frequent pairs to form new tokens）；</li>
+<li>直至词表达到固定规模（until reaching a fixed size）。</li>
+</ol>
+<p>图中以包含 4 个词的微型语料为例演示了前 4 轮合并过程：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">原始单词（raw word）</th>
+<th style="text-align:left">频次（freq.）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>cat</code></td>
+<td style="text-align:left">90</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>catch</code></td>
+<td style="text-align:left">50</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>rat</code></td>
+<td style="text-align:left">80</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>rattle</code></td>
+<td style="text-align:left">40</td>
+</tr>
+</tbody>
+</table></div>
+<p>从初始字符词表 $\{a, c, e, h, l, t\}$（注：语料还含字符 <code>r</code>，图中简写列出了主体字符）出发，词表按合并频次由高到低逐步扩展：</p>
+<ol>
+<li><strong>初始词表</strong>：<code>{a, c, e, h, l, t}</code>（及 <code>r</code>）</li>
+<li><strong>第 1 步</strong> <code>merge('a', 't')</code>（总频次 $90 + 50 + 80 + 40 = 260$）：新增 <code>at</code>，词表变为 <code>{a, c, e, h, l, t, at}</code>。</li>
+<li><strong>第 2 步</strong> <code>merge('c', 'at')</code>（总频次 $90 + 50 = 140$）：新增 <code>cat</code>，词表变为 <code>{a, c, e, h, l, t, at, cat}</code>。</li>
+<li><strong>第 3 步</strong> <code>merge('r', 'at')</code>（总频次 $80 + 40 = 120$）：新增 <code>rat</code>，词表变为 <code>{a, c, e, h, l, t, at, cat, rat}</code>。</li>
+<li><strong>第 4 步</strong> <code>merge('cat', 'c')</code>（频次 $50$，源于 <code>catch</code>）：新增 <code>catc</code>，词表变为 <code>{a, c, e, h, l, t, at, cat, rat, catc}</code>。</li>
+</ol>
+<blockquote>
+<p>参考文献：<em>Neural Machine Translation of Rare Words with Subword Units</em>. Sennrich et al., ACL 2016.</p>
+</blockquote>
+<hr>
+<h3 id="slide-15-bpe-编码分词推理流程">Slide 15 · BPE 编码分词推理流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-15.jpg" alt="Slide 15：BPE 编码分词推理流程" loading="lazy" /><figcaption>Slide 15：BPE 编码分词推理流程</figcaption></figure>
+<p><strong>BPE 分词编码</strong>（BPE Tokenization）</p>
+<p>利用已构建的 BPE 词表对输入文本执行切分的贪心流程：</p>
+<ul>
+<li>先按空格或其他分隔符对文本进行预切分（Split text by space or other delimiters）。</li>
+<li>循环执行以下操作：
+<ul>
+<li>贪心查找能够匹配 BPE 词典的最长前缀（greedy find the longest prefix that matches a token in BPE dictionary）；</li>
+<li>将匹配前缀切分出来，继续处理剩余部分，直至整个文本切分完毕（split and process the remaining parts until no more text left）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-16-代码示例仓库链接">Slide 16 · 代码示例仓库链接</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-16.jpg" alt="Slide 16：代码示例仓库链接" loading="lazy" /><figcaption>Slide 16：代码示例仓库链接</figcaption></figure>
+<p><strong>代码示例</strong>（Code Example）</p>
+<p>本讲 BPE 分词代码走查对应的官方 Jupyter Notebook 示例位于：</p>
+<ul>
+<li><a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/tokenization/tokenization.ipynb">llmsys_code_examples/tokenization/tokenization.ipynb</a></li>
+</ul>
+<hr>
+<h2 id="三基于信息论的词表学习volt">三、基于信息论的词表学习（VOLT）</h2>
+<h3 id="slide-17-本讲议程二信息论词表学习volt">Slide 17 · 本讲议程（二）：信息论词表学习（VOLT）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-17.jpg" alt="Slide 17：本讲议程 信息论词表学习 VOLT" loading="lazy" /><figcaption>Slide 17：本讲议程 信息论词表学习 VOLT</figcaption></figure>
+<p>本讲进入第二部分（红色箭头指向当前议题）：</p>
+<ul>
+<li>Subword tokenization: Byte-Pair-Encoding（Code walk through）</li>
+<li>$\Rightarrow$ <strong>基于信息论的词表学习</strong>（Information-theoretic vocabulary, VOLT）</li>
+<li>Practical Considerations in LLM</li>
+<li>Vocabulary sharing and impact on multilingual performance</li>
+<li>Tokenizer-free model (BLT)</li>
+</ul>
+<hr>
+<h3 id="slide-18-词表质量度量指标">Slide 18 · 词表质量度量指标</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-18.jpg" alt="Slide 18：词表质量度量指标" loading="lazy" /><figcaption>Slide 18：词表质量度量指标</figcaption></figure>
+<p><strong>如何度量词表质量</strong>（Measuring Vocabulary）</p>
+<p>衡量一个词表对语料的压缩与表达能力，常用三类量化指标：</p>
+<ul>
+<li><strong>压缩率指标</strong>（Compression）：
+<ul>
+<li><strong>每词元平均字节数</strong>（average number of bytes per token, BPT）：</li>
+</ul>
+</li>
+</ul>
+<p>\[BPT = \frac{\#\text{ utf8 bytes}}{\#\text{tokens}}\]</p>
+<ul>
+<li><strong>归一化序列长度</strong>（normalized sequence length, NSL），通常以 LLaMA 分词器的输出词元数作为基准：</li>
+</ul>
+<p>\[NSL = \frac{\#\text{tokens}}{\#\text{tokens in LLaMA}}\]</p>
+<ul>
+<li><strong>归一化熵</strong>（normalized entropy）：见下一页详解。</li>
+</ul>
+<hr>
+<h3 id="slide-19-寻找最优词表规模与归一化熵的权衡">Slide 19 · 寻找最优词表：规模与归一化熵的权衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-19.jpg" alt="Slide 19：寻找最优词表 规模与归一化熵的权衡" loading="lazy" /><figcaption>Slide 19：寻找最优词表 规模与归一化熵的权衡</figcaption></figure>
+<p><strong>寻找最优词表</strong>（Find Optimal Vocabulary）</p>
+<p>子词层面存在大量可能的候选词表（Numerous possible vocabularies at the sub-word level）。页面对比了三种不同规模的候选词表：</p>
+<ul>
+<li><strong>1k 词元词表</strong>（Vocab 1k tokens）：下方标注笑脸与 <strong>Size</strong>，表示它在<strong>词表规模与参数开销</strong>维度最优。</li>
+<li><strong>10k 词元词表</strong>（Vocab 10k tokens）：介于两者之间的折中规模。</li>
+<li><strong>30k 词元词表</strong>（Vocab 30k tokens）：上方标注笑脸与 <strong>Normalized Entropy</strong>，表示它在<strong>归一化熵</strong>（压缩与低歧义性）维度更优。</li>
+</ul>
+<p>核心问题：</p>
+<ul>
+<li>哪一个词表能带来更好的自然语言生成（NLG）与机器翻译（MT）性能？</li>
+<li>传统方法（<strong>BPE-Search</strong>）必须对不同候选词表反复执行完整的模型训练与测试，计算代价极高。</li>
+</ul>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021a.</p>
+</blockquote>
+<hr>
+<h3 id="slide-20-volt利用归一化熵学习词表">Slide 20 · VOLT：利用归一化熵学习词表</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-20.jpg" alt="Slide 20：VOLT 利用归一化熵学习词表" loading="lazy" /><figcaption>Slide 20：VOLT 利用归一化熵学习词表</figcaption></figure>
+<p><strong>VOLT：利用熵学习词表</strong>（VOLT: Using entropy to learn vocabulary）</p>
+<ul>
+<li><strong>归一化熵</strong>（Normalized Entropy）定义为：</li>
+</ul>
+<p>\[\mathcal{H}(v) = -\frac{1}{l_v} \sum_{i \in v} P(i) \log P(i)\]</p>
+<ul>
+<li>
+<p>其中 $P(i)$ 表示词元 $i$ 在语料中的出现概率（token prob.）；</p>
+</li>
+<li>
+<p>$l_v$ 表示词表 $v$ 中所有词元的平均字符长度（average number of chars for $v$'s all tokens）。</p>
+</li>
+<li>
+<p><strong>物理含义</strong>：衡量<strong>每字符语义信息量</strong>（semantic-information-per-char）。</p>
+<ul>
+<li>数值越小越理想：歧义性更低，模型更容易生成（Smaller is favorable. Less ambiguity and easy to generate）。</li>
+</ul>
+</li>
+</ul>
+<p>页面下方以同一份文本的两种分词统计对比说明（右侧词表旁标注笑脸表示更优）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方案 A：字符级词表（$\mathcal{H}(v) = 1.37$）</th>
+<th style="text-align:left">频次（count）</th>
+<th style="text-align:left">方案 B：合并子词词表（$\mathcal{H}(v) = 0.14$）</th>
+<th style="text-align:left">频次（count）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>a</code></td>
+<td style="text-align:left">200</td>
+<td style="text-align:left"><code>a</code></td>
+<td style="text-align:left">100</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>e</code></td>
+<td style="text-align:left">90</td>
+<td style="text-align:left"><code>aes</code></td>
+<td style="text-align:left">90</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>c</code></td>
+<td style="text-align:left">30</td>
+<td style="text-align:left"><code>cat</code></td>
+<td style="text-align:left">30</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>t</code></td>
+<td style="text-align:left">30</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>s</code></td>
+<td style="text-align:left">90</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>对比可见，将高频共现字符组合为子词 <code>aes</code> 和 <code>cat</code> 后，词元平均长度 $l_v$ 增大且分布更集中，归一化熵从 $1.37$ 大幅降至 $0.14$。</p>
+<hr>
+<h3 id="slide-21-muv新增词元的信息边际效用">Slide 21 · MUV：新增词元的信息边际效用</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-21.jpg" alt="Slide 21：MUV 新增词元的信息边际效用" loading="lazy" /><figcaption>Slide 21：MUV 新增词元的信息边际效用</figcaption></figure>
+<p><strong>MUV：增加词元的信息效用</strong>（MUV: Utility of Information for Adding Tokens）</p>
+<p>借鉴经济学中的边际效用概念，VOLT 将词表优化建模为收益与成本的权衡：</p>
+<ul>
+<li><strong>价值</strong>（Value）：归一化熵（Normalized Entropy，图中以钻石图标表示）。</li>
+<li><strong>成本</strong>（Cost）：词表规模（Size，图中以钱袋图标表示）。</li>
+<li><strong>词表信息边际效用</strong>（Marginal Utility of information for Vocabulary, MUV）：</li>
+</ul>
+<p>\[M_{v_k \to v_{k+m}} = -\frac{H(v_k) - H(v_{k+m})}{m}\]</p>
+<ul>
+<li>本质上是归一化熵关于词表规模的<strong>负梯度</strong>（Negative gradients of normalized entropy to size，注：按公式符号约定衡量扩大词表带来熵下降的速率）。</li>
+<li>直观含义：衡量每新增一个词元所带来的信息收益（How much value each token brings）。</li>
+</ul>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Lei Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021a.</p>
+</blockquote>
+<hr>
+<h3 id="slide-22-muv-是机器翻译性能的良好指示器">Slide 22 · MUV 是机器翻译性能的良好指示器</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-22.jpg" alt="Slide 22：MUV 是机器翻译性能的良好指示器" loading="lazy" /><figcaption>Slide 22：MUV 是机器翻译性能的良好指示器</figcaption></figure>
+<p><strong>MUV 是衡量机器翻译性能的优良指示器</strong>（MUV is good indicator for MT performance）</p>
+<ul>
+<li><strong>MUV 曲线上的性价比最优点</strong>（Cost-effective point in MUV curve）：
+<ul>
+<li>最大 MUV 对应的词表规模往往取得最高的 BLEU 分数（maximum MUV $\Rightarrow$ best BLEU）。</li>
+</ul>
+</li>
+</ul>
+<p>页面下方以世界语（Eo）机器翻译数据集的两幅关联曲线图进行实证：</p>
+<ul>
+<li><strong>左图</strong>（Entropy 与 BLEU 随词表规模 Size 的变化）：
+<ul>
+<li>横轴为词表规模（约 $3000$ 至 $9000$），左纵轴为归一化熵 Entropy（红色三角实线，随词表增大从约 $3.95$ 单调下降至 $3.63$），右纵轴为翻译指标 BLEU（蓝色圆点实线，呈先升后降的倒 U 形，在词表规模约 $5000$ 处达到最高点约 $29.6$，并在 $7500$ 之后急剧跌至 $27.2$）。</li>
+<li>图中在规模约 $5000$ 的熵曲线位置标有红色五角星，在对应的 BLEU 峰值处标有红圈。</li>
+</ul>
+</li>
+<li><strong>右图</strong>（MUV 随词表规模 Vocabulary 的变化）：
+<ul>
+<li>横轴为词表规模，纵轴为 MUV（量级 $10^{-5}$，绿色三角虚线）。MUV 从规模约 $3200$ 时的 $1.4 \times 10^{-5}$ 快速上升，在约 $5000$–$5700$ 区间达到全局最大值约 $5.5 \times 10^{-5}$（红圈标出），随后回落。</li>
+<li>一条灰色虚线箭头直接连接右图 MUV 最高点与左图 BLEU 最高点，直观印证了 <strong>MUV 极大值点与最优翻译质量高度重合</strong>。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Lei Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021a.</p>
+</blockquote>
+<hr>
+<h3 id="slide-23-muv-与-bleu-的跨任务相关性验证">Slide 23 · MUV 与 BLEU 的跨任务相关性验证</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-23.jpg" alt="Slide 23：MUV 与 BLEU 的跨任务相关性验证" loading="lazy" /><figcaption>Slide 23：MUV 与 BLEU 的跨任务相关性验证</figcaption></figure>
+<p><strong>MUV 指示机器翻译性能</strong>（MUV Indicates MT Performance）</p>
+<ul>
+<li>在多达三分之二的翻译任务中，MUV 与 BLEU 之间存在显著正相关（MUV and BLEU are correlated on two-thirds of tasks）。</li>
+<li>MUV 是一种无需反复训练模型即可快速筛选词表的<strong>良好粗粒度评估指标</strong>（A good coarse-grained evaluation metric）。</li>
+</ul>
+<p>页面两幅实验图进一步支撑该结论：</p>
+<ul>
+<li><strong>左图</strong>（跨任务 Spearman 相关性直方图与核密度曲线）：横轴为 Spearman 相关系数（从 $-0.75$ 到 $1.00$），纵轴为任务计数（Count，$0$ 到 $12$）。分布明显向右偏斜，绝大多数任务落在正相关区间，其中 $[0.75, 1.00]$ 区间任务数最高（达 12 个）。</li>
+<li><strong>右图</strong>（MUV 与 BLEU 叠加对比曲线）：在同一横轴（Vocabulary 规模 $4000$–$8000$）下直接叠绘 MUV（绿色虚线，左轴 $10^{-5}$ 量级）与 BLEU（蓝色虚线，右轴 $27.5$–$29.5$），可见两条曲线的上升、峰值平台与下降趋势高度同步。</li>
+</ul>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Lei Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021a.</p>
+</blockquote>
+<hr>
+<h3 id="slide-24-volt通过最优传输构建词表">Slide 24 · VOLT：通过最优传输构建词表</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-24.jpg" alt="Slide 24：VOLT 通过最优传输构建词表" loading="lazy" /><figcaption>Slide 24：VOLT 通过最优传输构建词表</figcaption></figure>
+<p><strong>VOLT：通过传输过程构建词表</strong>（VOLT: Vocabulary Building via Transportation）</p>
+<p>页面上方流程图完整呈现了将语料字符分布“传输”到子词词表分布的建模思想：</p>
+<ol>
+<li><strong>语料到字符词表</strong>（Corpus $\to$ Char Vocab）：统计原始语料中各字符频次 $\#\text{chr}$，例如 <code>a: 200</code>、<code>b: 100</code>、<code>c: 100</code>。</li>
+<li><strong>枚举可行组合构成传输矩阵</strong>（Enumerating possible compositions $\to$ Transport Matrices）：列维度为所有候选词元（all candidate tokens，例如 100k 规模，图中示意为 <code>a, b, c, ab, bc, ac, abc, ...</code>），行维度为字符集 <code>{a, b, c}</code>。矩阵元素表示将某字符的出现次数分配给某个候选词元的传输量（例如图中将 <code>a</code> 的 200 次拆分为 160 次给 <code>a</code>、40 次给 <code>ac</code>；<code>b</code> 的 100 次全给 <code>b</code>；<code>c</code> 的 100 次拆分为 60 次给 <code>c</code>、40 次给 <code>ac</code>）。</li>
+<li><strong>求解最优组合得到目标词表</strong>（Finding the optimal composition $\to$ Token Vocab）：汇总每列得到的目标词元频次 $\#\text{tok}$ 为 <code>a: 160</code>、<code>b: 100</code>、<code>c: 60</code>、<code>ac: 40</code>。</li>
+</ol>
+<p>页面下方给出优化目标的转化：</p>
+<ul>
+<li>将字符出现频次传输至词元出现频次（Transport character occurrences to token occurrences）。</li>
+<li>最大化词表的 MUV：</li>
+</ul>
+<p>\[\max\; -\big(H(V_{t+1}) - H(V_t)\big)\]</p>
+<ul>
+<li>转为最大化其下界，从而归约为<strong>最优传输问题</strong>（Optimal Transport）：</li>
+</ul>
+<p>\[\max_t \big(\max H(V_t) - \max H(V_{t+1})\big)\]</p>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Lei Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021a.</p>
+</blockquote>
+<hr>
+<h3 id="slide-25-将-muv-优化归约为最优传输问题">Slide 25 · 将 MUV 优化归约为最优传输问题</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-25.jpg" alt="Slide 25：将 MUV 优化归约为最优传输问题" loading="lazy" /><figcaption>Slide 25：将 MUV 优化归约为最优传输问题</figcaption></figure>
+<p><strong>将 MUV 优化归约为最优传输</strong>（Reducing MUV Optimization to OT）</p>
+<ul>
+<li><strong>具有最大 MUV 的词表</strong>：
+<ul>
+<li>对应规模为 $t$ 的词表与更小规模（$< t$）词表之间<strong>每字符信息量</strong>（IPC, Information Per Character）的最大差值。</li>
+<li>原始优化目标：</li>
+</ul>
+</li>
+</ul>
+<p>\[\max\; -\big(H(V_{t+1}) - H(V_t)\big)\]</p>
+<ul>
+<li><strong>直接求解不可行</strong>（Intractable），因此转而最大化其下界（maximize lower-bound）：</li>
+</ul>
+<p>\[\max_t \big(\max H(V_t) - \max H(V_{t+1})\big)\]</p>
+<ul>
+<li><strong>关键归约</strong>：在给定规模下求解内层的最大化熵问题 $\max_v H(v)$ 等价于求解一个<strong>最优传输</strong>（Optimal Transport）问题。</li>
+</ul>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021.</p>
+</blockquote>
+<hr>
+<h3 id="slide-26-volt-求解最优词表的熵正则化最优传输建模">Slide 26 · VOLT 求解最优词表的熵正则化最优传输建模</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-26.jpg" alt="Slide 26：VOLT 求解最优词表的熵正则化最优传输建模" loading="lazy" /><figcaption>Slide 26：VOLT 求解最优词表的熵正则化最优传输建模</figcaption></figure>
+<p><strong>VOLT：求解最优词表</strong>（VOLT: Finding the Optimal Vocabulary）</p>
+<ul>
+<li><strong>熵正则化最优传输</strong>（Entropy-regularized Optimal Transport）形式化问题如下：</li>
+</ul>
+<p>\[\min_{P \in \mathbb{R}^{m \times n}} \langle D, P \rangle - H(P)\]</p>
+<p>约束条件（subject to）：</p>
+<p>\[\forall i \in \mathrm{Char},\quad \sum_{j \in V_n} P_{i,j} = \hat{P}(i)\]</p>
+<p>\[\forall j \in V_n,\quad \left| \sum_{i \in \mathrm{Char}} P_{i,j} - \hat{P}(j) \right| = \epsilon\]</p>
+<ul>
+<li><strong>求解算法</strong>：采用 <strong>Sinkhorn 算法</strong>（Sinkhorn's algorithm，源自 Sinkhorn 1967）高效迭代求解上述熵正则化最优传输矩阵 $P$。</li>
+</ul>
+<p>右侧图示具体给出了传输矩阵 $P$ 与代价矩阵 $D$ 的构造（行表示字符 <code>Char</code> $\{a, b, c\}$，列表示候选词元 <code>Tok</code> $\{a, ab, bc\}$）：</p>
+<ul>
+<li><strong>传输矩阵</strong> $P$：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Char \ Tok</th>
+<th style="text-align:left"><code>a</code></th>
+<th style="text-align:left"><code>ab</code></th>
+<th style="text-align:left"><code>bc</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>a</code></td>
+<td style="text-align:left">$P_{a,a}$</td>
+<td style="text-align:left">$P_{a,ab}$</td>
+<td style="text-align:left">$P_{a,bc}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>b</code></td>
+<td style="text-align:left">$P_{b,a}$</td>
+<td style="text-align:left">$P_{b,ab}$</td>
+<td style="text-align:left">$P_{b,bc}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>c</code></td>
+<td style="text-align:left">$P_{c,a}$</td>
+<td style="text-align:left">$P_{c,ab}$</td>
+<td style="text-align:left">$P_{c,bc}$</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>代价矩阵</strong> $D$（当字符 $i$ 不属于词元 $j$ 时，传输代价设为 $\infty$ 以禁止非法传输；当字符 $i$ 属于长度为 $L$ 的词元 $j$ 时，代价与 $\ln L$ 相关）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Char \ Tok</th>
+<th style="text-align:left"><code>a</code></th>
+<th style="text-align:left"><code>ab</code></th>
+<th style="text-align:left"><code>bc</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>a</code></td>
+<td style="text-align:left">$0$</td>
+<td style="text-align:left">$\ln 2$</td>
+<td style="text-align:left">$\infty$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>b</code></td>
+<td style="text-align:left">$\infty$</td>
+<td style="text-align:left">$\ln 2$</td>
+<td style="text-align:left">$\ln 2$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>c</code></td>
+<td style="text-align:left">$\infty$</td>
+<td style="text-align:left">$\infty$</td>
+<td style="text-align:left">$\ln 2$</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>参考文献：Xu, Zhou, Gan, Zheng, Lei Li. <em>Vocabulary Learning via Optimal Transport for Neural Machine Translation</em>. ACL 2021a.</p>
+</blockquote>
+<hr>
+<h3 id="slide-27-基于-volt-词表的编码与解码流程">Slide 27 · 基于 VOLT 词表的编码与解码流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-27.jpg" alt="Slide 27：基于 VOLT 词表的编码与解码流程" loading="lazy" /><figcaption>Slide 27：基于 VOLT 词表的编码与解码流程</figcaption></figure>
+<p><strong>VOLT 的编码与解码</strong>（Encoding and Decoding with VOLT）</p>
+<ul>
+<li>VOLT 使用与 BPE 类似的<strong>贪心策略</strong>，基于构建好的子词词表对文本进行编码。</li>
+<li>词表中完整包含所有基础字符（basic characters）：
+<ul>
+<li>编码文本时，首先将句子切分为字符级词元序列；</li>
+<li>随后，只要两个相邻词元合并后的结果存在于 OT 求解得到的词表中，就将它们合并为一个词元；</li>
+<li>重复该合并过程，直到没有任何相邻词元可以继续合并为止；</li>
+<li>词表外的词元会自动拆分为更小的词元（直至回退到基础字符），从而避免 OOV。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="四llm-分词的工程实践考量">四、LLM 分词的工程实践考量</h2>
+<h3 id="slide-28-本讲议程三llm-分词的工程实践">Slide 28 · 本讲议程（三）：LLM 分词的工程实践</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-28.jpg" alt="Slide 28：本讲议程 LLM 分词的工程实践" loading="lazy" /><figcaption>Slide 28：本讲议程 LLM 分词的工程实践</figcaption></figure>
+<p>本讲进入第三部分（红色箭头指向当前议题）：</p>
+<ul>
+<li>Subword tokenization: Byte-Pair-Encoding（Code walk through）</li>
+<li>Information-theoretic vocabulary (VOLT)</li>
+<li>$\Rightarrow$ <strong>大语言模型分词的工程实践考量</strong>（Practical Considerations in LLM Tokenization）</li>
+<li>Vocabulary sharing and impact on multilingual performance</li>
+<li>Tokenizer-free model (BLT)</li>
+</ul>
+<hr>
+<h3 id="slide-29-大语言模型分词的五大实践议题">Slide 29 · 大语言模型分词的五大实践议题</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-29.jpg" alt="Slide 29：大语言模型分词的五大实践议题" loading="lazy" /><figcaption>Slide 29：大语言模型分词的五大实践议题</figcaption></figure>
+<p><strong>LLM 中的工程实践考量</strong>（Practical Consideration in LLMs）</p>
+<p>构建现代大语言模型分词系统时，需要系统性地权衡以下五个工程维度：</p>
+<ul>
+<li><strong>数据去重</strong>（deduplication）</li>
+<li><strong>SentencePiece 与现代子词分词工具</strong>（sentencepiece）</li>
+<li><strong>编程语言代码处理</strong>（Code / programming languages）</li>
+<li><strong>数字与数学表达处理</strong>（Numbers）</li>
+<li><strong>多语言支持</strong>（multilingual）</li>
+</ul>
+<hr>
+<h3 id="slide-30-预训练语料去重与过滤以-llama-3-为例">Slide 30 · 预训练语料去重与过滤（以 LLaMA 3 为例）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-30.jpg" alt="Slide 30：预训练语料去重与过滤" loading="lazy" /><figcaption>Slide 30：预训练语料去重与过滤</figcaption></figure>
+<p><strong>语料去重与过滤</strong>（Corpus Deduplication and Filtering）</p>
+<p>分词器词表分布与预训练数据质量高度耦合，以 LLaMA 3 的语料预处理管线为例：</p>
+<ul>
+<li><strong>LLaMA 3 的三级去重策略</strong>：
+<ul>
+<li><strong>URL 级去重</strong>（url level dedup）；</li>
+<li><strong>文档级去重</strong>：使用 MinHash 算法检测并移除近似重复文档（document level dedup using minHash）；</li>
+<li><strong>行级去重</strong>：每 3000 万（30M）篇文档计算一次 64 位 SHA-1 哈希值，用于清除网页模板样板文本（boilerplate），例如导航菜单、Cookie 警告横幅、联系信息等。</li>
+</ul>
+</li>
+<li><strong>质量过滤</strong>（Filter）：
+<ul>
+<li>过滤单行内出现大量 n-gram 重复的文本；</li>
+<li>基于敏感词/脏话计数（“dirty word” counting）进行过滤；</li>
+<li>过滤词元分布与整体语料分布的 KL 散度（KL divergence）过大的异常文档。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-31-现代子词分词方法bbpewordpiece-与-sentencepiece">Slide 31 · 现代子词分词方法：BBPE、WordPiece 与 SentencePiece</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-31.jpg" alt="Slide 31：现代子词分词方法 BBPE、WordPiece 与 SentencePiece" loading="lazy" /><figcaption>Slide 31：现代子词分词方法 BBPE、WordPiece 与 SentencePiece</figcaption></figure>
+<p><strong>现代子词分词</strong>（Modern Subword Tokenization）</p>
+<p>主流大语言模型广泛采用以下三类改进子词分词方案：</p>
+<ul>
+<li><strong>BBPE</strong>（字节级 BPE，Byte-level BPE）：面向所有语言通用（universal for all languages）
+<ul>
+<li>将任意语言的文本统一视为 Unicode 字节（UTF-8 字节）序列，彻底消除未知字符问题。</li>
+</ul>
+</li>
+<li><strong>WordPiece</strong>：
+<ul>
+<li>与 BPE 类似，但合并准则不是选取频次最高的相邻词元对，而是在能够最大化条件概率 $p(b \mid a)$（实质上衡量互信息增益）时合并词元 $a$ 与 $b$。</li>
+</ul>
+</li>
+<li><strong>SentencePiece</strong>：
+<ul>
+<li>以统一且无损的方式处理空格和标点符号；</li>
+<li>直接在原始句子上操作，将普通空格 <code>' '</code> 替换为特殊元符号 <code>▁</code>（Unicode 编码 <code>U+2581</code>）；</li>
+<li>随后拆分为字符并执行 BPE（或 Unigram）算法，从而保证编码与解码完全可逆且语言无关。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：Kudo and Richardson, <em>SentencePiece</em>, 2018.</p>
+</blockquote>
+<hr>
+<h3 id="slide-32-代码处理基于正则表达式的预分词">Slide 32 · 代码处理：基于正则表达式的预分词</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-32.jpg" alt="Slide 32：代码处理 基于正则表达式的预分词" loading="lazy" /><figcaption>Slide 32：代码处理 基于正则表达式的预分词</figcaption></figure>
+<p><strong>处理代码：预分词</strong>（Handling Code: Pre-tokenization）</p>
+<p>在执行 BPE 合并之前，现代分词器会先用<strong>正则表达式</strong>（regular expression）对输入序列进行预切分（Using regular expression to split the sequences），以控制跨字符类别的合并边界。</p>
+<p>页面展示了 <strong>GPT-4</strong> 使用的分段正则表达式及其各分支的语义标注：</p>
+<pre><code class="hljs">(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+</code></pre>
+<p>图中自左向右以不同颜色标出了 7 个正则分支的职责：</p>
+<ol>
+<li><code>(?i:'s|'t|'re|'ve|'m|'ll|'d)</code>：<strong>英语缩略词后缀</strong>（English contractions），不区分大小写。</li>
+<li><code>[^\r\n\p{L}\p{N}]?\p{L}+</code>：<strong>单词及带单前缀符号的标识符</strong>（Words）——允许字母序列前附带至多一个非换行/非字母/非数字字符。</li>
+<li><code>\p{N}{1,3}</code>：<strong>数字块</strong>（Digits），强制按 1 至 3 位数字切分，避免长数字碎片化或无限膨胀。</li>
+<li><code> ?[^\s\p{L}\p{N}]+[\r\n]*</code>：<strong>非字母数字字符</strong>（Non-alphanumeric），如标点符号与运算符序列（可带可选前导空格与尾随换行）。</li>
+<li><code>\s*[\r\n]+</code>：<strong>换行符</strong>（Line breaks）。</li>
+<li><code>\s+(?!\S)</code>：<strong>尾随空白符</strong>（Trailing whitespace），常用于保留代码缩进结构。</li>
+<li><code>\s+</code>：<strong>普通空白符</strong>（whitespace）。</li>
+</ol>
+<ul>
+<li><strong>代码场景示例</strong>：由于第 2 分支允许单个前导非字母字符与后续字母一起进入预分词块，像 Python 中的方法调用 <code>.append</code> 可以整体合并为<strong>单个词元</strong>（<code>.append =&gt; a single token</code>），大幅提升代码压缩效率。</li>
+</ul>
+<blockquote>
+<p>参考文献：Dagan et al. <em>Getting the most out of your tokenizer for pre-training and domain adaptation</em>. ICML 2024.</p>
+</blockquote>
+<hr>
+<h3 id="slide-33-数值处理以-xval-赋能-llm-数学与科学计算">Slide 33 · 数值处理：以 xVal 赋能 LLM 数学与科学计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-33.jpg" alt="Slide 33：数值处理 以 xVal 赋能 LLM 数学与科学计算" loading="lazy" /><figcaption>Slide 33：数值处理 以 xVal 赋能 LLM 数学与科学计算</figcaption></figure>
+<p><strong>处理数字：赋予大语言模型数学计算能力</strong>（Handling numbers: Enable math in LLM）</p>
+<p>常规子词分词会将浮点数切碎为多个离散符号，丢失数值的连续几何结构。页面展示了 <strong>xVal</strong>（连续数值分词方案）的编码与解码完整架构：</p>
+<ul>
+<li>
+<p><strong>左侧：编码流程</strong>（Encoding）</p>
+<ul>
+<li>以科学文本 <code>5 trials at pH 7.4</code> 为例：</li>
+<li>将输入拆分为并行的文本流 $x_{\text{text}}$ 与数值流 $x_{\text{num}}$：
+<ul>
+<li>$x_{\text{text}} = [\text{[NUM]},\; \text{trials},\; \text{at},\; \text{pH},\; \text{[NUM]}]$</li>
+<li>$x_{\text{num}} = [5,\; -,\; -,\; -,\; 7.4]$</li>
+</ul>
+</li>
+<li>查表映射为离散词元 ID 序列：<code>token = [[1], [320], [5], [9720], [1]]</code>（其中 <code>[NUM]</code> 对应的固定 ID 为 <code>1</code>）。</li>
+<li>构造最终输入嵌入 $h_{\text{emb}}$：普通文本词元直接使用其标准嵌入向量；而数值位置的 <code>[NUM]</code> 嵌入向量则会与对应的连续实数值（<code>5.0</code> 与 <code>7.4</code>）做<strong>标量逐元素相乘</strong>（$\odot$），从而将连续数值大小直接编码进向量幅值中。</li>
+<li><strong>与传统文本数字编码的对比</strong>（Comparison to text-based encoding，图中底部灰框）：
+<ul>
+<li>传统方案将 <code>5</code> 和 <code>7.4</code> 展开为科学计数法字符序列：$x_{\text{text}} = [\text{+}, \text{500}, \text{e-2}, \text{trials}, \text{at}, \text{pH}, \text{+}, \text{740}, \text{e-2}]$，对应 9 个离散词元 <code>[[82], [9283], [402], [320], [5], [9720], [82], [9523], [402]]</code>，序列显著拉长且破坏了数值连续性。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>右侧：解码流程</strong>（Decoding）</p>
+<ul>
+<li>经过 $N$ 层 <code>Transformer Block</code> 后，隐藏状态并行送入两个输出头：
+<ul>
+<li><strong>词元预测头</strong>（Token Head）：输出词表 Logits，负责预测常规词元（如 <code>at</code>）或特殊占位符 <code>[NUM]</code>；</li>
+<li><strong>数值回归头</strong>（Number Head）：直接回归连续实数（如图中预测出 <code>7.5</code>）。</li>
+</ul>
+</li>
+<li>当 Token Head 选中 <code>[NUM]</code> 时，图中开关（switch）闭合，将 Number Head 输出的连续数值 <code>7.5</code> 填入输出序列，生成 <code>5 trials at pH 7.4 to 7.5</code>。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：<em>xVal: A Continuous Numerical Tokenization for Scientific Language Models</em>. Golkar et al., 2023.</p>
+</blockquote>
+<hr>
+<h3 id="slide-34-llama-3-的多语言词表扩容">Slide 34 · LLaMA 3 的多语言词表扩容</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-34.jpg" alt="Slide 34：LLaMA 3 的多语言词表扩容" loading="lazy" /><figcaption>Slide 34：LLaMA 3 的多语言词表扩容</figcaption></figure>
+<p><strong>LLaMA 3 的多语言词表</strong>（LLaMA3's multilingual vocabulary）</p>
+<ul>
+<li><strong>词表规模演进</strong>：从 LLaMA 2 的 <strong>32k</strong> 词元大幅扩展至 LLaMA 3.1 的 <strong>128k</strong> 词元（<code>32k (LLaMA 2) -&gt; 128k tokens (LLaMA 3.1)</code>）：
+<ul>
+<li>其中 <strong>100k</strong> 词元源自 OpenAI 的 <code>tiktoken</code> 词表（从原 200k 词表中选取）；</li>
+<li>额外 <strong>28k</strong> 词元专门分配给多语言支持（allocated to multilingual）。</li>
+</ul>
+</li>
+</ul>
+<p>页面下方两幅柱状图对比了 LLaMA 2（左图 <code>llama2-vocab</code>）与 LLaMA 3（右图 <code>llama3-vocab</code>）词表中按语言划分的子词数量分布（纵轴为 Total Subwords，横轴按语种从高到低排列）：</p>
+<ul>
+<li><strong>左图</strong>（LLaMA 2）：纵轴上限为 4000，英语（<code>en</code>）独占约 3800 个子词，法语（<code>fr</code>）、德语（<code>de</code>）紧随其后；而位于长尾的非拉丁语系语言（如简体中文 <code>zh-cn</code>、日语 <code>ja</code>、阿拉伯语 <code>ar</code>、印地语 <code>hi</code>、泰语 <code>th</code>、泰卢固语 <code>te</code> 等）几乎跌落至接近零的水平。</li>
+<li><strong>右图</strong>（LLaMA 3）：纵轴上限扩大近 5 倍至约 18500，英语子词增至约 18500 个，法、德等欧洲语言提升至 5000–6500 个，同时原先几乎为零的中、日、阿、印、泰等多种非拉丁语言也获得了数千级子词配额，显著缓解了长尾语言的过度切分问题。</li>
+</ul>
+<blockquote>
+<p>图表来源：<a href="https://www.icodeformybhasa.com/p/exploring-multilingual-aspects-and">Exploring Multilingual Aspects and Tokenization</a></p>
+</blockquote>
+<hr>
+<h3 id="slide-35-多语言词表的构建策略">Slide 35 · 多语言词表的构建策略</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-35.jpg" alt="Slide 35：多语言词表的构建策略" loading="lazy" /><figcaption>Slide 35：多语言词表的构建策略</figcaption></figure>
+<p><strong>如何构建多语言词表</strong>（How to construct multilingual vocabulary?）</p>
+<p>实践中构建多语言共享词表主要有三种代表性策略：</p>
+<ol>
+<li><strong>联合语料直接训练 BPE</strong>：将多种语言的文档按比例混合（例如 LLaMA 3 涵盖 176 种语言，非英语多语言数据约占总文本的 8%），随后在合并后的联合语料上运行 BPE。</li>
+<li><strong>分语言等量获取后合并</strong>：为每种语言分别训练并提取相同数量的 BPE 词元，再将各语言词表取并集合并。</li>
+<li><strong>基于平均对数概率均衡容量分配</strong>：通过平衡各语言的平均对数概率（average log probability, ALP）来按需分配每种语言的词表容量，避免资源丰富的语言过度挤占低资源语言空间。</li>
+</ol>
+<blockquote>
+<p>参考文献：</p>
+<ul>
+<li>Zheng et al. <em>Allocating large vocabulary capacity for crosslingual language model pre-training</em>. EMNLP 2021.</li>
+<li>Liang et al. <em>XLM-V: Overcoming the Vocabulary Bottleneck in Multilingual Masked Language Models</em>. EMNLP 2023.</li>
+</ul>
+</blockquote>
+<hr>
+<h3 id="slide-36-在线分词演示工具">Slide 36 · 在线分词演示工具</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-36.jpg" alt="Slide 36：在线分词演示工具" loading="lazy" /><figcaption>Slide 36：在线分词演示工具</figcaption></figure>
+<p><strong>课堂演示工具</strong>（Demo）</p>
+<p>本页提供两个交互式在线分词器可视化演示网站，用于直观对比 LLaMA 与 GPT 系列分词器在不同语言、数字及代码上的切分结果：</p>
+<ul>
+<li>LLaMA 分词器交互演示：<a href="https://belladoreai.github.io/llama-tokenizer-js/example-demo/build/">https://belladoreai.github.io/llama-tokenizer-js/example-demo/build/</a></li>
+<li>GPT 免费在线分词器：<a href="https://koala.sh/tools/free-gpt-tokenizer">https://koala.sh/tools/free-gpt-tokenizer</a></li>
+</ul>
+<hr>
+<h2 id="五词表共享与多语言性能影响">五、词表共享与多语言性能影响</h2>
+<h3 id="slide-37-本讲议程四词表共享与多语言性能">Slide 37 · 本讲议程（四）：词表共享与多语言性能</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-37.jpg" alt="Slide 37：本讲议程 词表共享与多语言性能" loading="lazy" /><figcaption>Slide 37：本讲议程 词表共享与多语言性能</figcaption></figure>
+<p>本讲进入第四部分（红色箭头指向当前议题）：</p>
+<ul>
+<li>Subword tokenization: Byte-Pair-Encoding（Code walk through）</li>
+<li>Information-theoretic vocabulary (VOLT)</li>
+<li>Practical Considerations in LLM</li>
+<li>$\Rightarrow$ <strong>词表共享及其对多语言性能的影响</strong>（Vocabulary sharing and impact on multilingual performance）</li>
+<li>Tokenizer-free model (BLT)</li>
+</ul>
+<hr>
+<h3 id="slide-38-跨语言词表共享现象示例">Slide 38 · 跨语言词表共享现象示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-38.jpg" alt="Slide 38：跨语言词表共享现象示例" loading="lazy" /><figcaption>Slide 38：跨语言词表共享现象示例</figcaption></figure>
+<p><strong>词表共享</strong>（Vocabulary Sharing）</p>
+<p>同源或共享拉丁字母的欧洲语言在拼写上存在高度重叠，天然共享大量子词词元。页面以“电视”一词在八种语言中的拼写为例：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">语言</th>
+<th style="text-align:left">拼写形式</th>
+<th style="text-align:left">语言</th>
+<th style="text-align:left">拼写形式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>英语</strong>（English）</td>
+<td style="text-align:left"><code>television</code></td>
+<td style="text-align:left"><strong>西班牙语</strong>（Spanish）</td>
+<td style="text-align:left"><code>televisión</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>法语</strong>（French）</td>
+<td style="text-align:left"><code>television</code></td>
+<td style="text-align:left"><strong>意大利语</strong>（Italian）</td>
+<td style="text-align:left"><code>television</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>荷兰语</strong>（Dutch）</td>
+<td style="text-align:left"><code>televisie</code></td>
+<td style="text-align:left"><strong>葡萄牙语</strong>（Portuguese）</td>
+<td style="text-align:left"><code>televisão</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>瑞典语</strong>（Swedish）</td>
+<td style="text-align:left"><code>television</code></td>
+<td style="text-align:left"><strong>芬兰语</strong>（Finnish）</td>
+<td style="text-align:left"><code>televisio</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-39-llm-词嵌入微调实验设置">Slide 39 · LLM 词嵌入微调实验设置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-39.jpg" alt="Slide 39：LLM 词嵌入微调实验设置" loading="lazy" /><figcaption>Slide 39：LLM 词嵌入微调实验设置</figcaption></figure>
+<p><strong>大语言模型的嵌入微调实验</strong>（Embedding Finetuning for LLM）</p>
+<p>为探究词表共享如何影响大语言模型的多语言迁移能力，实验设计如下：</p>
+<ul>
+<li>使用 1 万（10k）条双语平行语料构建小型指令微调数据集（instruction-finetuning dataset）。</li>
+<li>在该数据集上微调 <strong>LLaMA-7B</strong> 模型。</li>
+<li>分别评估微调后的两类翻译性能：
+<ul>
+<li><strong>有监督双语方向</strong>（bilingual）：训练数据直接覆盖的目标翻译方向；</li>
+<li><strong>其余所有方向</strong>（multilingual）：未在本次微调数据中出现的其他跨语言翻译方向。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：<em>How Vocabulary Sharing Facilitates Multilingualism in LLaMA?</em> Yuan et al., ACL 2024.</p>
+</blockquote>
+<hr>
+<h3 id="slide-40-嵌入微调对双语与多语言翻译的四象限影响">Slide 40 · 嵌入微调对双语与多语言翻译的四象限影响</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-40.jpg" alt="Slide 40：嵌入微调对双语与多语言翻译的四象限影响" loading="lazy" /><figcaption>Slide 40：嵌入微调对双语与多语言翻译的四象限影响</figcaption></figure>
+<p><strong>嵌入微调是否同时提升双语与多语言翻译性能</strong>（Does embedding FT promote bilingual &amp; multilingual translation performance?）</p>
+<p>实验结果按微调前后<strong>双语方向</strong>与<strong>多语言方向</strong>的性能涨跌划分为四个象限（表中高亮标出了反直觉的“利他象限”）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">象限（Quadrant）</th>
+<th style="text-align:center">双语性能（Bilingual）</th>
+<th style="text-align:center">多语言性能（Multilingual）</th>
+<th style="text-align:left">代表语言（Case Languages）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>互惠象限</strong>（Reciprocal）</td>
+<td style="text-align:center">$\uparrow$</td>
+<td style="text-align:center">$\uparrow$</td>
+<td style="text-align:left"><code>cs</code>（捷克语）、<code>da</code>（丹麦语）、<code>fr</code>（法语）、<code>de</code>（德语）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>利他象限</strong>（Altruistic，原表黄色高亮）</td>
+<td style="text-align:center">$\downarrow$</td>
+<td style="text-align:center">$\uparrow$</td>
+<td style="text-align:left"><code>ar</code>（阿拉伯语）、<code>vi</code>（越南语）、<code>zh</code>（中文）、<code>ko</code>（韩语）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>停滞象限</strong>（Stagnant）</td>
+<td style="text-align:center">$\downarrow$</td>
+<td style="text-align:center">$\downarrow$</td>
+<td style="text-align:left"><code>km</code>（高棉语，原表写作 <code>Km</code>）、<code>lo</code>（老挝语）、<code>gu</code>（古吉拉特语）、<code>te</code>（泰卢固语）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>利己象限</strong>（Selfish）</td>
+<td style="text-align:center">$\uparrow$</td>
+<td style="text-align:center">$\downarrow$</td>
+<td style="text-align:left"><code>hi</code>（印地语）</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>参考文献：<em>How Vocabulary Sharing Facilitates Multilingualism in LLaMA?</em> Yuan et al., ACL 2024.</p>
+</blockquote>
+<hr>
+<h3 id="slide-41-双语微调象限分布散点图与核心发现">Slide 41 · 双语微调象限分布散点图与核心发现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-41.jpg" alt="Slide 41：双语微调象限分布散点图与核心发现" loading="lazy" /><figcaption>Slide 41：双语微调象限分布散点图与核心发现</figcaption></figure>
+<p><strong>在双语数据上微调并不总能给有监督方向带来收益</strong>（Fine-tuning on bilingual data does not always bring benefits to supervised direction!）</p>
+<p>右侧散点图以二维坐标直观展示了各语种在微调后的性能变化分布：</p>
+<ul>
+<li><strong>横轴</strong>：双语方向性能变化（Bilingual Performance，范围约 $-25$ 至 $+20$）。</li>
+<li><strong>纵轴</strong>：多语言方向性能变化（Multilingual Performance，范围约 $-2.0$ 至 $+2.7$）。</li>
+<li><strong>图例区分</strong>：深蓝色点表示<strong>印欧语系语言</strong>（Indo-European），浅橙色点表示<strong>非印欧语系语言</strong>（Non Indo-European）。</li>
+<li><strong>象限分布特征</strong>：
+<ul>
+<li><strong>第一象限</strong>（Reciprocal Quadrant，右上）：绝大多数为印欧语系语言（蓝点集中），由于与英语共享大量拉丁子词，微调实现双语与多语言双赢。</li>
+<li><strong>第二象限</strong>（Altruistic Quadrant，左上）：聚集了 <code>ar</code>、<code>vi</code>、<code>zh</code>、<code>ko</code> 等非印欧语系语言（橙点为主），有监督方向自身反而轻微下降，但跨语言泛化（多语言性能）明显上升。</li>
+<li><strong>第三象限</strong>（Stagnant Quadrant，左下）：聚集了大量非印欧低资源语言（如高棉语、老挝语等），双语与多语言性能双双下滑。</li>
+<li><strong>第四象限</strong>（Selfish Quadrant，右下）：仅有极少数点（如印地语 <code>hi</code>），双语提升而多语言下降。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：<em>How Vocabulary Sharing Facilitates Multilingualism in LLaMA?</em> Yuan et al., ACL 2024.</p>
+</blockquote>
+<hr>
+<h3 id="slide-42-停滞象限的成因bbpe-过度切分与缩短策略">Slide 42 · 停滞象限的成因：BBPE 过度切分与缩短策略</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-42.jpg" alt="Slide 42：停滞象限的成因 BBPE 过度切分与缩短策略" loading="lazy" /><figcaption>Slide 42：停滞象限的成因 BBPE 过度切分与缩短策略</figcaption></figure>
+<p><strong>停滞象限——过度切分问题</strong>（Stagnant Quadrant – Over-tokenization）</p>
+<ul>
+<li><strong>根因分析</strong>：对于词表覆盖不足的语言，字节级 BPE（Byte-BPE / BBPE）会回退到原始 UTF-8 字节层，生成的字节级词元序列长度远超原始字符数。</li>
+<li><strong>典型示例</strong>：单个汉字 <strong>饕</strong> <code>[tāo]</code>（意为 gluttonous）在 LLaMA 分词器下被切分为三个字节级词元：<code>[227, 234, 260]</code>。</li>
+<li><strong>改进启示</strong>（Implication for improvement）：
+<ul>
+<li><strong>序列缩短</strong>（shortening）：由于同一 Unicode 区段的字符共享相同的 UTF-8 字节前缀（如 <code>227</code>），可以移除该公共前缀 <code>227</code>，在不破坏区分度的前提下直接缩短词元序列长度。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>参考文献：<em>How Vocabulary Sharing Facilitates Multilingualism in LLaMA?</em> Yuan et al., ACL 2024.</p>
+</blockquote>
+<hr>
+<h3 id="slide-43-停滞象限改进对比词表扩展与前缀缩短">Slide 43 · 停滞象限改进对比：词表扩展与前缀缩短</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-43.jpg" alt="Slide 43：停滞象限改进对比 词表扩展与前缀缩短" loading="lazy" /><figcaption>Slide 43：停滞象限改进对比 词表扩展与前缀缩短</figcaption></figure>
+<p><strong>停滞象限改进方案对比：扩展词表 vs. 序列缩短</strong>（Stagnant Quadrant: expanding vocab $\downarrow$ / shortening $\uparrow$）</p>
+<p>页面标题用向下的大拇指标注了<strong>词表扩展</strong>（expanding vocab）效果不佳，用向上的大拇指肯定了<strong>序列缩短</strong>（shortening）的有效性。</p>
+<p>柱状图对比了三种方法在四个停滞象限翻译方向（<code>en→km</code>、<code>en→lo</code>、<code>en→gu</code>、<code>en→te</code>）上的性能得分（纵轴 0–22）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">翻译方向</th>
+<th style="text-align:center">Full Tuning（橙柱）</th>
+<th style="text-align:center">Extend Vocab（蓝柱）</th>
+<th style="text-align:center">Shorten（紫柱）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>en→km</code>（英译高棉语）</td>
+<td style="text-align:center">~10.1</td>
+<td style="text-align:center">~11.8</td>
+<td style="text-align:center"><strong>~12.6</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>en→lo</code>（英译老挝语）</td>
+<td style="text-align:center">~7.1</td>
+<td style="text-align:center">~7.0</td>
+<td style="text-align:center"><strong>~9.2</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>en→gu</code>（英译古吉拉特语）</td>
+<td style="text-align:center">~10.0</td>
+<td style="text-align:center">~0.5（显著崩溃）</td>
+<td style="text-align:center"><strong>~11.3</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>en→te</code>（英译泰卢固语）</td>
+<td style="text-align:center">~17.3</td>
+<td style="text-align:center">~7.3（大幅下降）</td>
+<td style="text-align:center"><strong>~21.5</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>核心结论：在小规模微调数据下强行扩展词表（Extend Vocab）会引入大量未充分训练的新嵌入向量，在 <code>en→gu</code> 与 <code>en→te</code> 上反而导致性能暴跌；而直接去除公共字节前缀的 <strong>Shorten</strong> 策略无需新增词表参数即可稳定超越 Full Tuning 与 Extend Vocab，在全部四个方向上均取得最高分数。</p>
+<blockquote>
+<p>参考文献：<em>How Vocabulary Sharing Facilitates Multilingualism in LLaMA?</em> Yuan et al., ACL 2024.</p>
+</blockquote>
+<hr>
+<h2 id="六无分词器模型与课程总结">六、无分词器模型与课程总结</h2>
+<h3 id="slide-44-无分词器模型字节潜变量-transformerblt">Slide 44 · 无分词器模型：字节潜变量 Transformer（BLT）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-44.jpg" alt="Slide 44：无分词器模型 字节潜变量 Transformer BLT" loading="lazy" /><figcaption>Slide 44：无分词器模型 字节潜变量 Transformer BLT</figcaption></figure>
+<p><strong>无分词器模型——字节潜变量 Transformer</strong>（Tokenizer-free Model – Byte Latent Transformer, BLT）</p>
+<p>页面架构图自底向上展示了 BLT 彻底摒弃静态词表分词器、直接基于原始字节流进行动态分块（Patching）的五步推理流水线（输入字节流为 <code>&lt;s&gt; B e t t e r _ t h a n _ B P E</code>，输出下一字节预测为 <code>B e t t e r _ t h a n _ B P E !</code>）：</p>
+<ol>
+<li><strong>字节级小型 Transformer 编码字节流</strong>（1. Byte-Level Small Transformer Encodes Byte Stream）：
+<ul>
+<li>底部轻量级 <strong>Local Encoder</strong> 直接读取原始字节序列，并结合图中最底部的小型语言模型熵曲线（纵轴为预测熵 $H$，橙色虚线为阈值 $\theta$）动态定位高熵边界（即信息量突增处，作为新 Patch 的起点）。</li>
+</ul>
+</li>
+<li><strong>基于熵的跨注意力字节分组为 Patch</strong>（2. Entropy-Based Grouping of Bytes Into Patches via Cross-Attn）：
+<ul>
+<li>根据熵阈值 $\theta$ 将变长的连续字节（图中示意为 4 组变长字节块）通过交叉注意力（Cross-Attention）汇聚为紧凑的潜变量 Patch 向量序列。</li>
+</ul>
+</li>
+<li><strong>大型潜变量 Transformer 预测下一个 Patch</strong>（3. Large Latent Transformer Predicts Next Patch）：
+<ul>
+<li>主体计算量集中在大规模全局 <strong>Latent Transformer</strong> 上，它在压缩后的 Patch 级别执行自回归序列建模，动态将算力分配给高信息密度区域。</li>
+</ul>
+</li>
+<li><strong>通过跨注意力将 Patch 解包回字节序列</strong>（4. Unpatching to Byte Sequence via Cross-Attn）：
+<ul>
+<li>将 Latent Transformer 输出的 Patch 表示，结合来自 Local Encoder 左侧残差捷径传递的字节级隐藏状态，经由交叉注意力还原为逐字节表示。</li>
+</ul>
+</li>
+<li><strong>字节级小型 Transformer 执行下一字节预测</strong>（5. Small Byte-Level Transformer Makes Next-Byte Prediction）：
+<ul>
+<li>顶部轻量级 <strong>Local Decoder</strong> 基于还原后的字节表示逐字节解码生成最终文本。</li>
+</ul>
+</li>
+</ol>
+<blockquote>
+<p>参考文献：Pagnoni et al. <em>Byte Latent Transformer: Patches Scale Better Than Tokens</em>. 2024.</p>
+</blockquote>
+<hr>
+<h3 id="slide-45-本讲总结">Slide 45 · 本讲总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-45.jpg" alt="Slide 45：本讲总结" loading="lazy" /><figcaption>Slide 45：本讲总结</figcaption></figure>
+<p><strong>总结</strong>（Summary）</p>
+<ul>
+<li><strong>子词分词：字节对编码</strong>（BPE）：
+<ul>
+<li>迭代合并语料中出现频次最高的相邻词元对。</li>
+</ul>
+</li>
+<li><strong>基于信息论的词表学习</strong>（VOLT）：
+<ul>
+<li>通过求解熵约束最优传输问题自动寻找最优词表。</li>
+</ul>
+</li>
+<li><strong>基于正则表达式的预分词</strong>（Pre-tokenization through regex）：
+<ul>
+<li>规范代码、缩略词、空白与数字的切分边界。</li>
+</ul>
+</li>
+<li><strong>数值处理</strong>（Number treatment）：
+<ul>
+<li>通过专用数字切分或连续数值编码（如 xVal）支撑 LLM 的数学与科学推理能力。</li>
+</ul>
+</li>
+<li><strong>词表共享对多语言性能的影响</strong>：
+<ul>
+<li>理解四象限迁移行为，并掌握解决停滞象限（Stagnant Quadrant）语言过度切分问题的方法（如前缀缩短策略）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-46-随堂测验">Slide 46 · 随堂测验</h3>
+<figure class="book-figure"><img src="../assets/slides/lec06-tokenization/slide-46.jpg" alt="Slide 46：随堂测验" loading="lazy" /><figcaption>Slide 46：随堂测验</figcaption></figure>
+<p><strong>随堂测验</strong>（Quiz）</p>
+<p>本页为课堂现场测验环节提示页，用于即时检验本讲关于 BPE、VOLT、预分词与多语言词表共享的核心概念掌握情况。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec05-llm-architecture/"><span class="pager-dir">← 上一节 (L05)</span><span class="pager-title">L05 · LLM 架构与预训练</span></a>
+        <a class="pager-card next" href="../lec07-decoding/"><span class="pager-dir">下一节 (L07) →</span><span class="pager-title">L07 · 生成与投机解码</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览与前置回顾">一、课程导览与前置回顾</a></li><li class="toc-h3"><a href="#slide-01-分词与词嵌入">Slide 01 · 分词与词嵌入</a></li><li class="toc-h3"><a href="#slide-02-上节回顾transformer-与-llm-核心架构组件">Slide 02 · 上节回顾：Transformer 与 LLM 核心架构组件</a></li><li class="toc-h3"><a href="#slide-03-上节回顾训练技巧预训练与指令微调">Slide 03 · 上节回顾：训练技巧、预训练与指令微调</a></li><li class="toc-h3"><a href="#slide-04-本讲议程总览">Slide 04 · 本讲议程总览</a></li><li class="toc-h2"><a href="#二分词基础与子词分词bpe">二、分词基础与子词分词（BPE）</a></li><li class="toc-h3"><a href="#slide-05-分词器与嵌入表查找流程">Slide 05 · 分词器与嵌入表查找流程</a></li><li class="toc-h3"><a href="#slide-06-简单分词词级分词">Slide 06 · 简单分词：词级分词</a></li><li class="toc-h3"><a href="#slide-07-词表构建的极简代码示例">Slide 07 · 词表构建的极简代码示例</a></li><li class="toc-h3"><a href="#slide-08-什么是词边界切分的语言学难题">Slide 08 · 什么是“词”：边界切分的语言学难题</a></li><li class="toc-h3"><a href="#slide-09-正字法词定义与无空格语言切分">Slide 09 · 正字法词定义与无空格语言切分</a></li><li class="toc-h3"><a href="#slide-10-词级分词的优缺点">Slide 10 · 词级分词的优缺点</a></li><li class="toc-h3"><a href="#slide-11-字符级分词">Slide 11 · 字符级分词</a></li><li class="toc-h3"><a href="#slide-12-子词级分词与-bpe-思想">Slide 12 · 子词级分词与 BPE 思想</a></li><li class="toc-h3"><a href="#slide-13-面向文本的-bpe-词表构建算法">Slide 13 · 面向文本的 BPE 词表构建算法</a></li><li class="toc-h3"><a href="#slide-14-bpe-合并过程分步示例">Slide 14 · BPE 合并过程分步示例</a></li><li class="toc-h3"><a href="#slide-15-bpe-编码分词推理流程">Slide 15 · BPE 编码分词推理流程</a></li><li class="toc-h3"><a href="#slide-16-代码示例仓库链接">Slide 16 · 代码示例仓库链接</a></li><li class="toc-h2"><a href="#三基于信息论的词表学习volt">三、基于信息论的词表学习（VOLT）</a></li><li class="toc-h3"><a href="#slide-17-本讲议程二信息论词表学习volt">Slide 17 · 本讲议程（二）：信息论词表学习（VOLT）</a></li><li class="toc-h3"><a href="#slide-18-词表质量度量指标">Slide 18 · 词表质量度量指标</a></li><li class="toc-h3"><a href="#slide-19-寻找最优词表规模与归一化熵的权衡">Slide 19 · 寻找最优词表：规模与归一化熵的权衡</a></li><li class="toc-h3"><a href="#slide-20-volt利用归一化熵学习词表">Slide 20 · VOLT：利用归一化熵学习词表</a></li><li class="toc-h3"><a href="#slide-21-muv新增词元的信息边际效用">Slide 21 · MUV：新增词元的信息边际效用</a></li><li class="toc-h3"><a href="#slide-22-muv-是机器翻译性能的良好指示器">Slide 22 · MUV 是机器翻译性能的良好指示器</a></li><li class="toc-h3"><a href="#slide-23-muv-与-bleu-的跨任务相关性验证">Slide 23 · MUV 与 BLEU 的跨任务相关性验证</a></li><li class="toc-h3"><a href="#slide-24-volt通过最优传输构建词表">Slide 24 · VOLT：通过最优传输构建词表</a></li><li class="toc-h3"><a href="#slide-25-将-muv-优化归约为最优传输问题">Slide 25 · 将 MUV 优化归约为最优传输问题</a></li><li class="toc-h3"><a href="#slide-26-volt-求解最优词表的熵正则化最优传输建模">Slide 26 · VOLT 求解最优词表的熵正则化最优传输建模</a></li><li class="toc-h3"><a href="#slide-27-基于-volt-词表的编码与解码流程">Slide 27 · 基于 VOLT 词表的编码与解码流程</a></li><li class="toc-h2"><a href="#四llm-分词的工程实践考量">四、LLM 分词的工程实践考量</a></li><li class="toc-h3"><a href="#slide-28-本讲议程三llm-分词的工程实践">Slide 28 · 本讲议程（三）：LLM 分词的工程实践</a></li><li class="toc-h3"><a href="#slide-29-大语言模型分词的五大实践议题">Slide 29 · 大语言模型分词的五大实践议题</a></li><li class="toc-h3"><a href="#slide-30-预训练语料去重与过滤以-llama-3-为例">Slide 30 · 预训练语料去重与过滤（以 LLaMA 3 为例）</a></li><li class="toc-h3"><a href="#slide-31-现代子词分词方法bbpewordpiece-与-sentencepiece">Slide 31 · 现代子词分词方法：BBPE、WordPiece 与 SentencePiece</a></li><li class="toc-h3"><a href="#slide-32-代码处理基于正则表达式的预分词">Slide 32 · 代码处理：基于正则表达式的预分词</a></li><li class="toc-h3"><a href="#slide-33-数值处理以-xval-赋能-llm-数学与科学计算">Slide 33 · 数值处理：以 xVal 赋能 LLM 数学与科学计算</a></li><li class="toc-h3"><a href="#slide-34-llama-3-的多语言词表扩容">Slide 34 · LLaMA 3 的多语言词表扩容</a></li><li class="toc-h3"><a href="#slide-35-多语言词表的构建策略">Slide 35 · 多语言词表的构建策略</a></li><li class="toc-h3"><a href="#slide-36-在线分词演示工具">Slide 36 · 在线分词演示工具</a></li><li class="toc-h2"><a href="#五词表共享与多语言性能影响">五、词表共享与多语言性能影响</a></li><li class="toc-h3"><a href="#slide-37-本讲议程四词表共享与多语言性能">Slide 37 · 本讲议程（四）：词表共享与多语言性能</a></li><li class="toc-h3"><a href="#slide-38-跨语言词表共享现象示例">Slide 38 · 跨语言词表共享现象示例</a></li><li class="toc-h3"><a href="#slide-39-llm-词嵌入微调实验设置">Slide 39 · LLM 词嵌入微调实验设置</a></li><li class="toc-h3"><a href="#slide-40-嵌入微调对双语与多语言翻译的四象限影响">Slide 40 · 嵌入微调对双语与多语言翻译的四象限影响</a></li><li class="toc-h3"><a href="#slide-41-双语微调象限分布散点图与核心发现">Slide 41 · 双语微调象限分布散点图与核心发现</a></li><li class="toc-h3"><a href="#slide-42-停滞象限的成因bbpe-过度切分与缩短策略">Slide 42 · 停滞象限的成因：BBPE 过度切分与缩短策略</a></li><li class="toc-h3"><a href="#slide-43-停滞象限改进对比词表扩展与前缀缩短">Slide 43 · 停滞象限改进对比：词表扩展与前缀缩短</a></li><li class="toc-h2"><a href="#六无分词器模型与课程总结">六、无分词器模型与课程总结</a></li><li class="toc-h3"><a href="#slide-44-无分词器模型字节潜变量-transformerblt">Slide 44 · 无分词器模型：字节潜变量 Transformer（BLT）</a></li><li class="toc-h3"><a href="#slide-45-本讲总结">Slide 45 · 本讲总结</a></li><li class="toc-h3"><a href="#slide-46-随堂测验">Slide 46 · 随堂测验</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

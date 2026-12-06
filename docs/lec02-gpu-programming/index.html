@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 02：GPU 编程基础（GPU Programming Basics） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="CUDA 线程层次、SIMT 执行模型、全局内存访问与基础核函数" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec02-gpu-programming/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/" class="active"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L02 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 02：GPU 编程基础（GPU Programming Basics）</h1>
+        <p class="chapter-subtitle">CUDA 线程层次、SIMT 执行模型、全局内存访问与基础核函数</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec02-gpu-programming/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由卡内基梅隆大学语言技术研究所（LTI）Lei Li 主讲，从大语言模型的底层算子出发，系统拆解 GPU 硬件微架构、SIMT 与 Warp 执行模型、CUDA 显存管理与 Hopper TMA 异步拷贝机制，并给出完整的 CUDA 核函数编写与启动实例。相关先修内容见 <a href="../lec01-intro/">Lecture 01：大语言模型系统导论</a>，后续性能优化见 <a href="../lec03-gpu-acceleration/">Lecture 03：GPU 性能加速</a>，配套实践见 <a href="../hw1-cuda/">Assignment 1：CUDA 编程</a>。</p>
+<h2 id="一课程引入与大语言模型扩展挑战">一、课程引入与大语言模型扩展挑战</h2>
+<h3 id="slide-01-课程标题gpu-编程gpu-programming">Slide 01 · 课程标题：GPU 编程（GPU Programming）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-01.jpg" alt="Slide 01：GPU 编程课程封面" loading="lazy" /><figcaption>Slide 01：GPU 编程课程封面</figcaption></figure>
+<ul>
+<li><strong>课程专题</strong>：GPU 编程（GPU Programming）</li>
+<li><strong>主讲人</strong>：Lei Li</li>
+<li><strong>所属机构</strong>：卡内基梅隆大学计算机科学学院 · 语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+<li><strong>视觉元素</strong>：页面顶部为 <strong>LLM SYSTEMS</strong> 课程徽标（融合神经网络大脑、CUDA 计算单元与 KV 缓存模块意象），底部为 LTI 与 CMU SCS 联合标识。</li>
+</ul>
+<h3 id="slide-02-回顾自回归语言模型">Slide 02 · 回顾：自回归语言模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-02.jpg" alt="Slide 02：回顾自回归语言模型" loading="lazy" /><figcaption>Slide 02：回顾自回归语言模型</figcaption></figure>
+<p><strong>核心概率分解公式</strong>：</p>
+<p>\[P(x_{1..T}) = \prod_{t=1}^{T} P(x_{t+1} \mid x_{1..t})\]</p>
+<p>（注：图示右侧同步给出了等价的条件概率记法 $P(x_t \mid x_{<t})$。）</p>
+<p><strong>图示说明（Decoder 自回归预测流程）</strong>：</p>
+<ul>
+<li><strong>输入序列</strong>（解码器底部输入，从左到右依次送入）：<code>[BOS]</code>、<code>Pgh</code>、<code>is</code>、<code>a</code>、<code>city</code>、<code>of</code></li>
+<li><strong>模型主体</strong>：<code>Decoder</code>（自回归解码器），每个时间步通过垂直虚线箭头向上输出对下一个词元（Token）的预测。</li>
+<li><strong>输出序列</strong>（解码器顶部输出，向右移位一格）：<code>Pgh</code>、<code>is</code>、<code>a</code>、<code>city</code>、<code>of</code>，以及最后一个位置上的下一词概率分布 $P(x_t \mid x_{<t})$：
+<ul>
+<li><code>bridges</code>：概率 <code>0.6</code>（匹兹堡被称为“桥梁之城”）</li>
+<li><code>corn</code>：概率 <code>0.02</code></li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-03-回顾大语言模型的规模扩展">Slide 03 · 回顾：大语言模型的规模扩展</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-03.jpg" alt="Slide 03：大语言模型参数规模扩展趋势" loading="lazy" /><figcaption>Slide 03：大语言模型参数规模扩展趋势</figcaption></figure>
+<p><strong>副标题</strong>：系统优化的迫切需求（the need for system optimization）</p>
+<p><strong>图表解读（2016–2026 年大语言模型参数量对数增长趋势）</strong>：</p>
+<ul>
+<li><strong>横轴</strong>：年份（<code>2016</code> 至 <code>2026</code>）。</li>
+<li><strong>纵轴</strong>：模型参数规模 <code>size(B)</code>（单位：十亿参数，采用对数刻度，从 <code>0.01B</code>、<code>0.1B</code>（图中因取整显示为 <code>0</code>、<code>0</code>）递增至 <code>1</code>、<code>10</code>、<code>100</code>、<code>1,000</code>、<code>10,000</code>）。</li>
+<li><strong>代表性模型演进轨迹</strong>：
+<ul>
+<li><code>2017</code>：Transformer（低于 0.1B 级别）</li>
+<li><code>2018</code>：GPT1（约 0.1B 级别）</li>
+<li><code>2019</code>：GPT2（约 1.5B）</li>
+<li><code>2020</code>：GPT3（百亿至千亿级跨越，约 175B）</li>
+<li><code>2021</code>：Gopher（约 280B）</li>
+<li><code>2022</code>：PALM（约 540B）</li>
+<li><code>2023</code>：GPT4（突破 1,000B / 万亿级）</li>
+<li><code>2024</code>：LLaMA3.1（约 405B）、DeepSeek-v3（约 671B）</li>
+<li><code>2025</code>：Qwen3（约 235B 级）、Kimi K2（约 1,000B 级）</li>
+<li><code>2026</code>：DeepSeek-V4-Pro（超过 1,000B，迈向数万亿规模）</li>
+</ul>
+</li>
+</ul>
+<p>模型参数量在不到十年间跨越了 4 到 5 个数量级，单纯依赖硬件自然迭代已无法满足训练与推理需求，必须依靠底层系统优化。</p>
+<h3 id="slide-04-扩展至更大规模-llm-的系统挑战">Slide 04 · 扩展至更大规模 LLM 的系统挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-04.jpg" alt="Slide 04：扩展至更大规模 LLM 的系统挑战" loading="lazy" /><figcaption>Slide 04：扩展至更大规模 LLM 的系统挑战</figcaption></figure>
+<p><strong>核心系统工程维度</strong>（左侧要点）：</p>
+<ul>
+<li><strong>编程模型</strong>（Programming Model）</li>
+<li><strong>延迟与吞吐量</strong>（Latency / Throughput）</li>
+<li><strong>可靠性</strong>（Reliability）</li>
+<li><strong>安全性</strong>（Security）</li>
+</ul>
+<p><strong>规模扩展（Scaling）三角拓扑图</strong>（右侧图示）：</p>
+<p>以 <strong>Scaling</strong>（规模扩展）为核心节点，向外辐射三大关键瓶颈与对应优化目标：</p>
+<ol>
+<li><strong>Model（模型维度）</strong> → <strong>更快的计算</strong>（faster computation）</li>
+<li><strong>Data（数据维度）</strong> → <strong>更快的数据搬运</strong>（faster data movement）</li>
+<li><strong>Device（设备维度）</strong> → <strong>设备间更快的通信与协同</strong>（faster communication and coordination among devices）</li>
+</ol>
+<h2 id="二神经网络层与底层计算算子">二、神经网络层与底层计算算子</h2>
+<h3 id="slide-05-本讲提纲神经网络层与底层算子">Slide 05 · 本讲提纲：神经网络层与底层算子</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-05.jpg" alt="Slide 05：本讲提纲——神经网络层与底层算子" loading="lazy" /><figcaption>Slide 05：本讲提纲——神经网络层与底层算子</figcaption></figure>
+<p>本讲共包含五个部分（当前箭头指向第 1 部分）：</p>
+<ol>
+<li><strong>当前章节</strong>：神经网络层与底层算子（Neural Network Layer and low-level operators）</li>
+<li>GPU 架构（GPU Architecture）</li>
+<li>GPU 上的程序执行（Program Execution on GPU）</li>
+<li>CUDA 显存操作（CUDA Memory Operation）</li>
+<li>定义 CUDA 核函数（Defining CUDA Kernel）</li>
+</ol>
+<h3 id="slide-06-文本分类任务示例">Slide 06 · 文本分类任务示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-06.jpg" alt="Slide 06：文本分类与情感分析示例" loading="lazy" /><figcaption>Slide 06：文本分类与情感分析示例</figcaption></figure>
+<p><strong>任务定义</strong>：对在线电影评论进行情感分类——正面（Positive）、负面（negative）、中性（neutral）。</p>
+<p><strong>示例样本</strong>：</p>
+<ul>
+<li><strong>正面评论</strong>（右侧标注点赞图标 👍）：
+<blockquote>
+<p>&quot;Spider-Man is an almost-perfect extension of the experience of reading comic-book adventures.&quot;
+（《蜘蛛侠》近乎完美地延续了阅读漫画冒险故事的体验。）</p>
+</blockquote>
+</li>
+<li><strong>负面评论</strong>（右侧标注点踩图标 👎）：
+<blockquote>
+<p>&quot;It was a boring! It was a waste of a movie to even be made. It should have been called a family reunion.&quot;
+（太无聊了！拍这部电影简直是浪费资源，它干脆改名叫《家庭聚会》算了。）</p>
+</blockquote>
+</li>
+</ul>
+<h3 id="slide-07-简单前馈神经网络结构">Slide 07 · 简单前馈神经网络结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-07.jpg" alt="Slide 07：简单前馈神经网络层级结构" loading="lazy" /><figcaption>Slide 07：简单前馈神经网络层级结构</figcaption></figure>
+<p><strong>神经网络层组成</strong>（左侧要点）：</p>
+<ul>
+<li><strong>Embedding</strong>（嵌入层 / 查找表，lookup table）</li>
+<li><strong>Linear</strong>（线性层 / 全连接层）</li>
+<li><strong>Relu</strong>（ReLU 激活层）</li>
+<li><strong>Average pooling</strong>（平均池化层）</li>
+<li><strong>Softmax</strong>（归一化指数输出层）</li>
+</ul>
+<p><strong>右侧数据流图（自底向上前向传播）</strong>：</p>
+<p>输入文本 <code>&quot;It is a good movie&quot;</code> 依次经过以下各层变换：</p>
+<p><code>“It is a good movie”</code> → <code>Embedding</code> → <code>Linear</code> → <code>Relu</code> → <code>Linear</code> → <code>Avg</code> → <code>Softmax</code></p>
+<h3 id="slide-08-底层计算算子">Slide 08 · 底层计算算子</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-08.jpg" alt="Slide 08：神经网络分解为底层计算算子" loading="lazy" /><figcaption>Slide 08：神经网络分解为底层计算算子</figcaption></figure>
+<p>将右侧前馈网络（<code>Embedding</code> → <code>Linear</code> → <code>Relu</code> → <code>Linear</code> → <code>Avg</code> → <code>Softmax</code>）的各层抽象拆解后，其实际执行归结为几类高度规整的底层计算算子：</p>
+<ul>
+<li><strong>矩阵乘法</strong>（Matrix multiplication）：支撑 <code>Linear</code> 等密集线性变换</li>
+<li><strong>逐元素算子</strong>（Element-wise ops）：如加法 <code>add</code>、缩放 <code>scale</code>、<code>relu</code> 等</li>
+<li><strong>归约算子</strong>（Reduce ops）：如求和 <code>sum</code>、求均值 <code>avg</code> 等（支撑 <code>Avg</code> 池化与 <code>Softmax</code> 分母归一化）</li>
+<li><strong>硬件诉求</strong>：高效执行上述大规模并行算子需要借助 <strong>GPU</strong>（Efficient computation requires GPUs）</li>
+</ul>
+<h2 id="三gpu-硬件与服务器架构">三、GPU 硬件与服务器架构</h2>
+<h3 id="slide-09-本讲提纲gpu-架构">Slide 09 · 本讲提纲：GPU 架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-09.jpg" alt="Slide 09：本讲提纲——GPU 架构" loading="lazy" /><figcaption>Slide 09：本讲提纲——GPU 架构</figcaption></figure>
+<p>当前箭头切换至第 2 部分：</p>
+<ol>
+<li>神经网络层与底层算子（Neural Network Layer and low-level operators）</li>
+<li><strong>当前章节</strong>：GPU 架构（GPU Architecture）</li>
+<li>GPU 上的程序执行（Program Execution on GPU）</li>
+<li>CUDA 显存操作（CUDA Memory Operation）</li>
+<li>定义 CUDA 核函数（Defining CUDA Kernel）</li>
+</ol>
+<h3 id="slide-10-计算设备对比cpugpu-与-fpga">Slide 10 · 计算设备对比（CPU、GPU 与 FPGA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-10.jpg" alt="Slide 10：主流计算设备规格对比" loading="lazy" /><figcaption>Slide 10：主流计算设备规格对比</figcaption></figure>
+<p>本页展示了三类典型计算硬件的实物与核心规格：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">设备类型</th>
+<th style="text-align:left">代表型号</th>
+<th style="text-align:left">核心与线程数</th>
+<th style="text-align:left">主频 / 缓存 / 显存</th>
+<th style="text-align:left">峰值算力与备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>CPU</strong></td>
+<td style="text-align:left">AMD EPYC 9754</td>
+<td style="text-align:left">128 核 / 256 线程</td>
+<td style="text-align:left">2.25 GHz，256 MB L3 缓存</td>
+<td style="text-align:left">通用多核服务器处理器</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>CPU</strong></td>
+<td style="text-align:left">Intel Xeon 8593Q</td>
+<td style="text-align:left">64 核 / 128 线程</td>
+<td style="text-align:left">2.2 GHz，320 MB L3 缓存</td>
+<td style="text-align:left">通用多核服务器处理器</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPU</strong></td>
+<td style="text-align:left">NVIDIA A6000</td>
+<td style="text-align:left">10,752 核心</td>
+<td style="text-align:left">48 GB 显存</td>
+<td style="text-align:left"><strong>38.7 TFLOPS</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FPGA</strong></td>
+<td style="text-align:left">Altera Stratix IV（图示实物）</td>
+<td style="text-align:left">可编程逻辑阵列</td>
+<td style="text-align:left">可定制片上存储与互连</td>
+<td style="text-align:left">专用可重构硬件加速</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>底部高亮标注</strong>：单张 NVIDIA A6000 的算力（38.7 TFLOPS）已经超过 2001 年世界排名第一的超级计算机（More powerful than the #1 supercomputer in 2001）。</p>
+<h3 id="slide-11-现代计算服务器硬件配置">Slide 11 · 现代计算服务器硬件配置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-11.jpg" alt="Slide 11：现代多卡 GPU 计算服务器配置示例" loading="lazy" /><figcaption>Slide 11：现代多卡 GPU 计算服务器配置示例</figcaption></figure>
+<p><strong>示例配置（主讲人实验室实机，A Sample Config (my lab)）</strong>：</p>
+<ul>
+<li><strong>机箱与平台</strong>：CX4860s-EK9 4U 服务器</li>
+<li><strong>处理器</strong>：2 颗 AMD EPYC 9354 CPU</li>
+<li><strong>系统内存</strong>：16 条 64 GB DDR5 内存（总计 1 TB）</li>
+<li><strong>本地存储</strong>：4 块 Intel D7 P5520 15.36 TB PCIe Gen4 NVMe SSD</li>
+<li><strong>加速卡</strong>：8 张 NVIDIA A6000 48 GB GPU</li>
+<li><strong>高速卡间互联</strong>：4 组双槽 NVLink 桥接器（4x 2slot NVLink）</li>
+</ul>
+<p><strong>右侧服务器内部俯视结构标注</strong>：</p>
+<ul>
+<li><strong>后部左右两侧</strong>：各分布 4 张 GPU（PCIe Gen4 x16），左侧标注 <code>4 GPUs (PCIe Gen4 x16) mapped to GPU1</code>（对应一侧 CPU/PCIe 根复合体），右侧标注 <code>4 GPUs (PCIe Gen4 x16) mapped to GPU0</code>（对应另一侧 CPU/PCIe 根复合体）；上方黄色引线指向 GPU 间插槽区域。</li>
+<li><strong>中部核心区</strong>：<code>2 CPUs</code>（双路 CPU 散热器）及其两侧分布的 <code>Memory: 24 DIMM DDR5</code> 内存插槽。</li>
+<li><strong>中前部散热区</strong>：<code>8 Internal fans</code>（8 组高风量内部散热风扇）。</li>
+<li><strong>前部存储区</strong>：<code>Storage: 4x 2.5&quot; NVMe</code> 硬盘位。</li>
+</ul>
+<h3 id="slide-12-gpu-间高速互联通信">Slide 12 · GPU 间高速互联通信</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-12.jpg" alt="Slide 12：GPU-to-GPU 通信带宽对比" loading="lazy" /><figcaption>Slide 12：GPU-to-GPU 通信带宽对比</figcaption></figure>
+<p><strong>GPU-to-GPU 互联带宽对比</strong>：</p>
+<ul>
+<li><strong>NVLink</strong>：<code>112.5 GB/s</code>（A6000 所配备的第 3 代 NVLink 双向总带宽）</li>
+<li><strong>PCIe Gen4</strong>：<code>32 GB/s</code>（由 16 条通道组成，每条通道单向带宽 <code>2 GB/s</code>，即 <code>16 lanes × 2 GB/s per lane</code>）</li>
+</ul>
+<p>右侧复用同一台 8 卡 4U 服务器内部结构图，直观说明物理上相邻两张 GPU 通过 NVLink 桥接可获得远超 PCIe Gen4 的直连带宽，而未桥接的跨组 GPU 则需走 PCIe 与 CPU 互连总线。</p>
+<h3 id="slide-13-现代计算服务器拓扑架构">Slide 13 · 现代计算服务器拓扑架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-13.jpg" alt="Slide 13：双路 CPU 与 8 卡 GPU 服务器拓扑架构" loading="lazy" /><figcaption>Slide 13：双路 CPU 与 8 卡 GPU 服务器拓扑架构</figcaption></figure>
+<p><strong>架构拓扑图解读</strong>：</p>
+<ul>
+<li><strong>双路 CPU 互联</strong>：两颗 <code>CPU</code> 之间通过 <code>2+1 xGMI</code> 高速总线相连（AMD EPYC 跨 Socket 互联链路）。</li>
+<li><strong>外部扩展网卡/外设</strong>：左右两颗 CPU 外侧各自通过一条 <code>PCIe x16</code> 链路连接高速扩展卡（如 NIC/InfiniBand 网卡）。</li>
+<li><strong>GPU 分组挂载</strong>：每颗 CPU 下方各自通过 PCIe 交换/根总线挂载 <code>4x PCIe Gen5 x16 double width GPUs</code>（4 张双宽 PCIe Gen5 x16 GPU），整机合计 8 张 GPU。</li>
+</ul>
+<p><strong>为什么服务器拓扑很重要？（Why is it relevant?）</strong>：</p>
+<ul>
+<li>考虑在<strong>数据并行</strong>（data parallel）训练中将梯度从一张 GPU 传输到另一张 GPU 的场景：同一 CPU 下的两张 GPU 通信只需经过本地 PCIe/NVLink，而跨越两颗 CPU 的 GPU 通信必须额外穿过 <code>xGMI</code> 跨路链路，通信路径与有效带宽差异巨大，直接决定分布式集合通信的效率。</li>
+</ul>
+<h3 id="slide-14-gpu-服务器内部算力发生之所">Slide 14 · GPU 服务器内部：算力发生之所</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-14.jpg" alt="Slide 14：GPU 服务器内部——算力发生之所" loading="lazy" /><figcaption>Slide 14：GPU 服务器内部——算力发生之所</figcaption></figure>
+<ul>
+<li><strong>页面主题</strong>：GPU 服务器内部（Inside a GPU server）</li>
+<li><strong>核心要点</strong>：这里是实际计算发生的地方（where the compute happens）</li>
+</ul>
+<p>（注：本页为课堂中承上启下的过渡页，通常配合实物拆解/机房视频或口头演示展示 GPU 服务器内部计算模组。）</p>
+<h3 id="slide-15-nvidia-数据中心-gpu-产品线对比">Slide 15 · NVIDIA 数据中心 GPU 产品线对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-15.jpg" alt="Slide 15：Blackwell、Hopper 与 Ampere 三代 GPU 规格对比" loading="lazy" /><figcaption>Slide 15：Blackwell、Hopper 与 Ampere 三代 GPU 规格对比</figcaption></figure>
+<p>本页表格横向对比了 NVIDIA 三代旗舰数据中心架构（注：表中 Tensor Core 峰值算力为含 2:4 结构化稀疏时的官方标称值，带浅红底纹高亮的为 LLM 训练/推理最核心的 FP32、FP16/BF16 与显存容量行）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构（Architecture）</th>
+<th style="text-align:left">Blackwell</th>
+<th style="text-align:left">Hopper</th>
+<th style="text-align:left">Ampere</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>GPU 型号（GPU Name）</strong></td>
+<td style="text-align:left">NVIDIA B200</td>
+<td style="text-align:left">NVIDIA H100</td>
+<td style="text-align:left">NVIDIA A100</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP64</strong></td>
+<td style="text-align:left">37 teraFLOPS</td>
+<td style="text-align:left">34 teraFLOPS</td>
+<td style="text-align:left">9.7 teraFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP64 Tensor Core</strong></td>
+<td style="text-align:left">37 teraFLOPS</td>
+<td style="text-align:left">67 teraFLOPS</td>
+<td style="text-align:left">19.5 teraFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32</strong></td>
+<td style="text-align:left">75 teraFLOPS</td>
+<td style="text-align:left">67 teraFLOPS</td>
+<td style="text-align:left">19.5 teraFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32 Tensor Core（TF32）</strong></td>
+<td style="text-align:left">2.2 petaFLOPS</td>
+<td style="text-align:left">989 teraFLOPS</td>
+<td style="text-align:left">312 teraFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP16/BF16 Tensor Core</strong></td>
+<td style="text-align:left">4.5 petaFLOPS</td>
+<td style="text-align:left">1979 teraFLOPS</td>
+<td style="text-align:left">624 teraFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT8 Tensor Core</strong></td>
+<td style="text-align:left">9 petaOPs</td>
+<td style="text-align:left">3958 teraOPs</td>
+<td style="text-align:left">1248 teraOPs</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 Tensor Core</strong></td>
+<td style="text-align:left">9 petaFLOPS</td>
+<td style="text-align:left">3958 teraFLOPS</td>
+<td style="text-align:left"><code>-</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP4 Tensor Core</strong></td>
+<td style="text-align:left">18 petaFLOPS</td>
+<td style="text-align:left"><code>-</code></td>
+<td style="text-align:left"><code>-</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存容量（GPU Memory）</strong></td>
+<td style="text-align:left">192 GB HBM3e</td>
+<td style="text-align:left">80 GB HBM3</td>
+<td style="text-align:left">80 GB HBM2e</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存带宽（Memory Bandwidth）</strong></td>
+<td style="text-align:left">最高 7.7 TB/s</td>
+<td style="text-align:left">3.2 TB/s</td>
+<td style="text-align:left">2 TB/s</td>
+</tr>
+</tbody>
+</table></div>
+<p>从 Ampere（A100）到 Hopper（H100）再到 Blackwell（B200），低精度张量算力（FP16/BF16 → FP8 → FP4）呈指数级跃升，同时 HBM 显存容量与带宽同步扩大以缓解大语言模型的显存墙瓶颈。</p>
+<h3 id="slide-16-nvidia-rtx-a6000ga102架构剖析">Slide 16 · NVIDIA RTX A6000（GA102）架构剖析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-16.jpg" alt="Slide 16：NVIDIA RTX A6000 (GA102) 整卡微架构" loading="lazy" /><figcaption>Slide 16：NVIDIA RTX A6000 (GA102) 整卡微架构</figcaption></figure>
+<p><strong>右侧核心参数</strong>：</p>
+<ul>
+<li><strong>型号与核心代号</strong>：NVIDIA RTX A6000（GA102）</li>
+<li><strong>计算单元</strong>：<strong>84 个 SM</strong>（Streaming Multiprocessors，流多处理器）</li>
+<li><strong>显存控制器</strong>：<strong>12 个显存控制器</strong>（每个 32-bit 位宽），总显存位宽 <strong>384-bit</strong></li>
+<li><strong>二级缓存</strong>：<strong>6 MB L2 Cache</strong>（片上所有 SM 共享）</li>
+</ul>
+<p><strong>左侧芯片架构框图解读</strong>：</p>
+<ul>
+<li><strong>顶部接口与调度</strong>：<code>PCI Express 4.0 Host Interface</code>（主机接口）下方为橙色的 <code>GigaThread Engine</code>（全局线程块调度引擎）。</li>
+<li><strong>计算阵列</strong>：由 <strong>7 个 GPC</strong>（Graphics Processing Cluster，上排 4 个、下排 3 个）构成，每个 GPC 内含 6 个 TPC（共 12 个 SM），合计 $7 \times 12 = 84$ 个 SM；每个 SM 包含绿色核心阵列与黄色 RT Core。</li>
+<li><strong>中央共享缓存</strong>：横跨芯片中部的浅蓝色 <code>L2 Cache</code> 区域。</li>
+<li><strong>左右边缘</strong>：左右两侧各有 6 个 <code>Memory Controller</code>（合计 12 个 32-bit 显存控制器）。</li>
+<li><strong>底部高速互联</strong>：灰色 <code>High-Speed Hub</code> 与绿色 <code>NVLink - Four x4 Links</code>。</li>
+</ul>
+<h3 id="slide-17-nvidia-h100hopper整卡架构剖析">Slide 17 · NVIDIA H100（Hopper）整卡架构剖析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-17.jpg" alt="Slide 17：NVIDIA H100 整卡微架构" loading="lazy" /><figcaption>Slide 17：NVIDIA H100 整卡微架构</figcaption></figure>
+<p><strong>副标题规格</strong>：<strong>132 / 114 个 SM，80 GB HBM3</strong>（注：完整 GH100 芯片包含 144 个 SM，SXM5 版 H100 启用 132 个 SM，PCIe 版 H100 启用 114 个 SM）。</p>
+<p><strong>芯片架构框图解读</strong>：</p>
+<ul>
+<li><strong>顶部接口与调度</strong>：升级为 <code>PCI Express 5.0 Host Interface</code> 与橙色 <code>GigaThread Engine with MIG Control</code>（支持多实例 GPU 硬件切分）。</li>
+<li><strong>计算阵列</strong>：8 个 <code>GPC</code>（上排 4 个、下排 4 个），每个 GPC 内含 9 个 TPC（18 个 SM，共 144 个物理 SM 位），呈高度规整的矩阵排布。</li>
+<li><strong>中央分离式共享缓存</strong>：中部浅蓝色 <code>L2 Cache</code> 分为左右两个互连分区（通过双向高速互联同步，总计 50 MB）。</li>
+<li><strong>左右边缘 HBM3 显存子系统</strong>：左右两侧各布置 3 组 HBM3 堆栈与对应显存控制器（图示为完整 6 堆栈布局，量产 80 GB 版本启用其中 5 组 HBM3 堆栈）。</li>
+<li><strong>底部互联</strong>：灰色 <code>High-Speed Hub</code> 与底部 18 条绿色 <code>NVLink</code> 通道（第 4 代 NVLink，双向总带宽达 900 GB/s）。</li>
+</ul>
+<h3 id="slide-18-流多处理器sm微架构ampere">Slide 18 · 流多处理器（SM）微架构（Ampere）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-18.jpg" alt="Slide 18：Ampere 流多处理器 SM 内部结构" loading="lazy" /><figcaption>Slide 18：Ampere 流多处理器 SM 内部结构</figcaption></figure>
+<p><strong>左侧核心规格</strong>：</p>
+<ul>
+<li><strong>分区结构</strong>：每个 SM 包含 <strong>4 个处理分区（partitions）</strong>，每个分区拥有 <strong>32 个计算核心</strong> $\rightarrow$ 每个分区可同时执行 <strong>32 个线程</strong>（即 1 个 Warp）</li>
+<li><strong>单 SM 总核心数</strong>：<strong>128 个核心</strong>（$4 \times 32$）</li>
+<li><strong>寄存器文件</strong>：每个分区配备 <strong>64 KB 寄存器</strong>（访问速度最快的存储介质，整块 SM 合计 256 KB）</li>
+<li><strong>共享一级缓存</strong>：每个 SM 配备 <strong>128 KB 共享 L1 缓存 / 共享内存</strong>（128 KB shared L1 cache per SM）</li>
+<li><strong>单周期吞吐</strong>：每个时钟周期可执行 <strong>128 次 FP32 运算</strong>（128 FP32 operations in one cycle）</li>
+</ul>
+<p><strong>右侧 SM 微架构图解读</strong>：</p>
+<ul>
+<li><strong>4 个对称子分区</strong>：每个子分区自上而下依次包含：
+<ul>
+<li><code>L0 I-Cache + Warp Scheduler + Dispatch (32 thread/clk)</code>（零级指令缓存、线程束调度器与每周期 32 线程发射单元）</li>
+<li><code>Register File (16,384 x 32-bit)</code>（$16384 \times 4\text{ B} = 64\text{ KB}$ 寄存器文件）</li>
+<li>执行单元阵列：16 个 <code>FP32 / INT32</code> 混合通道 + 16 个纯 <code>FP32</code> 通道 + 1 个 <code>TENSOR CORE 3rd Gen</code>（第 3 代张量核心）</li>
+<li>底部 4 个 <code>LD/ST</code>（加载/存储单元）与 1 个 <code>SFU</code>（特殊函数单元，负责超越函数计算）</li>
+</ul>
+</li>
+<li><strong>SM 底部共享部件</strong>：<code>128KB L1 Data Cache / Shared Memory</code>（统一配置的一级数据缓存与共享内存）、4 个 <code>Tex</code>（纹理单元），以及最底部的 <code>RT CORE 2nd Generation</code>（第 2 代光线追踪核心）。</li>
+</ul>
+<h3 id="slide-19-h100-流多处理器sm微架构hopper">Slide 19 · H100 流多处理器（SM）微架构（Hopper）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-19.jpg" alt="Slide 19：H100 流多处理器 SM 内部结构" loading="lazy" /><figcaption>Slide 19：H100 流多处理器 SM 内部结构</figcaption></figure>
+<p><strong>左侧核心规格</strong>：</p>
+<ul>
+<li><strong>分区结构</strong>：每个 SM 仍包含 <strong>4 个处理分区</strong>，每个分区 <strong>32 个核心</strong> $\rightarrow$ 每个分区并行执行 <strong>32 个线程</strong></li>
+<li><strong>单 SM 总核心数</strong>：<strong>128 个 FP32 核心</strong></li>
+<li><strong>寄存器文件</strong>：每个分区 <strong>64 KB 寄存器</strong>（访问速度最快）</li>
+<li><strong>共享一级缓存（红字高亮升级）</strong>：每个 SM 的共享 L1 缓存 / 共享内存翻倍至 <strong>256 KB</strong>（相比 Ampere GA102 的 128 KB 提升一倍）</li>
+</ul>
+<p><strong>右侧 H100 SM 微架构图解读</strong>：</p>
+<ul>
+<li><strong>顶层共享指令缓存</strong>：<code>L1 Instruction Cache</code>。</li>
+<li><strong>4 个对称子分区</strong>：每个分区包含 <code>L0 Instruction Cache</code>、<code>Warp Scheduler (32 thread/clk)</code>、<code>Dispatch Unit (32 thread/clk)</code>、<code>Register File (16,384 x 32-bit)</code>；计算单元包含独立的 <code>INT32</code>、<code>FP32</code>（双列）、<code>FP64</code> 单元阵列，以及全新的 <code>TENSOR CORE 4th GENERATION</code>（第 4 代张量核心，原生支持 FP8 与异步 WGMMA）；底部为 8 个 <code>LD/ST</code> 单元与 1 个 <code>SFU</code>。</li>
+<li><strong>底部新增硬件模块</strong>：浅绿色横条为 Hopper 独有的 <strong>Tensor Memory Accelerator（TMA，张量内存加速器）</strong>，紧邻其下为 <code>256 KB L1 Data Cache / Shared Memory</code> 以及 4 个 <code>Tex</code> 单元（数据中心计算卡 H100 移除了 RT Core）。</li>
+</ul>
+<h3 id="slide-20-h100-新增特性fp8-运算与张量核心流水线">Slide 20 · H100 新增特性：FP8 运算与张量核心流水线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-20.jpg" alt="Slide 20：H100 新增 FP8 数据格式与张量核心运算流程" loading="lazy" /><figcaption>Slide 20：H100 新增 FP8 数据格式与张量核心运算流程</figcaption></figure>
+<p><strong>左图：浮点数位宽布局与“动态范围 vs 精度”权衡</strong>（底部说明：Allocate 1 bit to either range or precision，将 1 个比特灵活分配给动态范围或数值精度）</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据格式</th>
+<th style="text-align:center">符号位（sign）</th>
+<th style="text-align:center">指数位 / 动态范围（exponent / Range）</th>
+<th style="text-align:center">尾数位 / 精度（mantissa / Precision）</th>
+<th style="text-align:center">总位宽</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32</strong></td>
+<td style="text-align:center"><code>s</code>（1 bit）</td>
+<td style="text-align:center"><code>e8</code>（8 bits）</td>
+<td style="text-align:center"><code>m23</code>（23 bits）</td>
+<td style="text-align:center">32 bits</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP16</strong></td>
+<td style="text-align:center"><code>s</code>（1 bit）</td>
+<td style="text-align:center"><code>e5</code>（5 bits）</td>
+<td style="text-align:center"><code>m10</code>（10 bits）</td>
+<td style="text-align:center">16 bits</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong></td>
+<td style="text-align:center"><code>s</code>（1 bit）</td>
+<td style="text-align:center"><code>e8</code>（8 bits）</td>
+<td style="text-align:center"><code>m7</code>（7 bits）</td>
+<td style="text-align:center">16 bits</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 (E5M2)</strong></td>
+<td style="text-align:center"><code>s</code>（1 bit）</td>
+<td style="text-align:center"><code>e5</code>（5 bits，更大范围，适合反向梯度）</td>
+<td style="text-align:center"><code>m2</code>（2 bits）</td>
+<td style="text-align:center">8 bits</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 (E4M3)</strong></td>
+<td style="text-align:center"><code>s</code>（1 bit）</td>
+<td style="text-align:center"><code>e4</code>（4 bits）</td>
+<td style="text-align:center"><code>m3</code>（3 bits，更高精度，适合前向权重与激活）</td>
+<td style="text-align:center">8 bits</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>右图：SM 内 Tensor Core（TC）的多精度累加与输出流水线</strong>（底部说明：Support for multiple accumulator and output types，支持多种累加器与输出数据类型）</p>
+<ol>
+<li><strong>输入</strong>：两个 <code>FP8 matrix</code>（FP8 输入矩阵）送入绿色 <code>TC</code>（Tensor Core）模块。</li>
+<li><strong>乘加运算</strong>：先执行 <code>multiply</code>（矩阵乘法），随后进入 <code>accumulate into FP32 or FP16</code>（以 FP32 或 FP16 高精度循环累加，避免低精度溢出或舍入误差累积）。</li>
+<li><strong>后处理与转换</strong>：累加结果离开 TC 后，在 <code>SM</code> 内经过 <code>bias/act/...</code>（偏置加与激活函数等融合后处理）以及 <code>convert</code>（类型转换）。</li>
+<li><strong>输出</strong>：写回为 <code>FP32 | FP16 | BF16 | FP8 matrix</code> 中的任意目标精度矩阵。</li>
+</ol>
+<h3 id="slide-21-cpu-与-gpu-核心规格横向对比">Slide 21 · CPU 与 GPU 核心规格横向对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-21.jpg" alt="Slide 21：CPU (AMD EPYC 9754) 与 GPU (A6000) 规格对比" loading="lazy" /><figcaption>Slide 21：CPU (AMD EPYC 9754) 与 GPU (A6000) 规格对比</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:left">CPU（AMD EPYC 9754）</th>
+<th style="text-align:left">GPU（NVIDIA A6000）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>并发线程数（num. threads）</strong></td>
+<td style="text-align:left">256</td>
+<td style="text-align:left">10,752</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>时钟频率（clock）</strong></td>
+<td style="text-align:left">2.25 GHz</td>
+<td style="text-align:left">1.8 GHz</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>峰值算力（compute）</strong></td>
+<td style="text-align:left">576 GFlops</td>
+<td style="text-align:left">38.7 TFlops</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>功耗（Power）</strong></td>
+<td style="text-align:left">360 W</td>
+<td style="text-align:left">300 W</td>
+</tr>
+</tbody>
+</table></div>
+<p>对比可见：尽管 GPU 的单核时钟频率略低于 CPU，但凭借高出 40 倍以上的海量轻量级计算核心，在更低功耗（300 W vs 360 W）下实现了高出约 67 倍的吞吐算力。</p>
+<h2 id="四gpu-上的程序执行模型">四、GPU 上的程序执行模型</h2>
+<h3 id="slide-22-本讲提纲gpu-上的程序执行">Slide 22 · 本讲提纲：GPU 上的程序执行</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-22.jpg" alt="Slide 22：本讲提纲——GPU 上的程序执行" loading="lazy" /><figcaption>Slide 22：本讲提纲——GPU 上的程序执行</figcaption></figure>
+<p>当前箭头切换至第 3 部分：</p>
+<ol>
+<li>神经网络层与底层算子（Neural Network Layer and low-level operators）</li>
+<li>GPU 架构（GPU Architecture）</li>
+<li><strong>当前章节</strong>：GPU 上的程序执行（Program Execution on GPU）</li>
+<li>CUDA 显存操作（CUDA Memory Operation）</li>
+<li>定义 CUDA 核函数（Defining CUDA Kernel）</li>
+</ol>
+<h3 id="slide-23-gpu-异构编程模型host-与-device">Slide 23 · GPU 异构编程模型（Host 与 Device）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-23.jpg" alt="Slide 23：GPU 异构编程模型" loading="lazy" /><figcaption>Slide 23：GPU 异构编程模型</figcaption></figure>
+<ul>
+<li><strong>CPU —— 主机端（host）</strong>
+<ul>
+<li>运行常规串行控制程序（C++）</li>
+</ul>
+</li>
+<li><strong>GPU —— 设备端（device）</strong>
+<ul>
+<li>运行并行化的 CUDA 核函数代码（cuda kernel code）</li>
+</ul>
+</li>
+<li><strong>CUDA 异构协作模式</strong>：同一份 CUDA 程序中，一部分代码在 CPU 上运行，另一部分代码在 GPU 上运行</li>
+<li><strong>显式数据迁移</strong>：程序需要在系统主存（system memory）与 GPU 显存（GPU memory）之间主动搬运数据</li>
+</ul>
+<h3 id="slide-24-cuda-示例向量加法核函数">Slide 24 · CUDA 示例：向量加法核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-24.jpg" alt="Slide 24：CUDA 向量加法核函数示例" loading="lazy" /><figcaption>Slide 24：CUDA 向量加法核函数示例</figcaption></figure>
+<p><strong>示例</strong>：使用 CUDA 将两个向量相加（定义 CUDA 核函数，Define CUDA kernel function）</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">VecAddKernel</span><span class="hljs-params">(<span class="hljs-type">int</span>* A, <span class="hljs-type">int</span>* B, <span class="hljs-type">int</span>* C, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> i = blockDim.x * blockIdx.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (i &lt; n) {
+        C[i] = A[i] + B[i];
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    VecAddKernel&lt;&lt;&lt;<span class="hljs-number">1</span>, N&gt;&gt;&gt;(A, B, C, N);
+}
+</code></pre>
+<p><strong>代码解析</strong>：</p>
+<ul>
+<li><code>__global__</code> 声明该函数为运行在 GPU 上、由 CPU 调用的核函数。</li>
+<li>每个线程根据全局索引公式 <code>i = blockDim.x * blockIdx.x + threadIdx.x</code> 定位自身负责的数组元素，并通过 <code>if (i &lt; n)</code> 防止越界访问。</li>
+<li><code>main()</code> 中通过三重尖括号 <code>&lt;&lt;&lt;1, N&gt;&gt;&gt;</code> 启动 1 个线程块、包含 <code>N</code> 个线程来并行完成向量逐元素相加。</li>
+</ul>
+<h3 id="slide-25-cuda-核函数kernel核心概念">Slide 25 · CUDA 核函数（Kernel）核心概念</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-25.jpg" alt="Slide 25：CUDA 核函数核心概念" loading="lazy" /><figcaption>Slide 25：CUDA 核函数核心概念</figcaption></figure>
+<ul>
+<li>每个 <strong>Kernel</strong>（核函数）都是一个运行在 GPU 上的函数（程序）</li>
+<li>从单个线程的视角看，核函数代码本身是<strong>串行编写</strong>的（Program itself is serial）</li>
+<li>GPU 可以<strong>同时并发运行数以万计（10k+）的线程</strong></li>
+<li>每个线程利用自身的<strong>线程索引</strong>（thread index）去定位并计算属于自己的那一部分数据</li>
+</ul>
+<h3 id="slide-26-gpu-上的-simt-执行模型">Slide 26 · GPU 上的 SIMT 执行模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-26.jpg" alt="Slide 26：GPU 上的 SIMT 执行模型与线程层次" loading="lazy" /><figcaption>Slide 26：GPU 上的 SIMT 执行模型与线程层次</figcaption></figure>
+<p><strong>左侧核心要点</strong>：</p>
+<ul>
+<li><strong>SIMT</strong>：单指令多线程（Single Instruction Multiple Threads）</li>
+<li>线程（Threads）被组织为<strong>线程块</strong>（Thread Blocks）</li>
+<li>线程块（Thread Blocks）进一步被组织为<strong>网格</strong>（Grid）</li>
+<li>每个核函数在 GPU 上以“<strong>由线程块构成的网格，每个线程块由线程构成</strong>”（Grid of Blocks of Threads）的三级层次形式执行</li>
+</ul>
+<p><strong>右侧硬件抽象示意图</strong>：</p>
+<p>方框标示 <code>GPU</code>，内部排列多个 <code>SM</code>（流多处理器）单元，底部大括号标注总数 <strong>84</strong>（对应前文 RTX A6000 的 84 个 SM）。</p>
+<h3 id="slide-27-指令与线程块在-gpu-上的调度执行">Slide 27 · 指令与线程块在 GPU 上的调度执行</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-27.jpg" alt="Slide 27：Grid 中的线程块向 GPU SM 映射调度" loading="lazy" /><figcaption>Slide 27：Grid 中的线程块向 GPU SM 映射调度</figcaption></figure>
+<p><strong>图示说明（How instructions are executed on GPU）</strong>：</p>
+<ul>
+<li><strong>左侧逻辑视图（Grid）</strong>：浅蓝色 <code>Grid</code> 方框内包含多个独立的 <code>Thread Block</code>（线程块）。</li>
+<li><strong>右侧物理硬件（GPU）</strong>：方框内包含多个 <code>SM</code>（流多处理器）。</li>
+<li><strong>调度映射（黑色箭头）</strong>：硬件全局调度器（GigaThread Engine）将 Grid 中的各个 <code>Thread Block</code> 动态分配到不同的空闲 <code>SM</code> 上执行。同一 Thread Block 内的所有线程必然被调度到同一个 SM 上执行，从而保证块内线程可以共享片上 Shared Memory 并进行同步；而不同 Thread Block 之间相互独立，可按任意顺序并行或分批调度到任意 SM 上。</li>
+</ul>
+<h3 id="slide-28-核函数线程的执行粒度线程束warp">Slide 28 · 核函数线程的执行粒度：线程束（Warp）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-28.jpg" alt="Slide 28：SM 将线程块划分为 Warp 执行" loading="lazy" /><figcaption>Slide 28：SM 将线程块划分为 Warp 执行</figcaption></figure>
+<ul>
+<li>SM 会把分配给它的线程块（CUDA 程序实例）进一步划分为若干个 <strong>Warp（线程束）</strong></li>
+<li><strong>Warp</strong> 是 GPU 创建、管理、调度和执行线程的基本硬件单位</li>
+<li>每个 Warp 包含 <strong>32 个线程</strong>（课堂思考：为什么是 32？——这与 Slide 18/19 中每个 SM 分区内置 32 个执行核心及每周期 32 线程的 Warp 调度发射宽度严格一一对应）
+<ul>
+<li>同一 Warp 内的线程从相同的程序起始地址开始执行</li>
+<li>每个线程拥有自己独立的程序计数器（program counter）与寄存器（registers）</li>
+<li>在同一时钟周期内，Warp 内所有活跃线程执行一条共同的指令</li>
+<li>线程可以进行条件分支并独立执行（分支分化时由硬件掩码串行化不同路径，并在汇合点重新收敛）</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-29-gpu-上的-warp-调度与零开销上下文切换">Slide 29 · GPU 上的 Warp 调度与零开销上下文切换</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-29.jpg" alt="Slide 29：Warp 在 GPU 上的执行上下文与调度机制" loading="lazy" /><figcaption>Slide 29：Warp 在 GPU 上的执行上下文与调度机制</figcaption></figure>
+<ul>
+<li>在整个 Warp 的生命周期内，其<strong>执行上下文始终常驻在 SM 片上</strong>（包括程序计数器 Program counter、寄存器 Registers 以及共享内存 Shared memory），无需像 CPU 那样换入换出主存</li>
+<li>因此，<strong>Warp 到 Warp 之间的上下文切换是瞬时（零开销）的</strong>（Warp-to-warp context switch is instant）</li>
+<li>在运行期，<strong>Warp 调度器</strong>（warp scheduler）每个周期执行以下动作：
+<ul>
+<li>选择一个拥有就绪活跃线程（active threads）的 Warp（例如当其他 Warp 在等待显存访存数据时，立即切换去执行已就绪的 Warp 以隐藏访存延迟）</li>
+<li>向该 Warp 中的线程发射指令</li>
+</ul>
+</li>
+<li>单个 SM 上能同时驻留的 Warp 数量（即占用率 Occupancy），取决于每个线程/线程块所申请的寄存器与共享内存总量，以及 SM 可用的片上硬件资源上限</li>
+</ul>
+<h3 id="slide-30-单个线程块在单个-sm-上的并行执行">Slide 30 · 单个线程块在单个 SM 上的并行执行</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-30.jpg" alt="Slide 30：单个线程块拆分为 4 个 Warp 映射到 SM 的 4 个分区" loading="lazy" /><figcaption>Slide 30：单个线程块拆分为 4 个 Warp 映射到 SM 的 4 个分区</figcaption></figure>
+<p><strong>核心结论</strong>：每个 SM 在同一时刻可以并行执行 <strong>4 个 Warp</strong>（4 warps can be executed in parallel at one time on each SM）。</p>
+<p><strong>图示解读</strong>：</p>
+<ul>
+<li><strong>左侧（Grid 与 Thread Block）</strong>：<code>Grid</code> 中包含多个 <code>Thread Block</code>，前景的线程块被划分为 <code>Warp1</code>、<code>Warp2</code>、<code>Warp3</code>、<code>Warp4</code> 四个线程束（每个 32 线程，共 128 线程）。</li>
+<li><strong>右侧（GPU 与 SM）</strong>：<code>GPU</code> 内部展示单个 <code>SM</code>，被虚线十字划分为 4 个子分区（左上标注 <code>partition1</code>）。</li>
+<li><strong>紫色映射箭头</strong>：<code>Warp1</code>、<code>Warp2</code>、<code>Warp3</code>、<code>Warp4</code> 分别被映射到该 SM 的 4 个独立处理分区中同步并行执行。</li>
+</ul>
+<h3 id="slide-31-cpu-与-gpu-之间的数据传输与带宽层级">Slide 31 · CPU 与 GPU 之间的数据传输与带宽层级</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-31.jpg" alt="Slide 31：CPU-GPU 数据搬运路径与带宽层级" loading="lazy" /><figcaption>Slide 31：CPU-GPU 数据搬运路径与带宽层级</figcaption></figure>
+<p><strong>系统带宽层级对比图</strong>：</p>
+<ul>
+<li><strong>CPU ↔ System Memory（系统主存）</strong>：内存总线带宽约 <strong><code>64 ~ 512 GB/s</code></strong></li>
+<li><strong>CPU ↔ GPU（PCIe 总线）</strong>：PCIe Gen4 x16 互联带宽仅 <strong><code>32 GB/s</code></strong>（整个系统最窄的通信瓶颈）</li>
+<li><strong>GPU Memory（显存）↔ SM 阵列（84 个 SM）</strong>：RTX A6000 内部 GDDR6 显存带宽高达 <strong><code>768 GB/s</code></strong>（H100 的 HBM3 更是高达 3.2 TB/s）</li>
+</ul>
+<p><strong>数据流动色块示意</strong>：</p>
+<p>输入数据（蓝色方块）需先从 <code>System Memory</code> 经 <code>PCIe (32 GB/s)</code> 拷贝至 <code>GPU Memory</code>，再以高带宽（<code>768 GB/s</code>）送入 <code>SM</code> 进行计算；计算结果（橙色/浅杏色方块）由 <code>SM</code> 写回 <code>GPU Memory</code>，最终再经 <code>PCIe</code> 拷回 <code>System Memory</code>。由于 PCIe 带宽比 GPU 内部显存带宽低一个数量级以上，高效 GPU 编程的核心原则之一就是<strong>尽量减少 CPU-GPU 间的数据拷贝次数</strong>。</p>
+<h3 id="slide-32-cuda-代码编译流程nvcc">Slide 32 · CUDA 代码编译流程（NVCC）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-32.jpg" alt="Slide 32：NVCC 编译 CUDA 源代码流程图" loading="lazy" /><figcaption>Slide 32：NVCC 编译 CUDA 源代码流程图</figcaption></figure>
+<p><strong>编译流程图（自顶向下）</strong>：</p>
+<ol>
+<li><strong>输入源码</strong>：包含 CUDA 扩展语法的集成 C/C++ 程序（<code>Integrated C programs with CUDA extensions</code>，通常为 <code>.cu</code> 文件）</li>
+<li><strong>NVCC 编译器（NVCC Compiler）</strong>：将源码自动分离为两条编译管线：
+<ul>
+<li><strong>左侧主机代码（Host Code）</strong> → 交由 <code>Host C preprocessor, compiler / linker</code>（主机端 C/C++ 预处理器、编译器与链接器，如 <code>gcc</code>/<code>g++</code>）编译为 CPU 机器码</li>
+<li><strong>右侧设备代码（Device Code (PTX)）</strong> → 先编译为虚拟汇编指令集 PTX，再经由 <code>Device just-in-time compiler</code>（设备端即时编译器 / <code>ptxas</code>）生成目标 GPU 架构的本地机器指令（SASS）</li>
+</ul>
+</li>
+<li><strong>最终运行平台</strong>：整合输出至异构计算平台（<code>Heterogeneous Computing Platform with CPUs, GPUs</code>）执行</li>
+</ol>
+<p><strong>底部典型编译命令（生成供 Python/C++ 加载的共享动态库）</strong>：</p>
+<pre><code class="hljs language-bash">nvcc -o output.so --shared src.cu -Xcompiler -fPIC
+</code></pre>
+<ul>
+<li><code>-o output.so</code>：指定输出的共享库文件名</li>
+<li><code>--shared</code>：生成动态链接库（Shared Object）</li>
+<li><code>src.cu</code>：输入的 CUDA 源文件</li>
+<li><code>-Xcompiler -fPIC</code>：向底层主机 C++ 编译器透传 <code>-fPIC</code>（生成位置无关代码，Position-Independent Code）</li>
+</ul>
+<h2 id="五cuda-显存管理与异步拷贝">五、CUDA 显存管理与异步拷贝</h2>
+<h3 id="slide-33-本讲提纲cuda-显存操作">Slide 33 · 本讲提纲：CUDA 显存操作</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-33.jpg" alt="Slide 33：本讲提纲——CUDA 显存操作" loading="lazy" /><figcaption>Slide 33：本讲提纲——CUDA 显存操作</figcaption></figure>
+<p>当前箭头切换至第 4 部分：</p>
+<ol>
+<li>神经网络层与底层算子（Neural Network Layer and low-level operators）</li>
+<li>GPU 架构（GPU Architecture）</li>
+<li>GPU 上的程序执行（Program Execution on GPU）</li>
+<li><strong>当前章节</strong>：CUDA 显存操作（CUDA Memory Operation）</li>
+<li>定义 CUDA 核函数（Defining CUDA Kernel）</li>
+</ol>
+<h3 id="slide-34-cuda-程序执行的标准生命周期">Slide 34 · CUDA 程序执行的标准生命周期</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-34.jpg" alt="Slide 34：CUDA 程序执行的五个标准步骤" loading="lazy" /><figcaption>Slide 34：CUDA 程序执行的五个标准步骤</figcaption></figure>
+<p>一个标准的 CUDA 程序遵循以下五步执行流程：</p>
+<ol>
+<li><strong>分配显存</strong>：CPU 调用 <code>cudaMalloc</code> 在 GPU 上分配显存空间</li>
+<li><strong>拷入数据（Host → Device）</strong>：CPU 调用 <code>cudaMemcpy</code> 将输入数据从主存复制到 GPU 显存</li>
+<li><strong>启动核函数</strong>：CPU 在 GPU 上发起（launch）CUDA 核函数执行并行计算</li>
+<li><strong>拷回结果（Device → Host）</strong>：CPU 调用 <code>cudaMemcpy</code> 将计算结果从 GPU 显存复制回主存</li>
+<li><strong>释放显存</strong>：CPU 调用 <code>cudaFree</code> 释放不再使用的 GPU 显存</li>
+</ol>
+<h3 id="slide-35-分配-gpu-显存cudamalloc">Slide 35 · 分配 GPU 显存（<code>cudaMalloc</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-35.jpg" alt="Slide 35：cudaMalloc 接口、示例与二级指针内存图示" loading="lazy" /><figcaption>Slide 35：cudaMalloc 接口、示例与二级指针内存图示</figcaption></figure>
+<p><strong>API 函数签名</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">cudaError_t <span class="hljs-title">cudaMalloc</span><span class="hljs-params">(<span class="hljs-type">void</span>** devPtr, <span class="hljs-type">size_t</span> size)</span>
+</span></code></pre>
+<ul>
+<li><code>devPtr</code>：指向“已分配设备显存指针”的指针（二级指针，用于将分配好的 GPU 显存首地址写回给主机端指针变量）</li>
+<li><code>size</code>：请求分配的显存大小，单位为<strong>字节</strong>（bytes）</li>
+</ul>
+<p><strong>代码示例</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-type">int</span> *dA;
+<span class="hljs-built_in">cudaMalloc</span>(&amp;dA, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+
+<span class="hljs-type">float</span> *dB;
+<span class="hljs-built_in">cudaMalloc</span>(&amp;dB, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+</code></pre>
+<ul>
+<li><strong>可见性</strong>：通过 <code>cudaMalloc</code> 分配的全局显存可被 GPU 上的<strong>所有线程</strong>访问（The allocated mem is accessible by all threads）。</li>
+</ul>
+<p><strong>右侧指针内存示意图解读</strong>：</p>
+<ul>
+<li>在 <strong>CPU mem</strong> 中，指针变量 <code>devPtr</code> 自身存放在主机内存地址 <code>306</code> 处；调用 <code>cudaMalloc</code> 时传入的是它的地址 <code>&amp;devPtr</code>（值为 <code>306</code>）。</li>
+<li><code>cudaMalloc</code> 在 <strong>GPU memory</strong> 中分配了一段连续显存块（示例地址 <code>12, 13, 14, 15, 16</code>），并将该块的首地址 <code>12</code> 写入主机地址 <code>306</code> 处的 <code>devPtr</code> 变量中。</li>
+<li>由此，主机端变量 <code>devPtr</code> 存储的值为 <code>12</code>（指向 GPU 显存），但切记不可在 CPU 代码中直接解引用该 GPU 地址。</li>
+</ul>
+<h3 id="slide-36-释放-gpu-显存cudafree">Slide 36 · 释放 GPU 显存（<code>cudaFree</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-36.jpg" alt="Slide 36：cudaFree 释放 GPU 显存" loading="lazy" /><figcaption>Slide 36：cudaFree 释放 GPU 显存</figcaption></figure>
+<ul>
+<li><strong>重要提醒</strong>：切勿忘记释放显存（donot forgot!），否则会导致严重的显存泄漏（OOM）。</li>
+</ul>
+<p><strong>API 函数签名</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">cudaError_t <span class="hljs-title">cudaFree</span><span class="hljs-params">(<span class="hljs-type">void</span> *devPtr)</span></span>;
+</code></pre>
+<ul>
+<li><strong>参数说明（Parameters）</strong>：
+<ul>
+<li><code>devPtr</code>：指向待释放 GPU 显存区域的设备指针（A device pointer to the memory you want to free）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-37-gpu-内存层次结构">Slide 37 · GPU 内存层次结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-37.jpg" alt="Slide 37：GPU 寄存器、共享内存与全局显存三层结构" loading="lazy" /><figcaption>Slide 37：GPU 寄存器、共享内存与全局显存三层结构</figcaption></figure>
+<p>GPU 编程模型暴露了三类核心存储层级（速度由快到慢、作用域由小到大）：</p>
+<ul>
+<li><strong>私有寄存器（Private registers）</strong>
+<ul>
+<li>每个线程独享，<strong>访问速度最快</strong>（fastest to access）</li>
+</ul>
+</li>
+<li><strong>共享内存（Shared memory）</strong>
+<ul>
+<li>每个线程块（Thread Block）独享一份片上共享内存</li>
+<li>对同一线程块内的所有线程可见（Visible to all threads in a block）</li>
+<li>在 CUDA 代码中使用 <code>__shared__</code> 修饰符声明</li>
+</ul>
+</li>
+<li><strong>全局显存（Global GPU memory）</strong>
+<ul>
+<li>所有线程均可访问（All threads can access global gpu memory）</li>
+<li>在同一个应用程序的多次核函数启动之间数据持久存在（Persistent across kernel launches in the same app）</li>
+</ul>
+</li>
+</ul>
+<p>右侧附带 Ampere SM 微架构图，直观对应片上 <code>Register File</code>（寄存器）与底部 <code>128KB L1 Data Cache / Shared Memory</code>（共享内存）的物理位置。</p>
+<h3 id="slide-38-主机与设备间的数据拷贝cudamemcpy">Slide 38 · 主机与设备间的数据拷贝（<code>cudaMemcpy</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-38.jpg" alt="Slide 38：cudaMemcpy 主机与设备间数据拷贝" loading="lazy" /><figcaption>Slide 38：cudaMemcpy 主机与设备间数据拷贝</figcaption></figure>
+<p><strong>功能</strong>：在不同设备间复制数据——从 CPU 到 GPU，或从 GPU 到 CPU（Copy data from devices: cpu to gpu, gpu to cpu）。</p>
+<p><strong>API 函数签名</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">cudaError_t <span class="hljs-title">cudaMemcpy</span><span class="hljs-params">(<span class="hljs-type">void</span>* dst, <span class="hljs-type">const</span> <span class="hljs-type">void</span>* src,
+                       <span class="hljs-type">size_t</span> count, cudaMemcpyKind kind)</span>
+</span></code></pre>
+<p><strong>参数说明（Parameters）</strong>：</p>
+<ul>
+<li><code>dst</code>：目标内存地址（Destination memory address）</li>
+<li><code>src</code>：源内存地址（Source memory address）</li>
+<li><code>count</code>：待复制的数据大小，单位为<strong>字节</strong>（Size in bytes to copy）</li>
+<li><code>kind</code>：传输方向类型，常用 <code>cudaMemcpyHostToDevice</code>（主机到设备）或 <code>cudaMemcpyDeviceToHost</code>（设备到主机）</li>
+</ul>
+<p><strong>调用示例</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-built_in">cudaMemcpy</span>(dGPU, hCpu, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyHostToDevice);
+</code></pre>
+<h3 id="slide-39-h100-新增特性张量内存加速器tma">Slide 39 · H100 新增特性：张量内存加速器（TMA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-39.jpg" alt="Slide 39：H100 张量内存加速器 TMA 与二维张量分块异步拷贝" loading="lazy" /><figcaption>Slide 39：H100 张量内存加速器 TMA 与二维张量分块异步拷贝</figcaption></figure>
+<p><strong>异步拷贝 API 与同步屏障</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">cuda::memcpy_async</span><span class="hljs-params">(<span class="hljs-type">void</span>* destination, <span class="hljs-type">void</span> <span class="hljs-type">const</span>* source,
+    Shape size, cuda::barrier&lt;Scope, CompletionFunction&gt;&amp; barrier)</span></span>;
+
+barrier.<span class="hljs-built_in">wait</span>();
+</code></pre>
+<p><strong>下方示意图（内存中二维张量的 TMA 块拷贝）</strong>：</p>
+<ul>
+<li><strong>整体张量区域</strong>：绿色区域为 <code>2D Tensor in Mem</code>（内存中的二维张量），其有效尺寸为 <code>Tensor height</code> × <code>Tensor width</code>，左下角起点为 <code>base addr</code>（基地址）。</li>
+<li><strong>内存对齐填充</strong>：右侧黄色区域为 <code>padding</code>（对齐填充字节），因此行步长 <code>Tensor stride</code> 等于有效宽度加上填充宽度。</li>
+<li><strong>目标拷贝子块</strong>：绿色张量内部的粉色矩形区域为 <code>Region to copy</code>（待拷贝区域），尺寸为 <code>block height</code> × <code>block width</code>。</li>
+<li><strong>硬件优势</strong>：传统 GPU 需要线程手工计算每个元素的地址并逐个发起访存指令；而 H100 的 <strong>TMA（Tensor Memory Accelerator）</strong> 硬件单元只需单线程下发描述符（基址、步长、块尺寸），即可自动在全局显存与共享内存之间完成多维张量块的异步 DMA 搬运与越界填充，并结合 <code>cuda::barrier</code> 在传输完成时通知计算线程，极大释放计算核心与寄存器压力。</li>
+</ul>
+<h3 id="slide-40-hopper-gpu-中的异步执行流水线">Slide 40 · Hopper GPU 中的异步执行流水线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-40.jpg" alt="Slide 40：Hopper GPU 异步执行流水线与 A100/H100 同步原语对比" loading="lazy" /><figcaption>Slide 40：Hopper GPU 异步执行流水线与 A100/H100 同步原语对比</figcaption></figure>
+<p><strong>上图：三轨重叠的异步执行流水线示意图</strong></p>
+<p>三条水平时间轴展示了数据搬运与计算的完全重叠（绿、蓝、紫分别代表连续的三个数据分块 / 流水阶段）：</p>
+<ol>
+<li><strong>Async Mem Copy（异步内存拷贝轨道）</strong>：依次执行绿色 <code>Copy into SMEM</code> → 蓝色 <code>Copy</code> → 绿色 <code>Copy to Global</code>（写回全局显存）→ 紫色 <code>Copy</code> → 蓝色 <code>Copy</code> → 紫色 <code>Copy</code>。</li>
+<li><strong>Pipelined Processing（流水线计算轨道）</strong>：绿色分块拷贝就绪后立即启动绿色 <code>Process</code>，同时后台并行预取蓝色分块；绿色计算完成并触发写回时，无缝衔接蓝色 <code>Process</code> 与紫色 <code>Process</code>。</li>
+<li><strong>Independent Threads（独立线程工作轨道）</strong>：在等待异步拷贝或屏障期间，独立线程可同步执行绿色 <code>Independent Work</code>、蓝色 <code>Work</code>、紫色 <code>Work</code>，进一步掩盖延迟。</li>
+</ol>
+<p>黑色与蓝色斜向箭头清晰标注了各轨道间由异步事务屏障驱动的依赖触发关系。</p>
+<p><strong>下表：CUDA 编程模型异步原语在 A100 与 H100 上的硬件演进对比</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">CUDA 编程模型接口（CUDA Programming Model Exposure）</th>
+<th style="text-align:left">A100（Ampere）</th>
+<th style="text-align:left">H100 新增能力（New for H100）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>Barrier.arrive()</code>, <code>Barrier.wait()</code></td>
+<td style="text-align:left">异步屏障（Asynchronous Barrier）</td>
+<td style="text-align:left"><strong>异步事务屏障（Asynchronous Transaction Barrier）</strong>，可直接追踪异步拷贝完成的字节数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Barrier.arrive()</code>, <code>Barrier.wait()</code>（等待行为）</td>
+<td style="text-align:left">等待者在 SMEM 中自旋轮询（Waiter spins in SMEM）</td>
+<td style="text-align:left"><strong>等待者休眠直至所有线程/事务到达（Waiter sleeps until all threads arrive）</strong>，大幅降低功耗与指令发射占用</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Memcpy_async()</code></td>
+<td style="text-align:left">直接拷贝到 SMEM（Direct copy to SMEM，仍需线程逐元素发起）</td>
+<td style="text-align:left"><strong>专用异步内存拷贝硬件单元 TMA（Asynchronous mem copy unit, called TMA）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="六定义与调用-cuda-核函数及实战代码">六、定义与调用 CUDA 核函数及实战代码</h2>
+<h3 id="slide-41-本讲提纲定义-cuda-核函数">Slide 41 · 本讲提纲：定义 CUDA 核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-41.jpg" alt="Slide 41：本讲提纲——定义 CUDA 核函数" loading="lazy" /><figcaption>Slide 41：本讲提纲——定义 CUDA 核函数</figcaption></figure>
+<p>当前箭头切换至第 5 部分（最后一部分）：</p>
+<ol>
+<li>神经网络层与底层算子（Neural Network Layer and low-level operators）</li>
+<li>GPU 架构（GPU Architecture）</li>
+<li>GPU 上的程序执行（Program Execution on GPU）</li>
+<li>CUDA 显存操作（CUDA Memory Operation）</li>
+<li><strong>当前章节</strong>：定义 CUDA 核函数（Defining CUDA Kernel）</li>
+</ol>
+<h3 id="slide-42-主机与设备函数的限定符声明">Slide 42 · 主机与设备函数的限定符声明</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-42.jpg" alt="Slide 42：CUDA 主机与设备函数执行空间限定符" loading="lazy" /><figcaption>Slide 42：CUDA 主机与设备函数执行空间限定符</figcaption></figure>
+<ul>
+<li>主机端（host）与设备端（device）代码可以写在同一个 <code>.cu</code> 源文件中</li>
+<li>通过函数执行空间限定符（keyword）明确告知编译器该函数在哪里被调用、在哪里执行：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">关键字（keyword）</th>
+<th style="text-align:left">调用位置（call on）</th>
+<th style="text-align:left">执行位置（execute on）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>__global__</code></td>
+<td style="text-align:left">host（CPU）</td>
+<td style="text-align:left">device（GPU）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__</code></td>
+<td style="text-align:left">device（GPU）</td>
+<td style="text-align:left">device（GPU）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__host__</code></td>
+<td style="text-align:left">host（CPU）</td>
+<td style="text-align:left">host（CPU）</td>
+</tr>
+</tbody>
+</table></div>
+<p>（注：未添加任何限定符的普通函数默认为 <code>__host__</code>；<code>__host__ __device__</code> 也可组合使用以同时生成主机与设备两份代码。）</p>
+<h3 id="slide-43-定义在-gpu-上执行的核函数global">Slide 43 · 定义在 GPU 上执行的核函数（<code>__global__</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-43.jpg" alt="Slide 43：使用 __global__ 定义在 GPU 上执行的核函数" loading="lazy" /><figcaption>Slide 43：使用 __global__ 定义在 GPU 上执行的核函数</figcaption></figure>
+<p><strong>核心语法</strong>：使用 <code>__global__</code> 定义核函数（Define kernel function, <code>__global__</code>），其返回类型必须为 <code>void</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">VecAddKernel</span><span class="hljs-params">(<span class="hljs-type">int</span>* A, <span class="hljs-type">int</span>* B, <span class="hljs-type">int</span>* C, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> i = blockDim.x * blockIdx.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (i &lt; n) {
+        C[i] = A[i] + B[i];
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    VecAddKernel&lt;&lt;&lt;<span class="hljs-number">1</span>, N&gt;&gt;&gt;(A, B, C, N);
+}
+</code></pre>
+<h3 id="slide-44-运行时配置并调用核函数">Slide 44 · 运行时配置并调用核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-44.jpg" alt="Slide 44：在运行时指定 Grid 与 Block 维度调用核函数" loading="lazy" /><figcaption>Slide 44：在运行时指定 Grid 与 Block 维度调用核函数</figcaption></figure>
+<ul>
+<li>主机程序在<strong>运行时</strong>为核函数指定 Grid–Block–Thread 的执行配置（grid-block-threads configurations）：
+<ul>
+<li><code>Dg</code> 与 <code>Db</code> 的类型可以是 <code>dim3</code>（三维结构，缺省维度默认为 1）或 <code>int</code>（一维标量）</li>
+</ul>
+</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-function">dim3 <span class="hljs-title">Dg</span><span class="hljs-params">(<span class="hljs-number">4</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>)</span></span>;
+<span class="hljs-function">dim3 <span class="hljs-title">Db</span><span class="hljs-params">(<span class="hljs-number">8</span>, <span class="hljs-number">8</span>, <span class="hljs-number">1</span>)</span></span>;
+kernelFuncName&lt;&lt;&lt;Dg, Db&gt;&gt;&gt;(args);
+</code></pre>
+<ul>
+<li><strong><code>Dg</code></strong>：网格尺寸（size of grid，即包含的线程块数量）
+<ul>
+<li>总线程块数 = <code>Dg.x * Dg.y * Dg.z</code>（上例为 $4 \times 2 \times 1 = 8$ 个线程块）</li>
+</ul>
+</li>
+<li><strong><code>Db</code></strong>：线程块尺寸（size of block，即每个线程块包含的线程数量）
+<ul>
+<li>单块总线程数 = <code>Db.x * Db.y * Db.z</code>，<strong>硬件上限为不超过 1024</strong>（<code>&lt;= 1024</code>，上例为 $8 \times 8 \times 1 = 64$ 个线程）</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-45-设备端运行时内置变量">Slide 45 · 设备端运行时内置变量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-45.jpg" alt="Slide 45：CUDA 设备端内置坐标与维度变量" loading="lazy" /><figcaption>Slide 45：CUDA 设备端内置坐标与维度变量</figcaption></figure>
+<ul>
+<li>主机端在 GPU 设备上启动核函数</li>
+<li>每个核函数线程都需要知道“当前正在运行的是哪一个线程”</li>
+<li>编译器会自动为每个线程提供只读内置变量（built-in variables），均带有 <code>x</code>、<code>y</code>、<code>z</code> 三个分量字段：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">内置变量</th>
+<th style="text-align:left">类型</th>
+<th style="text-align:left">含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>gridDim</code></td>
+<td style="text-align:left"><code>dim3</code></td>
+<td style="text-align:left">网格（Grid）的维度大小（各维度的线程块数）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>blockIdx</code></td>
+<td style="text-align:left"><code>uint3</code></td>
+<td style="text-align:left">当前线程块（Block）在网格内的三维索引</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>blockDim</code></td>
+<td style="text-align:left"><code>dim3</code></td>
+<td style="text-align:left">线程块（Block）的维度大小（各维度的线程数）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>threadIdx</code></td>
+<td style="text-align:left"><code>uint3</code></td>
+<td style="text-align:left">当前线程（Thread）在所属线程块内的三维索引</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="slide-46-从-cpu-端启动-cuda-核函数">Slide 46 · 从 CPU 端启动 CUDA 核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-46.jpg" alt="Slide 46：从 CPU 端向上取整计算 Block 数并启动核函数" loading="lazy" /><figcaption>Slide 46：从 CPU 端向上取整计算 Block 数并启动核函数</figcaption></figure>
+<p><strong>在 GPU 上运行核函数（Running kernels on GPU）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// n: the size of the vector（向量长度）</span>
+<span class="hljs-type">int</span> n = <span class="hljs-number">1024</span>;
+<span class="hljs-type">int</span> threads_per_block = <span class="hljs-number">256</span>;
+<span class="hljs-type">int</span> num_blocks = (n + threads_per_block - <span class="hljs-number">1</span>) / threads_per_block;
+VecAddKernel&lt;&lt;&lt;num_blocks, threads_per_block&gt;&gt;&gt;(dA, dB, dC, n);
+</code></pre>
+<p><strong>工程要点</strong>：<code>(n + threads_per_block - 1) / threads_per_block</code> 是 CUDA 编程中最经典的<strong>整数向上取整公式</strong> $\lceil n / B \rceil$，确保即便 <code>n</code> 不能被 <code>threads_per_block</code> 整除，也能分配足够的线程块覆盖全部元素（多余的尾部线程由核函数内的 <code>if (i &lt; n)</code> 保护跳过）。</p>
+<h3 id="slide-47-矩阵计算的-cuda-代码示例章节过渡">Slide 47 · 矩阵计算的 CUDA 代码示例（章节过渡）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-47.jpg" alt="Slide 47：矩阵计算的 CUDA 代码示例过渡页" loading="lazy" /><figcaption>Slide 47：矩阵计算的 CUDA 代码示例过渡页</figcaption></figure>
+<ul>
+<li><strong>专题标题</strong>：面向矩阵计算的 CUDA 代码示例（CUDA Code Examples for Matrix Computation）</li>
+</ul>
+<p>本页引出后续多维线程索引与向量/矩阵计算的完整实现代码。</p>
+<h3 id="slide-48-基于-cuda-的矩阵乘法-notebook-示例">Slide 48 · 基于 CUDA 的矩阵乘法 Notebook 示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-48.jpg" alt="Slide 48：基于 CUDA 的矩阵乘法 Notebook 与 Colab 链接" loading="lazy" /><figcaption>Slide 48：基于 CUDA 的矩阵乘法 Notebook 与 Colab 链接</figcaption></figure>
+<p><strong>主题</strong>：使用 CUDA 实现矩阵乘法（Matrix Multiplication with CUDA）</p>
+<ul>
+<li>请参阅课程配套 Jupyter Notebook 代码示例（See notebook example.）</li>
+<li>代码仓库地址：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/simple_cuda_demo/CUDA_Code_Examples.ipynb">https://github.com/llmsystem/llmsys_code_examples/blob/main/simple_cuda_demo/CUDA_Code_Examples.ipynb</a></li>
+<li>可将其上传至 <strong>Google Colab</strong> 中直接配置 GPU 环境运行调试（You may upload and run it in Google Colab.）</li>
+</ul>
+<h3 id="slide-49-二维网格与线程块矩阵加法核函数">Slide 49 · 二维网格与线程块：矩阵加法核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-49.jpg" alt="Slide 49：使用二维线程索引实现矩阵加法核函数" loading="lazy" /><figcaption>Slide 49：使用二维线程索引实现矩阵加法核函数</figcaption></figure>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">MatAddKernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C, <span class="hljs-type">int</span> N)</span> </span>{
+    <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> j = blockIdx.y * blockDim.y + threadIdx.y;
+    C[i * N + j] = A[i * N + j] + B[i * N + j];
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">int</span> N = <span class="hljs-number">32</span>;
+    <span class="hljs-function">dim3 <span class="hljs-title">threads_per_block</span><span class="hljs-params">(N, N)</span></span>;
+    <span class="hljs-type">int</span> num_blocks = <span class="hljs-number">1</span>;
+    MatAddKernel&lt;&lt;&lt;num_blocks, threads_per_block&gt;&gt;&gt;(dA, dB, dC, N);
+}
+</code></pre>
+<p><strong>代码解析</strong>：</p>
+<ul>
+<li>对于 $N \times N$ 按行主序（row-major）展平存储的二维矩阵，每个线程通过二维全局坐标 <code>(i, j)</code> 映射到一维线性下标 <code>i * N + j</code>。</li>
+<li>当 $N = 32$ 时，单个线程块包含 $32 \times 32 = 1024$ 个线程，恰好触及单块最大线程数上限（1024），因此只需 <code>num_blocks = 1</code> 即可覆盖整个矩阵；若矩阵尺寸更大，则需扩展为二维 Grid（如 Slide 53 所示，并在核函数中加上 <code>if (i &lt; N &amp;&amp; j &lt; N)</code> 边界检查）。</li>
+</ul>
+<h3 id="slide-50-三维网格与线程块配置及-a6000-并发思考题">Slide 50 · 三维网格与线程块配置及 A6000 并发思考题</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-50.jpg" alt="Slide 50：三维 Grid 与 Block 配置及 A6000 并发执行思考题" loading="lazy" /><figcaption>Slide 50：三维 Grid 与 Block 配置及 A6000 并发执行思考题</figcaption></figure>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-function">dim3 <span class="hljs-title">threads_per_block</span><span class="hljs-params">(<span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">8</span>)</span></span>;
+    <span class="hljs-function">dim3 <span class="hljs-title">blocks_per_grid</span><span class="hljs-params">(<span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>)</span></span>;
+    fullKernel&lt;&lt;&lt;blocks_per_grid, threads_per_block&gt;&gt;&gt;(some_input, some_output);
+}
+</code></pre>
+<p><strong>配置维度计算</strong>：</p>
+<ul>
+<li>每个网格包含的线程块数：<code>24 blocks per grid</code>（$2 \times 3 \times 4 = 24$）</li>
+<li>每个线程块包含的线程数：<code>64 threads per block</code>（$2 \times 4 \times 8 = 64$，即 2 个 Warp）</li>
+<li>核函数启动的总线程数：<code>1536 threads in total</code>（$24 \times 64 = 1536$）</li>
+</ul>
+<p><strong>随堂思考题</strong>：能否在 NVIDIA A6000 上同时并发运行这全部 1536 个线程？（<code>can you run this simultaneously on A6000?</code>）</p>
+<ul>
+<li><strong>硬件验证</strong>：RTX A6000 拥有 84 个 SM、10,752 个并发核心（每个 SM 有 4 个分区，单周期可同时发射 4 个 Warp = 128 线程）。本次启动仅有 24 个线程块、每个线程块仅 2 个 Warp，24 个线程块可以一次性全部分配到 24 个不同的 SM 上（仅占用 84 个 SM 中的一小部分），且每个 SM 只需同时执行 2 个 Warp（远小于单 SM 的 4 分区并行能力），因此完全可以在 A6000 上<strong>真正同时并行执行</strong>。</li>
+</ul>
+<h3 id="slide-51-三维全局线程索引tid通用计算公式">Slide 51 · 三维全局线程索引（<code>tid</code>）通用计算公式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-51.jpg" alt="Slide 51：三维 Grid 与三维 Block 的全局线性线程索引计算" loading="lazy" /><figcaption>Slide 51：三维 Grid 与三维 Block 的全局线性线程索引计算</figcaption></figure>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">fullKernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* din, <span class="hljs-type">float</span>* dout)</span> </span>{
+    <span class="hljs-type">int</span> block_id = blockIdx.x
+                 + blockIdx.y * gridDim.x
+                 + blockIdx.z * gridDim.x * gridDim.y;
+    <span class="hljs-type">int</span> block_offset = block_id * blockDim.x * blockDim.y * blockDim.z;
+    <span class="hljs-type">int</span> thread_offset = threadIdx.x
+                      + threadIdx.y * blockDim.x
+                      + threadIdx.z * blockDim.x * blockDim.y;
+    <span class="hljs-type">int</span> tid = block_offset + thread_offset;
+    dout[tid] = <span class="hljs-built_in">func</span>(din[tid]);
+}
+</code></pre>
+<p><strong>三维展平公式拆解</strong>：</p>
+<ol>
+<li><strong>块全局编号 <code>block_id</code></strong>：在三维网格中按 <code>x</code> 最快变化、<code>y</code> 次之、<code>z</code> 最慢变化的顺序展平：
+\[\text{block\_id} = \text{blockIdx.x} + \text{blockIdx.y}\cdot\text{gridDim.x} + \text{blockIdx.z}\cdot\text{gridDim.x}\cdot\text{gridDim.y}\]</li>
+<li><strong>块起始偏移 <code>block_offset</code></strong>：当前线程块之前所有线程的总数：
+\[\text{block\_offset} = \text{block\_id} \times (\text{blockDim.x}\cdot\text{blockDim.y}\cdot\text{blockDim.z})\]</li>
+<li><strong>块内局部编号 <code>thread_offset</code></strong>：在三维线程块内以同样的 <code>x → y → z</code> 顺序展平：
+\[\text{thread\_offset} = \text{threadIdx.x} + \text{threadIdx.y}\cdot\text{blockDim.x} + \text{threadIdx.z}\cdot\text{blockDim.x}\cdot\text{blockDim.y}\]</li>
+<li><strong>全局唯一线程号 <code>tid</code></strong>：<code>tid = block_offset + thread_offset</code>，据此对一维连续显存 <code>din[tid]</code> 执行逐元素映射 <code>func(...)</code> 并写回 <code>dout[tid]</code>。</li>
+</ol>
+<h3 id="slide-52-完整示例cuda-向量加法端到端流程">Slide 52 · 完整示例：CUDA 向量加法端到端流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-52.jpg" alt="Slide 52：CUDA 向量加法端到端主机端封装函数" loading="lazy" /><figcaption>Slide 52：CUDA 向量加法端到端主机端封装函数</figcaption></figure>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">VecAddCUDA</span><span class="hljs-params">(<span class="hljs-type">int</span>* Acpu, <span class="hljs-type">int</span>* Bcpu, <span class="hljs-type">int</span>* Ccpu, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> *dA, *dB, *dC;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;dA, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;dB, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;dC, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+
+    <span class="hljs-built_in">cudaMemcpy</span>(dA, Acpu, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyHostToDevice);
+    <span class="hljs-built_in">cudaMemcpy</span>(dB, Bcpu, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyHostToDevice);
+
+    <span class="hljs-type">int</span> threads_per_block = <span class="hljs-number">256</span>;
+    <span class="hljs-type">int</span> num_blocks = (n + threads_per_block - <span class="hljs-number">1</span>) / threads_per_block;
+    VecAddKernel&lt;&lt;&lt;num_blocks, threads_per_block&gt;&gt;&gt;(dA, dB, dC, n);
+
+    <span class="hljs-built_in">cudaMemcpy</span>(Ccpu, dC, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-built_in">cudaFree</span>(dA);
+    <span class="hljs-built_in">cudaFree</span>(dB);
+    <span class="hljs-built_in">cudaFree</span>(dC);
+}
+</code></pre>
+<p>完整串联了 CUDA 执行的五个步骤：显存分配（<code>cudaMalloc</code>）→ 主机到设备拷贝（<code>cudaMemcpyHostToDevice</code>）→ 一维网格/线程块配置与核函数启动 → 设备到主机拷贝（<code>cudaMemcpyDeviceToHost</code>）→ 显存释放（<code>cudaFree</code>）。</p>
+<h3 id="slide-53-完整示例cuda-矩阵加法端到端流程">Slide 53 · 完整示例：CUDA 矩阵加法端到端流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-53.jpg" alt="Slide 53：CUDA 矩阵加法端到端主机端封装函数" loading="lazy" /><figcaption>Slide 53：CUDA 矩阵加法端到端主机端封装函数</figcaption></figure>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">MatAddCUDA</span><span class="hljs-params">(<span class="hljs-type">int</span>* Acpu, <span class="hljs-type">int</span>* Bcpu, <span class="hljs-type">int</span>* Ccpu, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> *dA, *dB, *dC;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;dA, n * n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;dB, n * n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;dC, n * n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+
+    <span class="hljs-built_in">cudaMemcpy</span>(dA, Acpu, n * n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyHostToDevice);
+    <span class="hljs-built_in">cudaMemcpy</span>(dB, Bcpu, n * n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyHostToDevice);
+
+    <span class="hljs-type">int</span> THREADS = <span class="hljs-number">32</span>;
+    <span class="hljs-type">int</span> BLOCKS = (n + THREADS - <span class="hljs-number">1</span>) / THREADS;
+    <span class="hljs-function">dim3 <span class="hljs-title">threads</span><span class="hljs-params">(THREADS, THREADS)</span></span>; <span class="hljs-comment">// should be &lt;= 1024</span>
+    <span class="hljs-function">dim3 <span class="hljs-title">blocks</span><span class="hljs-params">(BLOCKS, BLOCKS)</span></span>;
+    MatAddKernel&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;(dA, dB, dC, n);
+
+    <span class="hljs-built_in">cudaMemcpy</span>(Ccpu, dC, n * n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-built_in">cudaFree</span>(dA);
+    <span class="hljs-built_in">cudaFree</span>(dB);
+    <span class="hljs-built_in">cudaFree</span>(dC);
+}
+</code></pre>
+<p><strong>要点说明</strong>：</p>
+<ul>
+<li>矩阵规模为 $n \times n$，显存分配与拷贝字节数均为 <code>n * n * sizeof(int)</code>。</li>
+<li>使用二维 <code>dim3 threads(32, 32)</code>（每块 1024 线程，满足 <code>&lt;= 1024</code> 约束）与二维 <code>dim3 blocks(BLOCKS, BLOCKS)</code> 覆盖任意尺寸的方阵（实际生产代码中 <code>MatAddKernel</code> 需配套 <code>if (i &lt; n &amp;&amp; j &lt; n)</code> 边界防护，且指针类型需与 <code>int*</code> 保持一致）。</li>
+</ul>
+<h2 id="七课程总结推荐阅读与作业测验">七、课程总结、推荐阅读与作业测验</h2>
+<h3 id="slide-54-总结一神经网络层与底层算子">Slide 54 · 总结一：神经网络层与底层算子</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-54.jpg" alt="Slide 54：课程总结一——神经网络层与底层计算算子" loading="lazy" /><figcaption>Slide 54：课程总结一——神经网络层与底层计算算子</figcaption></figure>
+<ul>
+<li><strong>神经网络（Neural network）</strong>
+<ul>
+<li>由若干网络层（layers）组合而成，每一层定义了输入与输出的向量/嵌入表示（vectors / embeddings）</li>
+<li>每一层的计算均可分解为底层基础算子（low-level operators），并最终交由底层计算设备（GPU、CPU、FPGA 等）执行</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-55-总结二gpu-硬件架构与线程组织层次">Slide 55 · 总结二：GPU 硬件架构与线程组织层次</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-55.jpg" alt="Slide 55：课程总结二——GPU 硬件架构与线程组织层次" loading="lazy" /><figcaption>Slide 55：课程总结二——GPU 硬件架构与线程组织层次</figcaption></figure>
+<ul>
+<li><strong>GPU 硬件组成</strong>
+<ul>
+<li><strong>流多处理器（SMs，streaming processing units）</strong>
+<ul>
+<li>每个 SM 包含 4 个处理分区，每个分区配备 32 个计算核心</li>
+<li>配备片上共享 L1 缓存（shared L1 cache）</li>
+</ul>
+</li>
+<li><strong>全局显存（memory）</strong></li>
+<li><strong>二级缓存（L2 cache）</strong>：由芯片上所有 SM 共同共享</li>
+</ul>
+</li>
+<li><strong>线程组织层次</strong>
+<ul>
+<li>线程按“由线程块组成的网格（grid of thread blocks）”进行组织</li>
+<li>每个线程块在调度到单个 SM 后，被划分为多个 <strong>Warp</strong> 在该 SM 上并行执行</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-56-总结三cuda-基础操作流程">Slide 56 · 总结三：CUDA 基础操作流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-56.jpg" alt="Slide 56：课程总结三——CUDA 基础操作流程" loading="lazy" /><figcaption>Slide 56：课程总结三——CUDA 基础操作流程</figcaption></figure>
+<ul>
+<li><strong>基础 GPU CUDA 编程操作</strong>
+<ul>
+<li><strong>显存分配</strong>（memory allocation）：<code>cudaMalloc</code> / <code>cudaFree</code></li>
+<li><strong>数据搬运</strong>（data movement）：<code>cudaMemcpy</code></li>
+<li><strong>创建线程并在 SM 上运行</strong>（creating threads and running on SMs）
+<ul>
+<li>通过执行配置指定网格内的线程块数量与每块内的线程数量</li>
+</ul>
+</li>
+<li><strong>在线程内定位并访问 GPU 显存中的数据</strong>（referring to data in GPU memory within a thread）
+<ul>
+<li>利用编译器内置的线程/块索引变量（<code>gridDim</code>、<code>blockIdx</code>、<code>blockDim</code>、<code>threadIdx</code>）计算目标数据下标</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-57-推荐阅读材料">Slide 57 · 推荐阅读材料</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-57.jpg" alt="Slide 57：推荐阅读——大规模并行处理器编程第 4 版" loading="lazy" /><figcaption>Slide 57：推荐阅读——大规模并行处理器编程第 4 版</figcaption></figure>
+<ul>
+<li><strong>教材章节</strong>：《Programming Massively Parallel Processors》（《大规模并行处理器编程》）第 4 版，第 2、3、4 章（Chap 2, 3, 4）</li>
+<li><strong>在线阅读链接</strong>：<a href="https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu">https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu</a></li>
+<li><strong>访问权限</strong>：对 CMU 在校学生免费开放（Free for CMU students）</li>
+</ul>
+<h3 id="slide-58-作业一assignment-1">Slide 58 · 作业一（Assignment 1）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-58.jpg" alt="Slide 58：Assignment 1 作业发布链接" loading="lazy" /><figcaption>Slide 58：Assignment 1 作业发布链接</figcaption></figure>
+<ul>
+<li><strong>作业主页</strong>：<a href="https://llmsystem.github.io/llmsystemhomework/">https://llmsystem.github.io/llmsystemhomework/</a></li>
+<li>本站中文导读与实现解析请见：<a href="../hw1-cuda/">Assignment 1：CUDA 并行核函数编程</a></li>
+</ul>
+<h3 id="slide-59-随堂测验quiz-12">Slide 59 · 随堂测验（Quiz 1.2）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec02-gpu-programming/slide-59.jpg" alt="Slide 59：随堂测验 Quiz 1.2" loading="lazy" /><figcaption>Slide 59：随堂测验 Quiz 1.2</figcaption></figure>
+<ul>
+<li><strong>课堂环节</strong>：Quiz 1.2（随堂测验，检验本讲 GPU 硬件架构、Warp 执行机制与 CUDA 核函数索引计算掌握情况）</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec01-intro/"><span class="pager-dir">← 上一节 (L01)</span><span class="pager-title">L01 · LLM 系统导论</span></a>
+        <a class="pager-card next" href="../lec03-gpu-acceleration/"><span class="pager-dir">下一节 (L03) →</span><span class="pager-title">L03 · GPU 性能加速</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程引入与大语言模型扩展挑战">一、课程引入与大语言模型扩展挑战</a></li><li class="toc-h3"><a href="#slide-01-课程标题gpu-编程gpu-programming">Slide 01 · 课程标题：GPU 编程（GPU Programming）</a></li><li class="toc-h3"><a href="#slide-02-回顾自回归语言模型">Slide 02 · 回顾：自回归语言模型</a></li><li class="toc-h3"><a href="#slide-03-回顾大语言模型的规模扩展">Slide 03 · 回顾：大语言模型的规模扩展</a></li><li class="toc-h3"><a href="#slide-04-扩展至更大规模-llm-的系统挑战">Slide 04 · 扩展至更大规模 LLM 的系统挑战</a></li><li class="toc-h2"><a href="#二神经网络层与底层计算算子">二、神经网络层与底层计算算子</a></li><li class="toc-h3"><a href="#slide-05-本讲提纲神经网络层与底层算子">Slide 05 · 本讲提纲：神经网络层与底层算子</a></li><li class="toc-h3"><a href="#slide-06-文本分类任务示例">Slide 06 · 文本分类任务示例</a></li><li class="toc-h3"><a href="#slide-07-简单前馈神经网络结构">Slide 07 · 简单前馈神经网络结构</a></li><li class="toc-h3"><a href="#slide-08-底层计算算子">Slide 08 · 底层计算算子</a></li><li class="toc-h2"><a href="#三gpu-硬件与服务器架构">三、GPU 硬件与服务器架构</a></li><li class="toc-h3"><a href="#slide-09-本讲提纲gpu-架构">Slide 09 · 本讲提纲：GPU 架构</a></li><li class="toc-h3"><a href="#slide-10-计算设备对比cpugpu-与-fpga">Slide 10 · 计算设备对比（CPU、GPU 与 FPGA）</a></li><li class="toc-h3"><a href="#slide-11-现代计算服务器硬件配置">Slide 11 · 现代计算服务器硬件配置</a></li><li class="toc-h3"><a href="#slide-12-gpu-间高速互联通信">Slide 12 · GPU 间高速互联通信</a></li><li class="toc-h3"><a href="#slide-13-现代计算服务器拓扑架构">Slide 13 · 现代计算服务器拓扑架构</a></li><li class="toc-h3"><a href="#slide-14-gpu-服务器内部算力发生之所">Slide 14 · GPU 服务器内部：算力发生之所</a></li><li class="toc-h3"><a href="#slide-15-nvidia-数据中心-gpu-产品线对比">Slide 15 · NVIDIA 数据中心 GPU 产品线对比</a></li><li class="toc-h3"><a href="#slide-16-nvidia-rtx-a6000ga102架构剖析">Slide 16 · NVIDIA RTX A6000（GA102）架构剖析</a></li><li class="toc-h3"><a href="#slide-17-nvidia-h100hopper整卡架构剖析">Slide 17 · NVIDIA H100（Hopper）整卡架构剖析</a></li><li class="toc-h3"><a href="#slide-18-流多处理器sm微架构ampere">Slide 18 · 流多处理器（SM）微架构（Ampere）</a></li><li class="toc-h3"><a href="#slide-19-h100-流多处理器sm微架构hopper">Slide 19 · H100 流多处理器（SM）微架构（Hopper）</a></li><li class="toc-h3"><a href="#slide-20-h100-新增特性fp8-运算与张量核心流水线">Slide 20 · H100 新增特性：FP8 运算与张量核心流水线</a></li><li class="toc-h3"><a href="#slide-21-cpu-与-gpu-核心规格横向对比">Slide 21 · CPU 与 GPU 核心规格横向对比</a></li><li class="toc-h2"><a href="#四gpu-上的程序执行模型">四、GPU 上的程序执行模型</a></li><li class="toc-h3"><a href="#slide-22-本讲提纲gpu-上的程序执行">Slide 22 · 本讲提纲：GPU 上的程序执行</a></li><li class="toc-h3"><a href="#slide-23-gpu-异构编程模型host-与-device">Slide 23 · GPU 异构编程模型（Host 与 Device）</a></li><li class="toc-h3"><a href="#slide-24-cuda-示例向量加法核函数">Slide 24 · CUDA 示例：向量加法核函数</a></li><li class="toc-h3"><a href="#slide-25-cuda-核函数kernel核心概念">Slide 25 · CUDA 核函数（Kernel）核心概念</a></li><li class="toc-h3"><a href="#slide-26-gpu-上的-simt-执行模型">Slide 26 · GPU 上的 SIMT 执行模型</a></li><li class="toc-h3"><a href="#slide-27-指令与线程块在-gpu-上的调度执行">Slide 27 · 指令与线程块在 GPU 上的调度执行</a></li><li class="toc-h3"><a href="#slide-28-核函数线程的执行粒度线程束warp">Slide 28 · 核函数线程的执行粒度：线程束（Warp）</a></li><li class="toc-h3"><a href="#slide-29-gpu-上的-warp-调度与零开销上下文切换">Slide 29 · GPU 上的 Warp 调度与零开销上下文切换</a></li><li class="toc-h3"><a href="#slide-30-单个线程块在单个-sm-上的并行执行">Slide 30 · 单个线程块在单个 SM 上的并行执行</a></li><li class="toc-h3"><a href="#slide-31-cpu-与-gpu-之间的数据传输与带宽层级">Slide 31 · CPU 与 GPU 之间的数据传输与带宽层级</a></li><li class="toc-h3"><a href="#slide-32-cuda-代码编译流程nvcc">Slide 32 · CUDA 代码编译流程（NVCC）</a></li><li class="toc-h2"><a href="#五cuda-显存管理与异步拷贝">五、CUDA 显存管理与异步拷贝</a></li><li class="toc-h3"><a href="#slide-33-本讲提纲cuda-显存操作">Slide 33 · 本讲提纲：CUDA 显存操作</a></li><li class="toc-h3"><a href="#slide-34-cuda-程序执行的标准生命周期">Slide 34 · CUDA 程序执行的标准生命周期</a></li><li class="toc-h3"><a href="#slide-35-分配-gpu-显存cudamalloc">Slide 35 · 分配 GPU 显存（cudaMalloc）</a></li><li class="toc-h3"><a href="#slide-36-释放-gpu-显存cudafree">Slide 36 · 释放 GPU 显存（cudaFree）</a></li><li class="toc-h3"><a href="#slide-37-gpu-内存层次结构">Slide 37 · GPU 内存层次结构</a></li><li class="toc-h3"><a href="#slide-38-主机与设备间的数据拷贝cudamemcpy">Slide 38 · 主机与设备间的数据拷贝（cudaMemcpy）</a></li><li class="toc-h3"><a href="#slide-39-h100-新增特性张量内存加速器tma">Slide 39 · H100 新增特性：张量内存加速器（TMA）</a></li><li class="toc-h3"><a href="#slide-40-hopper-gpu-中的异步执行流水线">Slide 40 · Hopper GPU 中的异步执行流水线</a></li><li class="toc-h2"><a href="#六定义与调用-cuda-核函数及实战代码">六、定义与调用 CUDA 核函数及实战代码</a></li><li class="toc-h3"><a href="#slide-41-本讲提纲定义-cuda-核函数">Slide 41 · 本讲提纲：定义 CUDA 核函数</a></li><li class="toc-h3"><a href="#slide-42-主机与设备函数的限定符声明">Slide 42 · 主机与设备函数的限定符声明</a></li><li class="toc-h3"><a href="#slide-43-定义在-gpu-上执行的核函数global">Slide 43 · 定义在 GPU 上执行的核函数（__global__）</a></li><li class="toc-h3"><a href="#slide-44-运行时配置并调用核函数">Slide 44 · 运行时配置并调用核函数</a></li><li class="toc-h3"><a href="#slide-45-设备端运行时内置变量">Slide 45 · 设备端运行时内置变量</a></li><li class="toc-h3"><a href="#slide-46-从-cpu-端启动-cuda-核函数">Slide 46 · 从 CPU 端启动 CUDA 核函数</a></li><li class="toc-h3"><a href="#slide-47-矩阵计算的-cuda-代码示例章节过渡">Slide 47 · 矩阵计算的 CUDA 代码示例（章节过渡）</a></li><li class="toc-h3"><a href="#slide-48-基于-cuda-的矩阵乘法-notebook-示例">Slide 48 · 基于 CUDA 的矩阵乘法 Notebook 示例</a></li><li class="toc-h3"><a href="#slide-49-二维网格与线程块矩阵加法核函数">Slide 49 · 二维网格与线程块：矩阵加法核函数</a></li><li class="toc-h3"><a href="#slide-50-三维网格与线程块配置及-a6000-并发思考题">Slide 50 · 三维网格与线程块配置及 A6000 并发思考题</a></li><li class="toc-h3"><a href="#slide-51-三维全局线程索引tid通用计算公式">Slide 51 · 三维全局线程索引（tid）通用计算公式</a></li><li class="toc-h3"><a href="#slide-52-完整示例cuda-向量加法端到端流程">Slide 52 · 完整示例：CUDA 向量加法端到端流程</a></li><li class="toc-h3"><a href="#slide-53-完整示例cuda-矩阵加法端到端流程">Slide 53 · 完整示例：CUDA 矩阵加法端到端流程</a></li><li class="toc-h2"><a href="#七课程总结推荐阅读与作业测验">七、课程总结、推荐阅读与作业测验</a></li><li class="toc-h3"><a href="#slide-54-总结一神经网络层与底层算子">Slide 54 · 总结一：神经网络层与底层算子</a></li><li class="toc-h3"><a href="#slide-55-总结二gpu-硬件架构与线程组织层次">Slide 55 · 总结二：GPU 硬件架构与线程组织层次</a></li><li class="toc-h3"><a href="#slide-56-总结三cuda-基础操作流程">Slide 56 · 总结三：CUDA 基础操作流程</a></li><li class="toc-h3"><a href="#slide-57-推荐阅读材料">Slide 57 · 推荐阅读材料</a></li><li class="toc-h3"><a href="#slide-58-作业一assignment-1">Slide 58 · 作业一（Assignment 1）</a></li><li class="toc-h3"><a href="#slide-59-随堂测验quiz-12">Slide 59 · 随堂测验（Quiz 1.2）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

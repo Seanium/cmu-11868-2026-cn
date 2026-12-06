@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 05：大语言模型架构与预训练（LLM Architecture） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="Transformer 演进、位置编码、GQA/MLA、归一化与预训练目标" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec05-llm-architecture/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/" class="active"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L05 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 05：大语言模型架构与预训练（LLM Architecture）</h1>
+        <p class="chapter-subtitle">Transformer 演进、位置编码、GQA/MLA、归一化与预训练目标</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec05-llm-architecture/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导览与前置回顾">一、课程导览与前置回顾</h2>
+<h3 id="slide-01-大语言模型架构transformer-及其变体">Slide 01 · 大语言模型架构：Transformer 及其变体</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-01.jpg" alt="Slide 01：大语言模型架构 Transformer 及其变体" loading="lazy" /><figcaption>Slide 01：大语言模型架构 Transformer 及其变体</figcaption></figure>
+<p><strong>大语言模型架构：Transformer 及其变体</strong>（LLM Architecture: Transformer and variants）</p>
+<ul>
+<li>主讲人：Lei Li（李磊）</li>
+<li>所属机构：卡内基梅隆大学计算机科学学院（Carnegie Mellon University, School of Computer Science）语言技术研究所（Language Technologies Institute, LTI）</li>
+<li>课程标识：LLM Systems（大语言模型系统，CMU 11-868）</li>
+</ul>
+<hr>
+<h3 id="slide-02-上节回顾计算图自动微分与深度学习框架">Slide 02 · 上节回顾：计算图、自动微分与深度学习框架</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-02.jpg" alt="Slide 02：上节回顾 计算图与自动微分" loading="lazy" /><figcaption>Slide 02：上节回顾 计算图与自动微分</figcaption></figure>
+<p>回顾上一讲 <a href="../lec04-dlframework/">Lecture 04（深度学习框架与自动微分）</a> 的核心内容：</p>
+<ul>
+<li><strong>神经网络参数学习</strong>（Learning parameters of an NN）依赖于梯度计算（gradient calculation）。</li>
+<li><strong>计算图</strong>（Computation Graph）：
+<ul>
+<li>执行前向计算的方式是沿有向无环图（DAG）进行<strong>拓扑遍历</strong>（topological traversal）。</li>
+</ul>
+</li>
+<li><strong>自动微分</strong>（Auto Differentiation）：
+<ul>
+<li>构建用于梯度计算的<strong>反向计算图</strong>（backward computation graph）。</li>
+</ul>
+</li>
+<li><strong>系统整合：深度学习框架</strong>（Deep Learning Framework）：
+<ol>
+<li><strong>定义程序</strong>：即构建包含占位符（placeholders）、变量（variable）与算子（operation）节点的符号计算图（symbolic computation graph）。</li>
+<li><strong>执行程序</strong>：在一组可用硬件设备上执行（经优化的）计算图。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-03-本讲议程一编码器-解码器架构">Slide 03 · 本讲议程（一）：编码器-解码器架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-03.jpg" alt="Slide 03：本讲议程 编码器-解码器架构" loading="lazy" /><figcaption>Slide 03：本讲议程 编码器-解码器架构</figcaption></figure>
+<p>本讲围绕四大核心模块展开，当前红色箭头指向第一部分：</p>
+<ul>
+<li>$\Rightarrow$ <strong>编码器-解码器架构</strong>（Encoder-decoder Architecture）</li>
+<li><strong>Transformer 模型</strong>（Transformer Model）
+<ul>
+<li>嵌入层（Embedding）</li>
+<li>多头注意力与解码器自注意力（Multihead Attention, Decoder Self-Attention）</li>
+<li>前馈网络与 SwiGLU（FFN and SwiGLU）</li>
+<li>层归一化（Layernorm）</li>
+<li>旋转位置嵌入（RoPE）</li>
+</ul>
+</li>
+<li><strong>Transformer 的训练技术与性能</strong>（Training Techniques and Performance of Transformer）</li>
+<li><strong>预训练大语言模型</strong>（Pretrained LLMs）</li>
+</ul>
+<hr>
+<h2 id="二编码器-解码器架构与注意力机制动机">二、编码器-解码器架构与注意力机制动机</h2>
+<h3 id="slide-04-语言模型的三种架构类型">Slide 04 · 语言模型的三种架构类型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-04.jpg" alt="Slide 04：语言模型的三种架构类型" loading="lazy" /><figcaption>Slide 04：语言模型的三种架构类型</figcaption></figure>
+<p>本页从架构拓扑与生成范式两个维度，将主流语言模型划分为三类：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构类型</th>
+<th style="text-align:left">生成范式与特征</th>
+<th style="text-align:left">结构示意</th>
+<th style="text-align:left">代表模型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>仅编码器</strong>（Encoder-only）</td>
+<td style="text-align:left">掩码语言模型（Masked LM）、非自回归（Non-autoregressive）</td>
+<td style="text-align:left">单个 <code>Encoder</code> 模块</td>
+<td style="text-align:left">BERT、RoBERTa、ESM（面向蛋白质序列）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>编码器-解码器</strong>（Encoder-decoder）</td>
+<td style="text-align:left">条件序列到序列生成</td>
+<td style="text-align:left"><code>Encoder</code> 输出经箭头传入 <code>Decoder</code></td>
+<td style="text-align:left">T5、T5Gemma</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>仅解码器</strong>（Decoder-only）</td>
+<td style="text-align:left">自回归（Autoregressive）</td>
+<td style="text-align:left">单个 <code>Decoder</code> 模块</td>
+<td style="text-align:left">GPT、LLaMA、QWen、ProGen（面向蛋白质序列）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-05-编码器-解码器encoder-decoder范式">Slide 05 · 编码器-解码器（Encoder-Decoder）范式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-05.jpg" alt="Slide 05：编码器-解码器范式" loading="lazy" /><figcaption>Slide 05：编码器-解码器范式</figcaption></figure>
+<p>左侧架构图以中译英任务为例展示编码器-解码器的数据流：</p>
+<ul>
+<li><strong>源序列</strong>（Source）：<code>我喜欢唱歌和跳舞。</code> 输入至 <strong>Encoder</strong>，编码后的上下文表示沿有向边传递至 <strong>Decoder</strong>。</li>
+<li><strong>目标序列</strong>（target）：<strong>Decoder</strong> 基于编码器表示生成 <code>I like singing and dancing.</code>。</li>
+</ul>
+<p>右侧框出的核心概率分解公式：</p>
+<p>\[p_\theta(y \mid x) = \prod_{i} p(y_i \mid x, y_{1:i-1})\]</p>
+<ul>
+<li>箭头指向下划线标注的 $p(y_i \mid x, y_{1:i-1})$：该条件概率分布由神经网络（即 <strong>Transformer</strong>）进行建模。</li>
+</ul>
+<hr>
+<h3 id="slide-06-序列到序列学习seq2seq">Slide 06 · 序列到序列学习（Seq2Seq）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-06.jpg" alt="Slide 06：序列到序列学习" loading="lazy" /><figcaption>Slide 06：序列到序列学习</figcaption></figure>
+<ul>
+<li><strong>条件文本生成</strong>（Conditional text generation）：直接学习一个从源序列映射到目标序列的函数：</li>
+</ul>
+<p>\[p_\theta(y \mid x) = \prod_{t} p(y_t \mid x, y_{1:t-1}; \theta)\]</p>
+<ul>
+<li><strong>早期的编码器/解码器主干</strong>：循环神经网络 <strong>LSTM</strong> 或 <strong>GRU</strong>。</li>
+</ul>
+<p><strong>底部展开结构图解析</strong>：</p>
+<ul>
+<li><strong>Encoder（左侧 5 步 RNN）</strong>：按时间步依次读入源序列词元嵌入（蓝色向量）<code>I</code>、<code>like</code>、<code>dancing</code>、<code>.</code>、<code>&lt;eos&gt;</code>，每步更新隐状态向量（紫色向量）并向右传递；最终隐状态汇总整句语义，作为初始状态送入解码器。</li>
+<li><strong>Decoder（右侧 4 步 RNN）</strong>：以 <code>&lt;bos&gt;</code> 为起始输入，自回归逐词生成目标序列（Target）：读入 <code>&lt;bos&gt;</code> 预测 <code>我</code>，读入 <code>我</code> 预测 <code>喜欢</code>，读入 <code>喜欢</code> 预测 <code>跳舞</code>，读入 <code>跳舞</code> 预测 <code>&lt;eos&gt;</code> 结束生成。</li>
+<li>参考文献：Sutskever et al., <em>Sequence to Sequence Learning with Neural Networks</em>, 2014.</li>
+</ul>
+<hr>
+<h3 id="slide-07-新架构的设计动机全局上下文与并行编码">Slide 07 · 新架构的设计动机：全局上下文与并行编码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-07.jpg" alt="Slide 07：新架构的设计动机" loading="lazy" /><figcaption>Slide 07：新架构的设计动机</figcaption></figure>
+<p>针对 RNN/LSTM 串行递归难以并行且存在长程信息瓶颈的局限，本页提出新架构的核心设计动机：</p>
+<ul>
+<li><strong>全局上下文与并行化</strong>（Full context and parallel）：在编码器与解码器两端均采用<strong>注意力机制</strong>（Attention）。</li>
+<li><strong>摒弃循环结构 $\implies$ 并发编码</strong>（no recurrent $\implies$ concurrent encoding）：不再依赖逐步递推隐状态，能够同时对整个源序列执行并行编码。</li>
+</ul>
+<p>下方沿用中译英编码器-解码器示意图（Source: <code>我喜欢唱歌和跳舞。</code> $\to$ <code>Encoder</code> $\to$ <code>Decoder</code> $\to$ target: <code>I like singing and dancing.</code>）。</p>
+<hr>
+<h3 id="slide-08-注意力机制的动机跨语言词对齐差异">Slide 08 · 注意力机制的动机：跨语言词对齐差异</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-08.jpg" alt="Slide 08：注意力机制的动机 跨语言词对齐差异" loading="lazy" /><figcaption>Slide 08：注意力机制的动机 跨语言词对齐差异</figcaption></figure>
+<p>本页以同一语义在法语、英语、日语三种语言中的逐词对齐图，直观说明为何翻译任务需要灵活的词级动态对齐能力：</p>
+<ul>
+<li><strong>法语（顶部）</strong>：<code>Je veux essayer un costume que j'ai vu dans une boutique en face de l'hôtel</code></li>
+<li><strong>英语（中部）</strong>：<code>I want to try on a suit that I saw in a shop that's across the street from the hotel</code></li>
+<li><strong>日语（底部）</strong>：<code>私は ホテル の 向かいに ある お店 で 見た スーツを 着て み たい です。</code></li>
+</ul>
+<p><strong>对齐连线观察</strong>：</p>
+<ul>
+<li><strong>法语—英语</strong>之间词序高度近似单调（连线大多近似垂直或轻微斜交，如 <code>Je</code>—<code>I</code>、<code>un costume</code>—<code>a suit</code>、<code>l'hôtel</code>—<code>the hotel</code>）。</li>
+<li><strong>英语—日语</strong>之间除主语 <code>I</code>—<code>私は</code> 保持句首对应外，其余成分几乎呈<strong>完全逆序交叉</strong>（连线在中段大幅交叉，例如句尾的 <code>the hotel</code> 对应日语靠前的 <code>ホテル</code>，而靠前的 <code>want</code> 对应日语句末的 <code>たい</code>）。</li>
+<li>固定窗口或单向递推很难高效捕获这种远距离重排关系，因此需要<strong>注意力机制</strong>在任意位置对之间建立直接的动态对齐权重。</li>
+</ul>
+<hr>
+<h2 id="三transformer-模型核心组件与现代变体">三、Transformer 模型核心组件与现代变体</h2>
+<h3 id="slide-09-本讲议程二transformer-模型">Slide 09 · 本讲议程（二）：Transformer 模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-09.jpg" alt="Slide 09：本讲议程 Transformer 模型" loading="lazy" /><figcaption>Slide 09：本讲议程 Transformer 模型</figcaption></figure>
+<p>本页红色箭头推进至第二部分：</p>
+<ul>
+<li>编码器-解码器架构（Encoder-decoder Architecture）</li>
+<li>$\Rightarrow$ <strong>Transformer 模型</strong>（Transformer Model）
+<ul>
+<li>嵌入层（Embedding）</li>
+<li>多头注意力与解码器自注意力（Multihead Attention, Decoder Self-Attention）</li>
+<li>前馈网络与 SwiGLU（FFN and SwiGLU）</li>
+<li>层归一化（Layernorm）</li>
+<li>旋转位置嵌入（RoPE）</li>
+</ul>
+</li>
+<li>Transformer 的训练技术与性能（Training Techniques and Performance of Transformer）</li>
+<li>预训练大语言模型（Pretrained LLMs）</li>
+</ul>
+<hr>
+<h3 id="slide-10-transformer-整体架构与数据流">Slide 10 · Transformer 整体架构与数据流</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-10.jpg" alt="Slide 10：Transformer 整体架构与数据流" loading="lazy" /><figcaption>Slide 10：Transformer 整体架构与数据流</figcaption></figure>
+<p>本页以中译英实例完整描绘经典 Encoder-Decoder Transformer（Vaswani et al., <em>Attention Is All You Need</em>, 2017）的内部数据流：</p>
+<ul>
+<li><strong>源端嵌入与编码器</strong>（左侧虚线框 <code>Encoder</code>）：
+<ul>
+<li>源句 <code>我 喜 欢 唱 歌 和 跳 舞 。</code> 通过左侧 <strong>Token Embedding Table</strong>（<code>我 一 和 ...</code>）查表映射为词元向量，并加上位置嵌入（<code>+pos emb</code>）。</li>
+<li>经过多层堆叠的 <strong>MHA + FFN</strong>（多头注意力 + 前馈网络）模块；虚线箭簇表明编码器内每个位置都与整句所有位置执行双向交互，输出顶部整句上下文隐藏表示序列。</li>
+</ul>
+</li>
+<li><strong>跨注意力连接</strong>（顶部粗黑总线）：编码器顶层输出向量序列作为 Key/Value 同时馈入解码器的每一层 <code>MHA + FFN</code>。</li>
+<li><strong>目标端嵌入与解码器</strong>（右侧虚线框 <code>Decoder</code>）：
+<ul>
+<li>目标词元序列以 <code>&lt;BOS&gt;</code>、<code>I</code>、<code>like</code> 为输入，经右侧 <strong>Token Embedding Table</strong>（<code>I like you ...</code>）查表并加上位置嵌入（<code>+pos emb</code>）。</li>
+<li>解码器内多层 <code>MHA + FFN</code> 之间的彩色有向箭头仅指向当前位置及左侧历史位置（绿色：第 1 位仅看自身；橙色：第 2 位看前两位；青色：第 3 位看前三位），体现<strong>单向因果自注意力</strong>。</li>
+<li>每步顶层输出经 <strong>Softmax</strong> 预测下一个词元（<code>I</code>、<code>like</code>、<code>singing</code>，完整目标为 <code>I like singing and dancing.</code>），推理时前一步预测的词元回填至下一步输入。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-11-词元嵌入与位置嵌入embedding">Slide 11 · 词元嵌入与位置嵌入（Embedding）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-11.jpg" alt="Slide 11：词元嵌入与位置嵌入" loading="lazy" /><figcaption>Slide 11：词元嵌入与位置嵌入</figcaption></figure>
+<ul>
+<li><strong>词元嵌入</strong>（Token Embedding，分词技术将在下一讲 <a href="../lec06-tokenization/">Lecture 06（分词与词嵌入）</a> 详述）：
+<ul>
+<li>将离散的词元索引映射为稠密向量：$\text{token index} \to \text{vector}$。</li>
+<li>输入嵌入与输出投影可从同一查找表（lookup table）中<strong>共享（绑定，tied）权重</strong>。</li>
+</ul>
+</li>
+<li><strong>位置嵌入</strong>（Positional Embedding）：
+<ul>
+<li>用于区分处于序列不同位置的词元；将位置标签映射为与词元嵌入维度 $d$ 相同的向量。</li>
+<li>对于第 $t$ 个位置、第 $i$ 组维度（偶维 $2i$ 与奇维 $2i+1$），幻灯片给出的正弦余弦公式为：</li>
+</ul>
+</li>
+</ul>
+<p>\[PE_{t, 2i} = \sin\left(\frac{t}{1000^{2i/d}}\right)\]</p>
+<p>\[PE_{t, 2i+1} = \cos\left(\frac{t}{1000^{2i/d}}\right)\]</p>
+<blockquote>
+<p><strong>注</strong>：原版幻灯片此处底数印作 $1000$，Vaswani et al. (2017) 原始论文标准底数为 $10000$。</p>
+</blockquote>
+<hr>
+<h3 id="slide-12-正弦余弦位置嵌入sinusoidal-positional-embedding">Slide 12 · 正弦余弦位置嵌入（Sinusoidal Positional Embedding）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-12.jpg" alt="Slide 12：正弦余弦位置嵌入热力图" loading="lazy" /><figcaption>Slide 12：正弦余弦位置嵌入热力图</figcaption></figure>
+<p>左侧复现第 $t$ 个位置、第 $i$ 组维度的正弦余弦位置编码公式：</p>
+<p>\[PE_{t, 2i} = \sin\left(\frac{t}{1000^{2i/d}}\right), \qquad PE_{t, 2i+1} = \cos\left(\frac{t}{1000^{2i/d}}\right)\]</p>
+<p><strong>右侧热力图解析</strong>（<em>128-Dimensional Positional Encoding Heatmap</em>）：</p>
+<ul>
+<li><strong>横轴</strong>：位置时间步 <code>Position (Timestep): 1000</code>（范围 $0$ 至 $999$）。</li>
+<li><strong>纵轴</strong>：嵌入维度 <code>Embedding Dimension: 128</code>（从顶部 $0$ 向下递增至 $127$）。</li>
+<li><strong>颜色条</strong>：嵌入数值范围 $[-1.00, +1.00]$（深红接近 $-1.0$，白色为 $0.0$，深蓝接近 $+1.0$）。</li>
+<li><strong>频率分布特征</strong>：低维度索引（图上方）振荡波长极短、频率极高，对相邻细粒度位置敏感；高维度索引（图下方）波长呈几何级数拉长、变化平缓，负责编码长距离全局位置信息，构成类似多尺度二进制时钟的连续位置表征。</li>
+</ul>
+<hr>
+<h3 id="slide-13-多头注意力multi-head-attention">Slide 13 · 多头注意力（Multi-head Attention）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-13.jpg" alt="Slide 13：多头注意力" loading="lazy" /><figcaption>Slide 13：多头注意力</figcaption></figure>
+<ul>
+<li>不再对每个词元仅使用单一向量执行一次注意力计算；</li>
+<li>而是将其<strong>拆分到多个注意力头</strong>（multiple heads）的子空间中；</li>
+<li>每个头独立执行缩放点积注意力（Scaled Dot-Product Attention），最后拼接并通过输出线性投影合并：</li>
+</ul>
+<p>\[\mathrm{Head}_i = \mathrm{Attention}\left(Q W_i^Q,\; K W_i^K,\; V W_i^V\right)\]</p>
+<p>\[\mathrm{MultiHead}(Q, K, V) = \mathrm{Concat}\left(\mathrm{Head}_1, \mathrm{Head}_2, \dots, \mathrm{Head}_h\right) W^O\]</p>
+<p><strong>右侧结构图</strong>：输入 $Q, K, V$ 分别经过 $h$ 组独立的 <code>Linear</code> 投影层，并行输入 $h$ 层堆叠的 <code>Scaled Dot-Product Attention</code> 模块，输出沿特征维 <code>Concat</code> 拼接后再经过一层 <code>Linear</code>（即 $W^O$）输出。</p>
+<hr>
+<h3 id="slide-14-多头注意力的矩阵维度与缩放因子">Slide 14 · 多头注意力的矩阵维度与缩放因子</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-14.jpg" alt="Slide 14：多头注意力的矩阵维度与缩放因子" loading="lazy" /><figcaption>Slide 14：多头注意力的矩阵维度与缩放因子</figcaption></figure>
+<p>本页引用 Jay Alammar 的 <em>The Illustrated Transformer</em> 图示，拆解单头注意力的矩阵乘法形状：</p>
+<ul>
+<li>$X$ 为来自上一层的输入嵌入矩阵，形状为 $\text{num of tok} \times \text{dim}$（序列长度 $\times$ 隐藏维度）。</li>
+<li><strong>线性投影（左侧）</strong>：
+<ul>
+<li><strong>Query</strong>：$X \times W^Q = Q$</li>
+<li><strong>Key</strong>：$X \times W^K = K$</li>
+<li><strong>Value</strong>：$X \times W^V = V$</li>
+</ul>
+</li>
+<li><strong>缩放点积注意力（右侧）</strong>：</li>
+</ul>
+<p>\[Z = \mathrm{softmax}\left(\frac{Q \times K^T}{\sqrt{d_k}}\right) V\]</p>
+<ul>
+<li>其中 $Q \times K^T$ 产生形状为 <code>sent len x sent len</code>（序列长度 $\times$ 序列长度）的注意力分数矩阵；</li>
+<li>经 $\mathrm{softmax}$ 归一化并与 $V$ 相乘后，得到输出矩阵 $Z$，形状为 <code>len x dim</code>（序列长度 $\times$ 头部维度）。</li>
+<li><strong>课堂思考问题</strong>：<strong>为什么要点积除以 $\sqrt{d}$？（Q: why divided by sqrt(d)?）</strong>
+<ul>
+<li><strong>原理解析</strong>：假设 $q, k$ 各分量独立同分布且均值为 $0$、方差为 $1$，则点积 $q \cdot k = \sum_{j=1}^{d_k} q_j k_j$ 的方差为 $d_k$。当 $d_k$ 较大时，点积数值幅度过大，会将 Softmax 推向梯度几乎为零的饱和区；除以 $\sqrt{d_k}$ 可将方差重新缩放回 $1$，维持梯度稳定。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-15-多头注意力与前馈网络mha-amp-ffn内部结构">Slide 15 · 多头注意力与前馈网络（MHA &amp; FFN）内部结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-15.jpg" alt="Slide 15：多头注意力与前馈网络内部结构" loading="lazy" /><figcaption>Slide 15：多头注意力与前馈网络内部结构</figcaption></figure>
+<p>本页给出单个 Transformer 层内部 <strong>MHA</strong> 与 <strong>FFN</strong> 两大子层的完整计算公式与数据流图：</p>
+<ul>
+<li><strong>顶部公式</strong>：</li>
+</ul>
+<p>\[\mathrm{Attention}(Q, K, V, x) = \mathrm{Softmax}\left(\frac{(Qx)^T Kx}{\sqrt{d}}\right) \cdot (Vx)^T\]</p>
+<p>\[\mathrm{FFN}(x) = \max(0,\; x \cdot W_1 + b_1) \cdot W_2 + b_2\]</p>
+<ul>
+<li><strong>左侧 MHA 子层数据流</strong>：
+<ol>
+<li>底部输入向量序列 $x$ 分别投影为 $Qx$、$Kx$、$Vx$（图中虚线框显示按多头切分）。</li>
+<li>$Qx$ 与 $Kx$ 做点积并缩放：$(Qx)^T \times Kx / \sqrt{d_k}$，经 <strong>Softmax</strong> 得到多头注意力权重立方体（蓝白方格矩阵栈）。</li>
+<li>注意力权重与 $Vx$ 相乘（<code>×</code>），拼接输出（绿色向量）后通过输出 <strong>Linear</strong> 层（红色向量）。</li>
+<li>经 <strong>LayerNorm</strong> 归一化（图中给出逐元素归一化公式）：</li>
+</ol>
+</li>
+</ul>
+<p>\[y_i = w_i \frac{x_i - \mu(x)}{\sigma(x)} + b_i\]</p>
+<ol start="5">
+<li>与来自底部的残差支路相加（<code>+</code>）后送入右侧 FFN 子层。</li>
+</ol>
+<ul>
+<li><strong>右侧 FFN 子层数据流</strong>：
+<ul>
+<li>输入向量依次经过 <code>Linear</code>（升维，黄色）$\to$ <code>ReLU</code> 激活（紫色）$\to$ <code>Linear</code>（降维回原隐藏维度，红色）$\to$ <code>LayerNorm</code>（灰色），最终与绕过 FFN 的<strong>残差连接</strong>（Residual Conn）相加（<code>+</code>）输出本层结果。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-16-注意力变体分组查询注意力gqa">Slide 16 · 注意力变体：分组查询注意力（GQA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-16.jpg" alt="Slide 16：分组查询注意力 GQA" loading="lazy" /><figcaption>Slide 16：分组查询注意力 GQA</figcaption></figure>
+<p>为降低推理阶段 KV Cache 显存占用与带宽压力，分组查询注意力（Grouped-Query Attention, GQA）将多个 Query 头编组，组内共享同一组 Key/Value 投影：</p>
+<p>\[\mathrm{Head}_i = \mathrm{Attention}\left(X W_h^Q,\; X W_{g(h)}^K,\; X W_{g(h)}^V\right)\]</p>
+<p>\[\mathrm{MultiHead}(Q, K, V) = \mathrm{Concat}\left(\mathrm{Head}_1, \mathrm{Head}_2, \dots, \mathrm{Head}_h\right) W^O\]</p>
+<p>其中 $g(h)$ 表示第 $h$ 个 Query 头所映射到的 KV 组索引。</p>
+<p><strong>底部对比图示</strong>：</p>
+<ul>
+<li><strong>Multi-head（左图，MHA）</strong>：8 个 Query 头（蓝色）一一对应 8 个独立 Key 头（粉色）与 8 个独立 Value 头（黄色）。</li>
+<li><strong>Grouped-query（右图，GQA）</strong>：同样 8 个 Query 头，每 2 个 Query 头为一组，仅共享 4 个 Key 头与 4 个 Value 头，直接将 KV 投影与 KV Cache 减半（推广至所有 Query 共享 1 组 KV 即为 MQA）。</li>
+<li>参考文献：Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico Lebrón, Sumit Sanghai, <em>GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints</em>, EMNLP 2023.</li>
+</ul>
+<hr>
+<h3 id="slide-17-注意力变体多头潜在注意力mla">Slide 17 · 注意力变体：多头潜在注意力（MLA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-17.jpg" alt="Slide 17：多头潜在注意力 MLA" loading="lazy" /><figcaption>Slide 17：多头潜在注意力 MLA</figcaption></figure>
+<ul>
+<li><strong>显存瓶颈</strong>：推理时缓存的 Keys 与 Values 占用大量 GPU 显存（后续将在 <a href="../lec20-pagedattention/">Lecture 20（PagedAttention 与 KV Cache）</a> 中深入讨论），单层单序列的 KV 元素量为：</li>
+</ul>
+<p>\[2 \cdot \mathrm{len} \cdot n_h \cdot d_h\]</p>
+<p>（右侧缩略图提示标准注意力计算中需保留历史所有词元的 $K^T$ 与 $V$ 矩阵）。</p>
+<ul>
+<li><strong>低秩潜在压缩思想</strong>：不再为每个词元、每个头分别缓存维度为 $d_h$ 的 $K, V$ 向量，而是将其压缩至秩为 $r$ 的低维潜在空间（latent space with rank $r$）：</li>
+</ul>
+<p>\[Q = X \cdot W_Q^D \cdot W_Q^U\]</p>
+<p>\[K = X \cdot W_{KV}^D \cdot W_K^U\]</p>
+<p>\[V = X \cdot W_{KV}^D \cdot W_V^U\]</p>
+<ul>
+<li>图中红色标注阐明矩阵维度与共享机制：
+<ul>
+<li>下投影矩阵 $W_Q^D, W_{KV}^D$ 维度为 $d \times r$；</li>
+<li>上投影矩阵 $W_Q^U, W_K^U, W_V^U$ 维度为 $r \times (n \cdot d_h)$；</li>
+<li><strong>Key 与 Value 共享同一个下投影矩阵 $W_{KV}^D$</strong>（Key and Value share down-projection）。</li>
+</ul>
+</li>
+<li><strong>工业界应用</strong>：首次提出于 <strong>DeepSeek-V2</strong>，已成为现代大语言模型广泛采用的注意力架构之一。</li>
+</ul>
+<hr>
+<h3 id="slide-18-多头潜在注意力mla的矩阵吸收与缓存推导">Slide 18 · 多头潜在注意力（MLA）的矩阵吸收与缓存推导</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-18.jpg" alt="Slide 18：多头潜在注意力 MLA 矩阵吸收推导" loading="lazy" /><figcaption>Slide 18：多头潜在注意力 MLA 矩阵吸收推导</figcaption></figure>
+<p>本页延续 MLA 的低秩分解公式（顶部再次强调：下投影为 $d \times r$、上投影为 $r \times (n \cdot d_h)$，且 <strong>Key 与 Value 不仅彼此共享下投影，还在所有注意力头之间共享</strong>），给出推理时避免显式还原完整 $K$ 矩阵的<strong>矩阵吸收</strong>（weight absorption）等价改写：</p>
+<p>\[Q = X \cdot W_Q^D \cdot W_Q^U, \qquad K = X \cdot W_{KV}^D \cdot W_K^U, \qquad V = X \cdot W_{KV}^D \cdot W_V^U\]</p>
+<p>对第 $h$ 个注意力头，展开 MLA 计算并利用矩阵乘法结合律重组：</p>
+<p>\[\begin{aligned}
+\mathrm{MLA}(x)_h &= \mathrm{Softmax}\left(\frac{X \cdot W_Q^D \cdot W_{Q,h}^U \cdot \left(X \cdot W_{KV}^D \cdot W_{K,h}^U\right)^T}{\sqrt{d_h}}\right) \cdot X \cdot W_{KV}^D \cdot W_{V,h}^U \\
+&= \mathrm{Softmax}\left(\frac{C_Q \cdot W_{QK,h} \cdot C_{KV}^T}{\sqrt{d_h}}\right) \cdot C_{KV} \cdot W_{V,h}^U
+\end{aligned}\]</p>
+<p>右下角红色标注列出<strong>预计算 / 缓存项</strong>（Precomputed/cached）：</p>
+<ul>
+<li><strong>离线预合并权重</strong>：$W_{QK,h} = W_{Q,h}^U \cdot \left(W_{K,h}^U\right)^T$</li>
+<li><strong>低秩潜在表示</strong>：$C_Q = X \cdot W_Q^D$，$C_{KV} = X \cdot W_{KV}^D$</li>
+</ul>
+<p>推理阶段只需在 KV Cache 中缓存极小维度的共享潜在向量 $C_{KV}$（每词元仅 $r$ 维，而非 $2 n_h d_h$ 维），即可通过吸收矩阵 $W_{QK,h}$ 直接计算各头注意力分数，大幅削减显存占用。</p>
+<hr>
+<h3 id="slide-19-解码器自注意力掩码decoder-self-attention-mask">Slide 19 · 解码器自注意力掩码（Decoder Self-Attention Mask）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-19.jpg" alt="Slide 19：解码器自注意力掩码" loading="lazy" /><figcaption>Slide 19：解码器自注意力掩码</figcaption></figure>
+<ul>
+<li><strong>编码器</strong>（Encoder）采用<strong>双向注意力</strong>（bidirectional attention），每个词元可关注序列中的所有位置。</li>
+<li><strong>解码器</strong>（Decoder）采用<strong>单向（因果）注意力</strong>（unidirectional attention）：
+<ul>
+<li>在执行 <code>Softmax</code> 之前，将当前位置右侧（未来词元）对应的注意力分数<strong>掩码置为 $-\infty$</strong>（Maskout right side before softmax (-inf)），经指数运算后权重精确变为 $0$，防止信息泄漏。</li>
+</ul>
+</li>
+</ul>
+<p><strong>图示说明</strong>：</p>
+<ul>
+<li><strong>左下 $5 \times 5$ 掩码网格</strong>：白色下三角区域（含主对角线）为允许关注的可见历史与当前位置，右上角深灰色上三角区域为被屏蔽的未来位置。</li>
+<li><strong>右侧缩放点积注意力框图</strong>（Scaled Dot-Product Attention）：自底向上依次为 <code>Q, K</code> $\to$ <code>MatMul</code> $\to$ <code>Scale</code> $\to$ <code>Mask (opt.)</code> $\to$ <code>SoftMax</code>，再与旁路直通的 <code>V</code> 做 <code>MatMul</code> 输出。</li>
+</ul>
+<hr>
+<h3 id="slide-20-基于-swiglu-的前馈网络ffn-with-swiglu">Slide 20 · 基于 SwiGLU 的前馈网络（FFN with SwiGLU）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-20.jpg" alt="Slide 20：基于 SwiGLU 的前馈网络" loading="lazy" /><figcaption>Slide 20：基于 SwiGLU 的前馈网络</figcaption></figure>
+<p>本页对比经典 ReLU FFN 与现代 LLM 标配的 SwiGLU FFN：</p>
+<ul>
+<li><strong>Swish 激活函数</strong>（左侧曲线与公式）：</li>
+</ul>
+<p>\[\mathrm{swish}(x) = x\,\sigma(\beta x), \qquad \sigma(x) = \frac{1}{1 + e^{-x}}\]</p>
+<ul>
+<li>左侧坐标曲线显示 Swish 是平滑、非单调激活函数：在 $x > 0$ 时近似线性增长，在 $x < 0$ 附近存在轻微负向凹谷并渐近趋于 $0$，避免了 ReLU 在负半轴梯度完全截断的问题。</li>
+<li><strong>传统 ReLU FFN</strong>（右上）：</li>
+</ul>
+<p>\[\mathrm{FFN}(x) = \max(0,\; x \cdot W_1 + b_1) \cdot W_2 + b_2\]</p>
+<ul>
+<li>仅含两个权重矩阵 $W_1, W_2$，中间隐藏层维度设为 $\mathrm{dim} = 4d$。</li>
+<li><strong>SwiGLU FFN</strong>（右下）：</li>
+</ul>
+<p>\[\mathrm{FFN}_{\mathrm{SwiGLU}}(x) = \left(\mathrm{Swish}(x \cdot W_1 + b_1) \odot (x \cdot W_2 + b_2)\right) \cdot W_3 + b_2\]</p>
+<blockquote>
+<p><strong>注</strong>：幻灯片末项偏置印作 $b_2$（标准记法通常记为 $b_3$，LLaMA 等现代实现则常省略全部偏置项）。</p>
+</blockquote>
+<ul>
+<li>包含三个线性变换矩阵 $W_1, W_2, W_3$（门控支路、值支路与输出投影）及逐元素哈达玛积 $\odot$。为与 ReLU FFN 保持相近的总参数量与计算量，中间维度按比例缩减为：</li>
+</ul>
+<p>\[\mathrm{dim} = \frac{2}{3} \times 4d\]</p>
+<ul>
+<li><strong>应用现状</strong>：被 <strong>LLaMA 及此后几乎所有现代大语言模型</strong>广泛采用（used in LLaMA and all later LLMs）。</li>
+</ul>
+<hr>
+<h3 id="slide-21-残差连接与层归一化post-norm-与-pre-norm">Slide 21 · 残差连接与层归一化（Post-norm 与 Pre-norm）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-21.jpg" alt="Slide 21：残差连接与层归一化" loading="lazy" /><figcaption>Slide 21：残差连接与层归一化</figcaption></figure>
+<p>左侧要点：</p>
+<ul>
+<li><strong>残差连接</strong>（Residual Connection）：在子层输入与输出间引入恒等捷径，缓解深层网络梯度消失。</li>
+<li><strong>层归一化作用</strong>：在每一层内部将特征激活标准化为<strong>零均值与单位方差</strong>（Make it zero mean and unit variance within layer）。</li>
+<li>两种主流排布范式：<strong>Post-norm</strong> 与 <strong>Pre-norm</strong>。</li>
+</ul>
+<p><strong>右侧结构对比图解析</strong>：</p>
+<ul>
+<li><strong>左列（Post-norm，原始 Transformer 2017 采用）</strong>：主干路径自下而上为 $x_l \to$ 分叉进入 <code>Multi-Head Attention</code> $\to$ <code>addition</code>（残差相加）$\to$ <strong><code>Layer Norm</code> 位于主干上</strong> $\to$ 分叉进入 <code>FFN</code> $\to$ <code>addition</code> $\to$ <strong><code>Layer Norm</code> 位于主干上</strong> $\to x_{l+1}$。残差主干被 LayerNorm 截断，深层训练时更容易出现梯度不稳定，往往需要精细的 Learning Rate Warmup。</li>
+<li><strong>右列（Pre-norm，GPT-2/3、LLaMA 等现代 LLM 采用）</strong>：<code>Layer Norm</code> 移入支路内部，置于 <code>Multi-Head Attention</code> 与 <code>FFN</code> 之前；主干灰色箭头从 $x_l$ 经两次 <code>addition</code> 无阻断直达 $x_{l+1}$，构成一条纯净的梯度高速通道，训练收敛显著更稳健。</li>
+</ul>
+<hr>
+<h3 id="slide-22-相对位置嵌入relative-positional-embedding">Slide 22 · 相对位置嵌入（Relative Positional Embedding）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-22.jpg" alt="Slide 22：相对位置嵌入" loading="lazy" /><figcaption>Slide 22：相对位置嵌入</figcaption></figure>
+<p>通过对比两个仅在句首相差一词的句子引出相对位置建模需求：</p>
+<ul>
+<li>例句 1：<code>&quot;I have a dream&quot;</code></li>
+<li>例句 2：<code>&quot;Today I have a dream&quot;</code></li>
+<li><strong>核心问题</strong>：在这两句话中，词元 <code>&quot;I&quot;</code> 与 <code>&quot;dream&quot;</code> 之间的注意力权重应当如何表现？</li>
+<li><strong>设计目标</strong>：确保两个词元嵌入之间的相似度<strong>仅依赖于它们的相对位置距离</strong>，而与各自在句子中的绝对位置无关（平移不变性）：</li>
+</ul>
+<p>\[\mathrm{Att}(x_i, x_j) = \mathrm{Att}(x_{i+\Delta}, x_{j+\Delta})\]</p>
+<hr>
+<h3 id="slide-23-旋转位置嵌入rope二维旋转原理">Slide 23 · 旋转位置嵌入（RoPE）：二维旋转原理</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-23.jpg" alt="Slide 23：旋转位置嵌入 RoPE 二维原理" loading="lazy" /><figcaption>Slide 23：旋转位置嵌入 RoPE 二维原理</figcaption></figure>
+<p>旋转位置嵌入（Rotary Position Embedding, RoPE）的核心目标是让注意力权重（仅）取决于位置差（make the attention weight depending (only) on position distance）。</p>
+<p>在二维平面（$d=2$）下，将位置 $m$ 处的二维向量 $x_m = (x_{m,1}, x_{m,2})^T$ 逆时针旋转角度 $m\theta$：</p>
+<p>\[f(x_m, m) = \begin{pmatrix} \cos(m\theta) & -\sin(m\theta) \\ \sin(m\theta) & \cos(m\theta) \end{pmatrix} \begin{pmatrix} x_{m,1} \\ x_{m,2} \end{pmatrix}\]</p>
+<p>由正交旋转矩阵性质 $R_m^T R_n = R_{n-m}$，两个位置旋转后向量的内积自动仅依赖相对位移 $n - m$：</p>
+<p>\[f(x_m, m) \cdot f(x_n, n) = x_m^T R_{n-m} x_n\]</p>
+<p><strong>底部 RoFormer 原理图解析</strong>：</p>
+<ul>
+<li>上半部分（$d=2$ 虚线框）：展示常数角频率 $\theta_1$ 与位置索引 $m$ 共同决定旋转角 $m\theta_1$，将原始 Query/Key 二维向量 $(x_1, x_2)$ 在平面坐标系中旋转至位置编码后的向量 $(x'_1, x'_2)$。</li>
+<li>下半部分（整句多维示意）：对句子 <code>Enhanced Transformer with Rotary Position Embedding</code>（位置 $1 \sim 6$），将每个词元的 $d$ 维 Query/Key 向量两两分组为 $d/2$ 对，分别施加对应频率 $\theta_1, \theta_2, \dots, \theta_{d/2}$ 的二维旋转，得到位置编码后的 Query/Key 向量。</li>
+<li>参考文献：Su et al., <em>RoFormer: Enhanced Transformer with Rotary Position Embedding</em>, 2021.</li>
+</ul>
+<hr>
+<h3 id="slide-24-旋转位置嵌入rope高维分块推广">Slide 24 · 旋转位置嵌入（RoPE）：高维分块推广</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-24.jpg" alt="Slide 24：旋转位置嵌入 RoPE 高维分块推广" loading="lazy" /><figcaption>Slide 24：旋转位置嵌入 RoPE 高维分块推广</figcaption></figure>
+<p>本页将 RoPE 从 $d=2$ 推广至高维向量（以 $d=4$ 为例）：通过<strong>分块对角旋转矩阵</strong>对每对相邻维度独立施加不同频率 $\theta_1, \theta_2, \dots$ 的二维旋转（非对角块全为 $0$）：</p>
+<p>\[f(x_m, m) = \begin{pmatrix} \cos(m\theta_1) & -\sin(m\theta_1) & 0 & 0 \\ \sin(m\theta_1) & \cos(m\theta_1) & 0 & 0 \\ 0 & 0 & \cos(m\theta_2) & -\sin(m\theta_2) \\ 0 & 0 & \sin(m\theta_2) & \cos(m\theta_2) \end{pmatrix} \begin{pmatrix} x_{m,1} \\ x_{m,2} \\ x_{m,3} \\ x_{m,4} \end{pmatrix}\]</p>
+<p>高维情形下同样严格满足相对位置内积恒等式：</p>
+<p>\[f(x_m, m)^T \cdot f(x_n, n) = x_m^T R_{n-m} x_n\]</p>
+<p>右下角附 RoFormer 多对维度并行旋转示意图。</p>
+<ul>
+<li>参考文献：Su et al., <em>RoFormer: Enhanced Transformer with Rotary Position Embedding</em>, 2021.</li>
+</ul>
+<hr>
+<h3 id="slide-25-稀疏注意力sparse-attention">Slide 25 · 稀疏注意力（Sparse Attention）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-25.jpg" alt="Slide 25：稀疏注意力" loading="lazy" /><figcaption>Slide 25：稀疏注意力</figcaption></figure>
+<ul>
+<li><strong>GPT-3 的注意力模式</strong>：交替使用<strong>稠密注意力</strong>（dense attention）与<strong>局部带状稀疏注意力</strong>（locally banded sparse attention）模式（Alternating dense and locally banded sparse attention patterns）。</li>
+</ul>
+<p><strong>底部三种注意力连接矩阵对比</strong>（上方小网格表示二维感受野示意，下方大矩阵为因果注意力连接掩码，深蓝为当前位置或直接局部关注，浅蓝为跨步/固定锚点关注，灰色为屏蔽位置）：</p>
+<ul>
+<li><strong>(a) Transformer</strong>：标准稠密因果注意力，下三角矩阵全部填充，时间与空间复杂度为 $O(n^2)$。</li>
+<li><strong>(b) Sparse Transformer (strided)</strong>：步长稀疏注意力，结合局部滑动带状窗口与固定步长周期性关注的斜线模式，将复杂度降至 $O(n\sqrt{n})$。</li>
+<li><strong>(c) Sparse Transformer (fixed)</strong>：固定块稀疏注意力，每个位置关注当前局部块内前序词元，并跨块关注若干固定列位置（摘要锚点词元）。</li>
+<li>参考文献：Brown, Tom, et al., <em>Language models are few-shot learners</em>, Advances in Neural Information Processing Systems 33 (2020): 1877–1901.</li>
+</ul>
+<hr>
+<h2 id="四transformer-训练技术与优化策略">四、Transformer 训练技术与优化策略</h2>
+<h3 id="slide-26-本讲议程三transformer-训练技术与性能">Slide 26 · 本讲议程（三）：Transformer 训练技术与性能</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-26.jpg" alt="Slide 26：本讲议程 Transformer 训练技术与性能" loading="lazy" /><figcaption>Slide 26：本讲议程 Transformer 训练技术与性能</figcaption></figure>
+<p>本页红色箭头推进至第三部分：</p>
+<ul>
+<li>编码器-解码器架构（Encoder-decoder Architecture）</li>
+<li>Transformer 模型（Transformer Model）
+<ul>
+<li>Embedding / Multihead Attention, Decoder Self-Attention / FFN and SwiGLU / Layernorm / RoPE</li>
+</ul>
+</li>
+<li>$\Rightarrow$ <strong>Transformer 的训练技术与性能</strong>（Training Techniques and Performance of Transformer）</li>
+<li>预训练大语言模型（Pretrained LLMs）</li>
+</ul>
+<hr>
+<h3 id="slide-27-原始论文中的-transformer-配置与结构">Slide 27 · 原始论文中的 Transformer 配置与结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-27.jpg" alt="Slide 27：原始论文中的 Transformer 配置与结构" loading="lazy" /><figcaption>Slide 27：原始论文中的 Transformer 配置与结构</figcaption></figure>
+<p>左侧列出 Vaswani et al. (2017) 原版 Transformer 的关键超参数规格：</p>
+<ul>
+<li>编码器层数：$C = 6$ 层（C layers of encoder (=6)）。</li>
+<li>解码器层数：$D = 6$ 层（D layers of decoder (=6)）。</li>
+<li>词元嵌入维度（Token Embedding）：<strong>512</strong>（base 版本），<strong>1024</strong>（large 版本）。</li>
+<li>前馈网络中间维度：<strong>FFN dim = 2048</strong>（对应 base 版本的 $4 \times 512$）。</li>
+</ul>
+<p><strong>右侧三层级联架构图</strong>（出自原论文 Fig. 1 与 Fig. 2）：</p>
+<ol>
+<li><strong>完整 Encoder-Decoder 框架</strong>：左侧编码器由 <code>Inputs</code> $\to$ <code>Input Embedding</code> + 正弦位置编码 $\to$ 堆叠的（<code>Multi-Head Attention</code> + <code>Add &amp; Norm</code> + <code>Feed Forward</code> + <code>Add &amp; Norm</code>）组成；右侧解码器接收右移目标序列 <code>Outputs (shifted right)</code> $\to$ <code>Output Embedding</code> + 正弦位置编码 $\to$ 堆叠的（<code>Masked Multi-Head Attention</code> + <code>Add &amp; Norm</code> + 交叉 <code>Multi-Head Attention</code> + <code>Add &amp; Norm</code> + <code>Feed Forward</code> + <code>Add &amp; Norm</code>）$\to$ <code>Linear</code> $\to$ <code>Softmax</code> 输出 <code>Output Probabilities</code>。</li>
+<li><strong>中层放大</strong>：<code>Multi-Head Attention</code> 的 $h$ 路并行线性投影、缩放点积注意力、<code>Concat</code> 与输出线性层。</li>
+<li><strong>最右放大</strong>：<code>Scaled Dot-Product Attention</code> 内部的 <code>MatMul</code> $\to$ <code>Scale</code> $\to$ <code>Mask (opt.)</code> $\to$ <code>SoftMax</code> $\to$ <code>MatMul</code>。</li>
+</ol>
+<hr>
+<h3 id="slide-28-transformer-的训练目标与教师强制teacher-forcing">Slide 28 · Transformer 的训练目标与教师强制（Teacher-Forcing）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-28.jpg" alt="Slide 28：Transformer 的训练目标与教师强制" loading="lazy" /><figcaption>Slide 28：Transformer 的训练目标与教师强制</figcaption></figure>
+<ul>
+<li>序列条件概率的链式分解：</li>
+</ul>
+<p>\[P(Y \mid X) = \prod P(y_t \mid y_{<t}, x)\]</p>
+<ul>
+<li><strong>训练损失函数：交叉熵</strong>（Training loss: Cross-Entropy）：</li>
+</ul>
+<p>\[\ell = -\sum_{n} \sum_{t} \log f_\theta(x_n, y_{n,1}, \dots, y_{n,t-1})\]</p>
+<p>其中 $f_\theta(\cdot)$ 给出模型在真实目标词元 $y_{n,t}$ 上的预测概率。</p>
+<ul>
+<li><strong>训练阶段采用教师强制</strong>（Teacher-forcing during training）：
+<ul>
+<li>在预测第 $t$ 个词元时，直接将<strong>真实标签前缀</strong>（groundtruth for prefix）送入解码器输入，而非使用模型上一步自身生成的预测词元；配合因果掩码，整个目标序列所有时间步可在单次前向传播中完全并行计算损失。</li>
+</ul>
+</li>
+</ul>
+<p>右侧再次附中译英编码器-解码器示意（Source: <code>我喜欢唱歌和跳舞。</code> $\to$ target: <code>I like singing and dancing</code>）。</p>
+<hr>
+<h3 id="slide-29-机器翻译中的-transformer-训练技巧">Slide 29 · 机器翻译中的 Transformer 训练技巧</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-29.jpg" alt="Slide 29：机器翻译中的 Transformer 训练技巧" loading="lazy" /><figcaption>Slide 29：机器翻译中的 Transformer 训练技巧</figcaption></figure>
+<p>本页总结原始 Transformer 论文在机器翻译（MT）任务上采用的三大正则化与词表工程细节：</p>
+<ul>
+<li><strong>Dropout</strong>：
+<ul>
+<li>施加在每个子层输出进入<strong>残差连接之前</strong>（Applied to before residual）；</li>
+<li>同时施加在词元嵌入与位置嵌入之和（embedding, pos emb.）上；</li>
+<li>丢弃概率 $p = 0.1 \sim 0.3$。</li>
+</ul>
+</li>
+<li><strong>标签平滑</strong>（Label smoothing）：
+<ul>
+<li>将 $0.1$ 的概率质量分配给非真实标签类别（0.1 probability assigned to non-truth）。</li>
+</ul>
+</li>
+<li><strong>词表构建</strong>（Vocabulary）：
+<ul>
+<li><strong>英德翻译（En-De）</strong>：使用 <strong>BPE</strong> 构建 37K 共享子词词表；</li>
+<li><strong>英法翻译（En-Fr）</strong>：使用 <strong>WordPiece</strong>（与 BPE 类似）构建 32K 子词词表。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-30-标签平滑label-smoothing">Slide 30 · 标签平滑（Label Smoothing）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-30.jpg" alt="Slide 30：标签平滑" loading="lazy" /><figcaption>Slide 30：标签平滑</figcaption></figure>
+<ul>
+<li>设 $y \in \mathbb{R}^n$ 为类别标签的独热编码（one-hot encoding）：</li>
+</ul>
+<p>\[y_i = \begin{cases} 1 & \text{if belongs to class } i \\ 0 & \text{otherwise} \end{cases}\]</p>
+<ul>
+<li><strong>动机</strong>：使用 Softmax 去逼近精确的 $0/1$ 硬标签非常困难（需要将正确类 logit 推向 $+\infty$，极易导致模型过度自信与过拟合）。</li>
+<li><strong>平滑后的软标签分布</strong>（The smoothed version）：</li>
+</ul>
+<p>\[y_i = \begin{cases} 1 - \epsilon & \text{if belongs to class } i \\ \epsilon / (n - 1) & \text{otherwise} \end{cases}\]</p>
+<ul>
+<li>工程实践中常用超参数：$\epsilon = 0.1$。</li>
+</ul>
+<hr>
+<h3 id="slide-31-批处理硬件训练规模与学习率调度">Slide 31 · 批处理、硬件训练规模与学习率调度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-31.jpg" alt="Slide 31：批处理 硬件训练规模与学习率调度" loading="lazy" /><figcaption>Slide 31：批处理 硬件训练规模与学习率调度</figcaption></figure>
+<ul>
+<li><strong>批处理与硬件</strong>（Batch &amp; Hardware，原幻灯片将 &quot;still need shuffling&quot; 与 &quot;Hardware&quot; 误连写为一行）：
+<ul>
+<li>按近似句子长度分组打包成 Batch（group by approximate sentence length），减少无效填充（padding）算力浪费；</li>
+<li>批间仍需执行随机打乱（still need shuffling）；</li>
+<li><strong>硬件规模</strong>：2017 年论文使用单机 8 卡 GPU（8 块 NVIDIA P100）；</li>
+<li><strong>base 模型</strong>：训练 100k 步，耗时 <strong>12 小时</strong>；</li>
+<li><strong>large 模型</strong>：训练 300k 步，耗时 <strong>3.5 天</strong>。</li>
+</ul>
+</li>
+<li><strong>Adam 优化器与学习率调度</strong>（Noam Scheduler）：
+<ul>
+<li>在预热阶段（warmup）线性增大学习率，随后按步数的逆平方根衰减：</li>
+</ul>
+</li>
+</ul>
+<p>\[\eta = \frac{1}{\sqrt{d}} \min\left(\frac{1}{\sqrt{t}},\; \frac{t}{\sqrt{t_0^3}}\right)\]</p>
+<p>其中 $d$ 为模型隐藏维度 $d_{\text{model}}$，$t$ 为当前训练步数，$t_0$ 为预热步数（warmup steps）。</p>
+<hr>
+<h3 id="slide-32-adam-优化器更新规则">Slide 32 · Adam 优化器更新规则</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-32.jpg" alt="Slide 32：Adam 优化器更新规则" loading="lazy" /><figcaption>Slide 32：Adam 优化器更新规则</figcaption></figure>
+<p>本页逐步列出 <strong>ADAM</strong> 优化器在时间步 $t \to t+1$ 的一阶矩、二阶矩与参数更新方程（右侧与顶部红色文字分别标注各公式的物理含义）：</p>
+<ol>
+<li><strong>一阶矩（动量，momentum）与二阶矩（未中心化方差，variance）递推</strong>（红色箭头指向 $\nabla\ell(x_t)$，标注为通过自动微分/反向传播获得的梯度 <code>Gradient (via autograd/backprop)</code>）：</li>
+</ol>
+<p>\[m_{t+1} = \beta_1 m_t - (1 - \beta_1)\nabla\ell(x_t)\]</p>
+<p>\[v_{t+1} = \beta_2 v_t + (1 - \beta_2)\left(\nabla\ell(x_t)\right)^2\]</p>
+<blockquote>
+<p><strong>注</strong>：原版幻灯片在一阶矩式中使用了减号；在标准 Adam 论文及下方减法更新规则 $x_{t+1} = x_t - \cdots \hat{m}_{t+1}$ 配套使用时，该项符号应为加号 $m_{t+1} = \beta_1 m_t + (1 - \beta_1)\nabla\ell(x_t)$。</p>
+</blockquote>
+<ol start="2">
+<li><strong>偏差校正（Bias Correction）</strong>：</li>
+</ol>
+<p>\[\hat{m}_{t+1} = \frac{m_{t+1}}{1 - \beta_1^{t+1}} \qquad \text{（momentum，动量）}\]</p>
+<p>\[\hat{v}_{t+1} = \frac{v_{t+1}}{1 - \beta_2^{t+1}} \qquad \text{（variance，方差）}\]</p>
+<ol start="3">
+<li><strong>参数更新（Parameter update）</strong>：</li>
+</ol>
+<p>\[x_{t+1} = x_t - \frac{\eta}{\sqrt{\hat{v}_{t+1}} + \epsilon}\,\hat{m}_{t+1}\]</p>
+<hr>
+<h3 id="slide-33-其他主流优化器adamw-与-muon">Slide 33 · 其他主流优化器：AdamW 与 Muon</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-33.jpg" alt="Slide 33：其他主流优化器 AdamW 与 Muon" loading="lazy" /><figcaption>Slide 33：其他主流优化器 AdamW 与 Muon</figcaption></figure>
+<p>除经典 Adam 外，现代大语言模型训练中两类代表性优化器：</p>
+<ul>
+<li><strong>AdamW</strong>（用于 LLaMA 等绝大多数主流 LLM）：
+<ul>
+<li>结构与 Adam 类似，但在参数更新步骤引入<strong>解耦权重衰减</strong>（update with weight decay），直接对权重施加衰减而非混入 $L_2$ 梯度正则项。</li>
+</ul>
+</li>
+<li><strong>Muon</strong>（用于 DeepSeek 等前沿模型）：
+<ul>
+<li>针对神经网络中的<strong>二维权重矩阵</strong>（2D weight matrix），采用快速正交化 <strong>Newton-Schulz 迭代</strong>（fast and orthogonal Newton-Schulz iterations）对动量矩阵进行近似正交化更新，提升大模型训练效率与收敛速度。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-34-模型平均model-average与解码长度设置">Slide 34 · 模型平均（Model Average）与解码长度设置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-34.jpg" alt="Slide 34：模型平均与解码长度设置" loading="lazy" /><figcaption>Slide 34：模型平均与解码长度设置</figcaption></figure>
+<ul>
+<li><strong>检查点平均</strong>（Model Average）：
+<ul>
+<li>对于 Transformer-base 模型，将训练末尾每隔 10 分钟保存的<strong>最后 5 个检查点</strong>（checkpoints）参数取算术平均，得到最终用于评测的单一模型（可有效降低方差并提升 BLEU 表现）。</li>
+</ul>
+</li>
+<li><strong>解码最大长度限制</strong>（decoding length）：
+<ul>
+<li>设定为不超过 <code>源句长度 + 50</code>（within source length + 50）。</li>
+<li>关于自回归解码算法的更多内容将在后续课程 <a href="../lec07-decoding/">Lecture 07（自回归生成与投机解码）</a> 中系统展开。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="五典型预训练大语言模型t5llama-与-gpt-3">五、典型预训练大语言模型：T5、LLaMA 与 GPT-3</h2>
+<h3 id="slide-35-本讲议程四预训练大语言模型">Slide 35 · 本讲议程（四）：预训练大语言模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-35.jpg" alt="Slide 35：本讲议程 预训练大语言模型" loading="lazy" /><figcaption>Slide 35：本讲议程 预训练大语言模型</figcaption></figure>
+<p>本页红色箭头推进至最后一项核心议题：</p>
+<ul>
+<li>编码器-解码器架构（Encoder-decoder Architecture）</li>
+<li>Transformer 模型（Transformer Model）
+<ul>
+<li>Embedding / Multihead Attention, Decoder Self-Attention / FFN and SwiGLU / Layernorm / RoPE</li>
+</ul>
+</li>
+<li>Transformer 的训练技术与性能（Training Techniques and Performance of Transformer）</li>
+<li>$\Rightarrow$ <strong>预训练大语言模型</strong>（Pretrained LLMs）</li>
+</ul>
+<hr>
+<h3 id="slide-36-t5模型架构与参数规模">Slide 36 · T5：模型架构与参数规模</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-36.jpg" alt="Slide 36：T5 模型架构与参数规模" loading="lazy" /><figcaption>Slide 36：T5 模型架构与参数规模</figcaption></figure>
+<ul>
+<li><strong>模型架构</strong>（Model Architecture）：
+<ul>
+<li>标准编码器-解码器 Transformer（Standard encoder-decoder Transformer）。</li>
+<li>右侧结构图展示编码器（绿色，输入 $x_1, x_2, x_3, x_4$，双向全连接注意力）经交叉注意力连接至解码器（粉色，单向因果注意力，自回归输出 $y_1, y_2, \cdot$）。</li>
+<li><strong>解码方式</strong>：束搜索（beam search），束宽 <code>Beam width = 4</code>，长度惩罚 <code>length penalty = 0.6</code>。</li>
+</ul>
+</li>
+<li><strong>模型规模配置</strong>（Model Size）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型规格</th>
+<th style="text-align:left">参数量</th>
+<th style="text-align:left">层数（blocks）</th>
+<th style="text-align:left">$d_{\text{model}}$</th>
+<th style="text-align:left">$d_{kv}$</th>
+<th style="text-align:left">$d_{\text{ff}}$</th>
+<th style="text-align:left">注意力头数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>T5-base</strong></td>
+<td style="text-align:left">220M（2.2 亿）</td>
+<td style="text-align:left">12</td>
+<td style="text-align:left">768</td>
+<td style="text-align:left">64</td>
+<td style="text-align:left">3072</td>
+<td style="text-align:left">12</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T5-3B</strong></td>
+<td style="text-align:left">3B（30 亿）</td>
+<td style="text-align:left">24</td>
+<td style="text-align:left">1024</td>
+<td style="text-align:left">128</td>
+<td style="text-align:left">16384</td>
+<td style="text-align:left">32</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>T5-11B</strong></td>
+<td style="text-align:left">11B（110 亿）</td>
+<td style="text-align:left">24</td>
+<td style="text-align:left">1024</td>
+<td style="text-align:left">128</td>
+<td style="text-align:left">65536</td>
+<td style="text-align:left">128</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>参考文献：Raffel, Colin, et al., <em>Exploring the limits of transfer learning with a unified text-to-text transformer</em>, The Journal of Machine Learning Research 21.1 (2020): 5485–5551.</li>
+</ul>
+<hr>
+<h3 id="slide-37-t5-训练流程预训练与多任务微调">Slide 37 · T5 训练流程：预训练与多任务微调</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-37.jpg" alt="Slide 37：T5 训练流程 预训练与多任务微调" loading="lazy" /><figcaption>Slide 37：T5 训练流程 预训练与多任务微调</figcaption></figure>
+<p>顶部两阶段流程图：<code>Pre-training</code>（预训练） $\longrightarrow$ <code>Multitask Finetuning</code>（多任务微调）。</p>
+<ul>
+<li><strong>预训练阶段</strong>（Pretraining）：
+<ul>
+<li>使用 <strong>C4</strong> 数据集：从 Common Crawl 网页语料经清洗过滤得到的英文文本库；</li>
+<li>规模约 <strong>750 GB</strong>，至今仍被广泛使用。</li>
+</ul>
+</li>
+<li><strong>有监督微调阶段</strong>（Supervised fine-tuning），涵盖四大类自然语言处理基准：
+<ul>
+<li><strong>语言理解 / 文本分类</strong>：GLUE / SuperGLUE</li>
+<li><strong>文本摘要</strong>：CNN/Daily Mail 语料库</li>
+<li><strong>问答任务</strong>：SQuAD</li>
+<li><strong>机器翻译</strong>：WMT 英语译德语、法语、罗马尼亚语</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-38-t5-预训练目标恢复随机损坏片段">Slide 38 · T5 预训练目标：恢复随机损坏片段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-38.jpg" alt="Slide 38：T5 预训练目标 恢复随机损坏片段" loading="lazy" /><figcaption>Slide 38：T5 预训练目标 恢复随机损坏片段</figcaption></figure>
+<p>T5 预训练采用<strong>完形填空式片段恢复</strong>（Cloze-style QA / Span Corruption），结合标准的下一词元交叉熵损失（Standard next token cross entropy loss）：</p>
+<ul>
+<li>随机损坏（遮蔽）输入文本中约 <strong>15%</strong> 的连续片段，并用唯一的哨兵词元（sentinel tokens，如 <code>&lt;X&gt;</code>、<code>&lt;Y&gt;</code>）替代。</li>
+</ul>
+<p><strong>中部示例图解</strong>：</p>
+<ul>
+<li><strong>原始文本（Original text）</strong>：<code>Thank you</code> <s><code>for inviting</code></s> <code>me to your party</code> <s><code>last</code></s> <code>week.</code></li>
+<li><strong>编码器输入（Inputs）</strong>：<code>Thank you &lt;X&gt; me to your party &lt;Y&gt; week.</code></li>
+<li><strong>解码器目标（Targets）</strong>：<code>&lt;X&gt; for inviting &lt;Y&gt; last &lt;Z&gt;</code>（按顺序输出被遮蔽的片段，以哨兵符分隔并结束）</li>
+</ul>
+<p><strong>底部预训练超参数</strong>：</p>
+<ul>
+<li>共预训练 <strong>0.5M（50 万）步</strong>，每批次包含 <strong>128 条长度为 512 的序列</strong>；</li>
+<li>通过多序列拼接打包（packing multiple seqs），每批次包含约 <strong>65k 词元</strong>，总计训练词元量达 <strong>34B（340 亿）tokens</strong>。</li>
+</ul>
+<hr>
+<h3 id="slide-39-t5-多任务指令微调multitask-sft">Slide 39 · T5 多任务指令微调（Multitask SFT）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-39.jpg" alt="Slide 39：T5 多任务指令微调" loading="lazy" /><figcaption>Slide 39：T5 多任务指令微调</figcaption></figure>
+<p>T5 将所有下游 NLP 任务统一建模为<strong>文本到文本</strong>（Text-to-Text）格式，直接把自然语言任务指令前缀置于输入端。</p>
+<p><strong>图示中传入同一 T5 模型的四个任务实例</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">颜色支路</th>
+<th style="text-align:left">输入文本（含任务指令前缀）</th>
+<th style="text-align:left">T5 输出文本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">绿色（机器翻译）</td>
+<td style="text-align:left"><code>&quot;translate English to German: That is good.&quot;</code></td>
+<td style="text-align:left"><code>&quot;Das ist gut.&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">粉色（语法可接受性 CoLA）</td>
+<td style="text-align:left"><code>&quot;cola sentence: The course is jumping well.&quot;</code></td>
+<td style="text-align:left"><code>&quot;not acceptable&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">黄色（语义相似度 STS-B）</td>
+<td style="text-align:left"><code>&quot;stsb sentence1: The rhino grazed on the grass. sentence2: A rhino is grazing in a field.&quot;</code></td>
+<td style="text-align:left"><code>&quot;3.8&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">蓝色（新闻摘要）</td>
+<td style="text-align:left"><code>&quot;summarize: state authorities dispatched emergency crews tuesday to survey the damage after an onslaught of severe weather in mississippi...&quot;</code></td>
+<td style="text-align:left"><code>&quot;six people hospitalized after a storm in attala county.&quot;</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>底部总结</strong>：将任务指令以自然语言形式统一嵌入输入的格式，使模型具备向新任务迁移的能力；进一步扩大指令微调（instruction tuning）规模后，衍生出 <strong>T0</strong>、<strong>Flan-T5</strong> 等强泛化模型。</li>
+</ul>
+<hr>
+<h3 id="slide-40-llama解码器架构与关键改进">Slide 40 · LLaMA：解码器架构与关键改进</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-40.jpg" alt="Slide 40：LLaMA 解码器架构与关键改进" loading="lazy" /><figcaption>Slide 40：LLaMA 解码器架构与关键改进</figcaption></figure>
+<ul>
+<li><strong>模型架构</strong>（Model Architecture）：
+<ul>
+<li>基于 <strong>Transformer 仅解码器</strong>（decoder-only）架构，并集成多项关键改进：</li>
+<li><strong>预归一化</strong>（Pre-normalization，借鉴 <code>[GPT3]</code>）：在每个子层输入前而非输出后应用归一化（具体采用 RMSNorm），显著改善深层训练稳定性；</li>
+<li><strong>SwiGLU 激活函数</strong>（借鉴 <code>[PaLM]</code>）：即 Swish-Gated Linear Unit，替代传统 ReLU FFN；</li>
+<li><strong>旋转位置嵌入</strong>（Rotary Embeddings，借鉴 <code>[RoFormer]</code>）：用 RoPE 替代绝对位置嵌入。</li>
+</ul>
+</li>
+<li>参考文献：Touvron, Hugo, et al., <em>Llama: Open and efficient foundation language models</em>, arXiv preprint arXiv:2302.13971 (2023).</li>
+</ul>
+<hr>
+<h3 id="slide-41-llama模型规模与超参数配置">Slide 41 · LLaMA：模型规模与超参数配置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-41.jpg" alt="Slide 41：LLaMA 模型规模与超参数配置" loading="lazy" /><figcaption>Slide 41：LLaMA 模型规模与超参数配置</figcaption></figure>
+<p>LLaMA 系列四个参数档位的架构维度与预训练超参数配置如下表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数量（params）</th>
+<th style="text-align:left">隐藏维度（dimension）</th>
+<th style="text-align:left">注意力头数（$n$ heads）</th>
+<th style="text-align:left">层数（$n$ layers）</th>
+<th style="text-align:left">学习率（learning rate）</th>
+<th style="text-align:left">批次大小（batch size）</th>
+<th style="text-align:left">训练词元量（$n$ tokens）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>6.7B</strong></td>
+<td style="text-align:left">4096</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">$3.0 \times 10^{-4}$</td>
+<td style="text-align:left">4M</td>
+<td style="text-align:left">1.0T</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>13.0B</strong></td>
+<td style="text-align:left">5120</td>
+<td style="text-align:left">40</td>
+<td style="text-align:left">40</td>
+<td style="text-align:left">$3.0 \times 10^{-4}$</td>
+<td style="text-align:left">4M</td>
+<td style="text-align:left">1.0T</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>32.5B</strong></td>
+<td style="text-align:left">6656</td>
+<td style="text-align:left">52</td>
+<td style="text-align:left">60</td>
+<td style="text-align:left">$1.5 \times 10^{-4}$</td>
+<td style="text-align:left">4M</td>
+<td style="text-align:left">1.4T</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>65.2B</strong></td>
+<td style="text-align:left">8192</td>
+<td style="text-align:left">64</td>
+<td style="text-align:left">80</td>
+<td style="text-align:left">$1.5 \times 10^{-4}$</td>
+<td style="text-align:left">4M</td>
+<td style="text-align:left">1.4T</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>参考文献：Touvron, Hugo, et al., <em>Llama: Open and efficient foundation language models</em>, arXiv preprint arXiv:2302.13971 (2023).</li>
+</ul>
+<hr>
+<h3 id="slide-42-llama训练策略与开源预训练语料配比">Slide 42 · LLaMA：训练策略与开源预训练语料配比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-42.jpg" alt="Slide 42：LLaMA 训练策略与开源预训练语料配比" loading="lazy" /><figcaption>Slide 42：LLaMA 训练策略与开源预训练语料配比</figcaption></figure>
+<ul>
+<li><strong>训练策略</strong>（Training Strategy）：
+<ul>
+<li>使用标准语言建模损失函数训练：计算所有词元的平均负对数似然，<strong>不使用标签平滑</strong>（without label smoothing）；</li>
+<li>引入<strong>辅助损失</strong>（Auxiliary loss，即 z-loss），促使 Softmax 归一化分母（的对数）趋近于 $0$，增强大规模训练数值稳定性。</li>
+</ul>
+</li>
+<li><strong>预训练数据细节</strong>（Pre-training Details）：
+<ul>
+<li><strong>仅使用公开可获取的开源数据</strong>（Using only open-source data），各数据源采样比例、遍历轮次与磁盘体积如下：</li>
+</ul>
+</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据集（Dataset）</th>
+<th style="text-align:left">采样比例（Sampling prop.）</th>
+<th style="text-align:left">训练轮次（Epochs）</th>
+<th style="text-align:left">磁盘体积（Disk size）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>CommonCrawl</strong></td>
+<td style="text-align:left">67.0%</td>
+<td style="text-align:left">1.10</td>
+<td style="text-align:left">3.3 TB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>C4</strong></td>
+<td style="text-align:left">15.0%</td>
+<td style="text-align:left">1.06</td>
+<td style="text-align:left">783 GB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Github</strong></td>
+<td style="text-align:left">4.5%</td>
+<td style="text-align:left">0.64</td>
+<td style="text-align:left">328 GB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Wikipedia</strong></td>
+<td style="text-align:left">4.5%</td>
+<td style="text-align:left">2.45</td>
+<td style="text-align:left">83 GB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Books</strong></td>
+<td style="text-align:left">4.5%</td>
+<td style="text-align:left">2.23</td>
+<td style="text-align:left">85 GB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ArXiv</strong></td>
+<td style="text-align:left">2.5%</td>
+<td style="text-align:left">1.06</td>
+<td style="text-align:left">92 GB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>StackExchange</strong></td>
+<td style="text-align:left">2.0%</td>
+<td style="text-align:left">1.03</td>
+<td style="text-align:left">78 GB</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>参考文献：Touvron, Hugo, et al., <em>Llama: Open and efficient foundation language models</em>, arXiv preprint arXiv:2302.13971 (2023).</li>
+</ul>
+<hr>
+<h3 id="slide-43-gpt-3模型架构与交替稀疏注意力">Slide 43 · GPT-3：模型架构与交替稀疏注意力</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-43.jpg" alt="Slide 43：GPT-3 模型架构与交替稀疏注意力" loading="lazy" /><figcaption>Slide 43：GPT-3 模型架构与交替稀疏注意力</figcaption></figure>
+<ul>
+<li><strong>模型架构</strong>（Model Architecture）：
+<ul>
+<li>基于标准解码器 Transformer 架构；</li>
+<li>引入改进的参数初始化、<strong>预归一化</strong>（pre-normalization）以及<strong>可逆分词</strong>（reversible tokenization，即字节级 BPE）；</li>
+<li>在网络各层中<strong>交替使用稠密注意力与局部带状稀疏注意力</strong>（Alternating dense and locally banded sparse attention patterns）。</li>
+</ul>
+</li>
+</ul>
+<p>下方重现与 Slide 25 相同的稀疏注意力结构对比图：(a) 标准稠密 Transformer、(b) 步长稀疏 Sparse Transformer (strided)、(c) 固定块稀疏 Sparse Transformer (fixed)。</p>
+<ul>
+<li>参考文献：Brown, Tom, et al., <em>Language models are few-shot learners</em>, Advances in Neural Information Processing Systems 33 (2020): 1877–1901.</li>
+</ul>
+<hr>
+<h3 id="slide-44-gpt-3模型规模与超参数配置">Slide 44 · GPT-3：模型规模与超参数配置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-44.jpg" alt="Slide 44：GPT-3 模型规模与超参数配置" loading="lazy" /><figcaption>Slide 44：GPT-3 模型规模与超参数配置</figcaption></figure>
+<p>GPT-3 家族从 1.25 亿到 1750 亿参数的 8 档完整配置表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型名称（Model Name）</th>
+<th style="text-align:left">参数量（$n_{\text{params}}$）</th>
+<th style="text-align:left">层数（$n_{\text{layers}}$）</th>
+<th style="text-align:left">隐藏维度（$d_{\text{model}}$）</th>
+<th style="text-align:left">头数（$n_{\text{heads}}$）</th>
+<th style="text-align:left">单头维度（$d_{\text{head}}$）</th>
+<th style="text-align:left">批次大小（Batch Size）</th>
+<th style="text-align:left">学习率（Learning Rate）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>GPT-3 Small</strong></td>
+<td style="text-align:left">125M</td>
+<td style="text-align:left">12</td>
+<td style="text-align:left">768</td>
+<td style="text-align:left">12</td>
+<td style="text-align:left">64</td>
+<td style="text-align:left">0.5M</td>
+<td style="text-align:left">$6.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 Medium</strong></td>
+<td style="text-align:left">350M</td>
+<td style="text-align:left">24</td>
+<td style="text-align:left">1024</td>
+<td style="text-align:left">16</td>
+<td style="text-align:left">64</td>
+<td style="text-align:left">0.5M</td>
+<td style="text-align:left">$3.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 Large</strong></td>
+<td style="text-align:left">760M</td>
+<td style="text-align:left">24</td>
+<td style="text-align:left">1536</td>
+<td style="text-align:left">16</td>
+<td style="text-align:left">96</td>
+<td style="text-align:left">0.5M</td>
+<td style="text-align:left">$2.5 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 XL</strong></td>
+<td style="text-align:left">1.3B</td>
+<td style="text-align:left">24</td>
+<td style="text-align:left">2048</td>
+<td style="text-align:left">24</td>
+<td style="text-align:left">128</td>
+<td style="text-align:left">1M</td>
+<td style="text-align:left">$2.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 2.7B</strong></td>
+<td style="text-align:left">2.7B</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">2560</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">80</td>
+<td style="text-align:left">1M</td>
+<td style="text-align:left">$1.6 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 6.7B</strong></td>
+<td style="text-align:left">6.7B</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">4096</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">128</td>
+<td style="text-align:left">2M</td>
+<td style="text-align:left">$1.2 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 13B</strong></td>
+<td style="text-align:left">13.0B</td>
+<td style="text-align:left">40</td>
+<td style="text-align:left">5140</td>
+<td style="text-align:left">40</td>
+<td style="text-align:left">128</td>
+<td style="text-align:left">2M</td>
+<td style="text-align:left">$1.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 175B or &quot;GPT-3&quot;</strong></td>
+<td style="text-align:left">175.0B</td>
+<td style="text-align:left">96</td>
+<td style="text-align:left">12288</td>
+<td style="text-align:left">96</td>
+<td style="text-align:left">128</td>
+<td style="text-align:left">3.2M</td>
+<td style="text-align:left">$0.6 \times 10^{-4}$</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>注</strong>：表中 <code>GPT-3 13B</code> 的 $d_{\text{model}} = 5140$ 为 Brown et al. (2020) 原始论文表格记录数值（实际 $40 \times 128 = 5120$）。</p>
+</blockquote>
+<ul>
+<li>参考文献：Brown, Tom, et al., <em>Language models are few-shot learners</em>, Advances in Neural Information Processing Systems 33 (2020): 1877–1901.</li>
+</ul>
+<hr>
+<h3 id="slide-45-gpt-3无监督预训练策略与数据集构成">Slide 45 · GPT-3：无监督预训练策略与数据集构成</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-45.jpg" alt="Slide 45：GPT-3 无监督预训练策略与数据集构成" loading="lazy" /><figcaption>Slide 45：GPT-3 无监督预训练策略与数据集构成</figcaption></figure>
+<ul>
+<li><strong>训练策略</strong>（Training Strategy）：无监督自回归预训练（Unsupervised Pre-training）。</li>
+<li><strong>训练数据构成</strong>（Training Details，总训练量为 300B tokens）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据集（Dataset）</th>
+<th style="text-align:left">词元总量（Quantity, tokens）</th>
+<th style="text-align:left">训练混合权重（Weight in training mix）</th>
+<th style="text-align:left">训练 300B tokens 经历的轮次（Epochs elapsed）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Common Crawl (filtered)</strong></td>
+<td style="text-align:left">410 billion</td>
+<td style="text-align:left">60%</td>
+<td style="text-align:left">0.44</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>WebText2</strong></td>
+<td style="text-align:left">19 billion</td>
+<td style="text-align:left">22%</td>
+<td style="text-align:left">2.9</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Books1</strong></td>
+<td style="text-align:left">12 billion</td>
+<td style="text-align:left">8%</td>
+<td style="text-align:left">1.9</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Books2</strong></td>
+<td style="text-align:left">55 billion</td>
+<td style="text-align:left">8%</td>
+<td style="text-align:left">0.43</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Wikipedia</strong></td>
+<td style="text-align:left">3 billion</td>
+<td style="text-align:left">3%</td>
+<td style="text-align:left">3.4</td>
+</tr>
+</tbody>
+</table></div>
+<p>高质量语料（如 WebText2、Wikipedia、Books1）被显著上采样（经历多轮遍历），而体量庞大但噪声较高的 Common Crawl 仅遍历了不足半轮（0.44 epoch）。</p>
+<ul>
+<li>参考文献：Brown, Tom, et al., <em>Language models are few-shot learners</em>, Advances in Neural Information Processing Systems 33 (2020): 1877–1901.</li>
+</ul>
+<hr>
+<h3 id="slide-46-预训练算力消耗对比bertt5-与-gpt-3">Slide 46 · 预训练算力消耗对比（BERT、T5 与 GPT-3）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-46.jpg" alt="Slide 46：预训练算力消耗对比" loading="lazy" /><figcaption>Slide 46：预训练算力消耗对比</figcaption></figure>
+<p>本页柱状图（<em>Total Compute Used During Training</em>）以<strong>对数纵轴</strong>对比三代典型预训练模型家族的总训练算力消耗：</p>
+<ul>
+<li><strong>纵轴</strong>：训练总算力，单位为 <strong>Petaflop/s-days</strong>（$1\text{ PF-day} \approx 8.64 \times 10^{19}$ 次浮点运算），对数刻度从 $1$ 跨越至 $10000$。</li>
+<li><strong>三组模型对比</strong>（从左至右）：
+<ul>
+<li><strong>绿色组（Encoder-only）</strong>：<code>BERT-Base</code>（约 2）$\to$ <code>BERT-Large</code>（约 6）$\to$ <code>RoBERTa-Base</code>（约 18）$\to$ <code>RoBERTa-Large</code>（约 50）。</li>
+<li><strong>紫色组（Encoder-Decoder）</strong>：<code>T5-Small</code>（约 2）$\to$ <code>T5-Base</code>（约 8）$\to$ <code>T5-Large</code>（约 28）$\to$ <code>T5-3B</code>（约 100）$\to$ <code>T5-11B</code>（约 380）。</li>
+<li><strong>蓝色组（Decoder-only）</strong>：<code>GPT-3 Small</code>（约 2.7）$\to$ <code>GPT-3 Medium</code>（约 7.5）$\to$ <code>GPT-3 Large</code>（约 16）$\to$ <code>GPT-3 XL</code>（约 28）$\to$ <code>GPT-3 2.7B</code>（约 55）$\to$ <code>GPT-3 6.7B</code>（约 140）$\to$ <code>GPT-3 13B</code>（约 270）$\to$ <strong><code>GPT-3 175B</code>（超过 3600 PF-days）</strong>，较此前最大的 T5-11B 高出近一个数量级。</li>
+</ul>
+</li>
+<li>参考文献：Brown, Tom, et al., <em>Language models are few-shot learners</em>, Advances in Neural Information Processing Systems 33 (2020): 1877–1901.</li>
+</ul>
+<hr>
+<h2 id="六课程总结代码精读与下节预习">六、课程总结、代码精读与下节预习</h2>
+<h3 id="slide-47-本讲总结一transformer-与-llm-核心架构组件">Slide 47 · 本讲总结（一）：Transformer 与 LLM 核心架构组件</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-47.jpg" alt="Slide 47：本讲总结 核心架构组件" loading="lazy" /><figcaption>Slide 47：本讲总结 核心架构组件</figcaption></figure>
+<p>Transformer 与现代大语言模型架构的六大核心组件（Key components in Transformer and LLM Architecture）：</p>
+<ul>
+<li><strong>位置嵌入</strong>（Positional Embedding）：用于区分处于不同序列位置的词元。</li>
+<li><strong>多头注意力</strong>（Multihead attention）：在多个子空间并行捕获不同粒度的语义与对齐依赖（并延伸出 GQA、MLA 等高效变体）。</li>
+<li><strong>残差连接</strong>（Residual connection）：构建跨层梯度高速通道，支撑深层堆叠。</li>
+<li><strong>层归一化</strong>（layer norm）：稳定各层激活分布（现代 LLM 普遍采用 Pre-norm）。</li>
+<li><strong>前馈网络与 SwiGLU</strong>（FFN and SwishGLU）：提供逐位置非线性特征变换。</li>
+<li><strong>旋转位置嵌入</strong>（RoPE）：以分块正交旋转将相对位置信息直接注入 Query/Key 内积。</li>
+</ul>
+<hr>
+<h3 id="slide-48-本讲总结二训练技术预训练与指令微调">Slide 48 · 本讲总结（二）：训练技术、预训练与指令微调</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-48.jpg" alt="Slide 48：本讲总结 训练技术与预训练" loading="lazy" /><figcaption>Slide 48：本讲总结 训练技术与预训练</figcaption></figure>
+<ul>
+<li><strong>训练技术</strong>（Training Technique）：
+<ul>
+<li>Dropout 正则化</li>
+<li>标签平滑（Label smoothing）</li>
+<li>优化算法（optimization alg，如 Adam、AdamW、Muon）</li>
+</ul>
+</li>
+<li><strong>预训练范式</strong>（Pretraining）：
+<ul>
+<li>基于掩码哨兵符的随机片段恢复（Mask-labeled recovery of random spans，如 T5）+ 下一词元自回归预测（next token prediction，如 GPT-3、LLaMA）。</li>
+</ul>
+</li>
+<li><strong>基于指令模板的多任务有监督微调</strong>（Multitask supervised fine-tuning with instruction templates）：
+<ul>
+<li>代表工作：T5、InstructGPT（幻灯片原文拼作 <code>InsturctGPT</code>）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-49-代码精读the-annotated-transformer">Slide 49 · 代码精读：The Annotated Transformer</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-49.jpg" alt="Slide 49：代码精读 The Annotated Transformer" loading="lazy" /><figcaption>Slide 49：代码精读 The Annotated Transformer</figcaption></figure>
+<p><strong>代码走查</strong>（Code Go-through）：哈佛大学 NLP 组维护的经典逐行注释版 PyTorch Transformer 实现：</p>
+<ul>
+<li><a href="https://nlp.seas.harvard.edu/annotated-transformer/">https://nlp.seas.harvard.edu/annotated-transformer/</a></li>
+</ul>
+<p>（对应本周 Recitation 3 的逐模块源码拆解与实现对照。）</p>
+<hr>
+<h3 id="slide-50-课堂测验quiz">Slide 50 · 课堂测验（Quiz）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-50.jpg" alt="Slide 50：课堂测验" loading="lazy" /><figcaption>Slide 50：课堂测验</figcaption></figure>
+<p><strong>Quiz（课堂测验）</strong>：本页为本讲结束后的随堂测验提示页，用于检验对 Transformer 注意力维度与缩放因子、GQA/MLA 显存压缩、RoPE 相对位置性质及预训练范式的理解。</p>
+<hr>
+<h3 id="slide-51-下节课前预习文献">Slide 51 · 下节课前预习文献</h3>
+<figure class="book-figure"><img src="../assets/slides/lec05-llm-architecture/slide-51.jpg" alt="Slide 51：下节课前预习文献" loading="lazy" /><figcaption>Slide 51：下节课前预习文献</figcaption></figure>
+<p>下一讲 <a href="../lec06-tokenization/">Lecture 06（分词与词嵌入）</a> 课前必读论文：</p>
+<ul>
+<li>Sennrich et al., <em>Neural Machine Translation of Rare Words with Subword Units</em>, 2016.（字节对编码 BPE 经典论文）</li>
+<li>Kudo and Richardson, <em>SentencePiece: A simple and language independent subword tokenizer and detokenizer for Neural Text Processing</em>, 2018.（语言无关端到端分词器 SentencePiece）</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec04-dlframework/"><span class="pager-dir">← 上一节 (L04)</span><span class="pager-title">L04 · 深度学习框架与自动微分</span></a>
+        <a class="pager-card next" href="../lec06-tokenization/"><span class="pager-dir">下一节 (L06) →</span><span class="pager-title">L06 · 分词与词嵌入</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览与前置回顾">一、课程导览与前置回顾</a></li><li class="toc-h3"><a href="#slide-01-大语言模型架构transformer-及其变体">Slide 01 · 大语言模型架构：Transformer 及其变体</a></li><li class="toc-h3"><a href="#slide-02-上节回顾计算图自动微分与深度学习框架">Slide 02 · 上节回顾：计算图、自动微分与深度学习框架</a></li><li class="toc-h3"><a href="#slide-03-本讲议程一编码器-解码器架构">Slide 03 · 本讲议程（一）：编码器-解码器架构</a></li><li class="toc-h2"><a href="#二编码器-解码器架构与注意力机制动机">二、编码器-解码器架构与注意力机制动机</a></li><li class="toc-h3"><a href="#slide-04-语言模型的三种架构类型">Slide 04 · 语言模型的三种架构类型</a></li><li class="toc-h3"><a href="#slide-05-编码器-解码器encoder-decoder范式">Slide 05 · 编码器-解码器（Encoder-Decoder）范式</a></li><li class="toc-h3"><a href="#slide-06-序列到序列学习seq2seq">Slide 06 · 序列到序列学习（Seq2Seq）</a></li><li class="toc-h3"><a href="#slide-07-新架构的设计动机全局上下文与并行编码">Slide 07 · 新架构的设计动机：全局上下文与并行编码</a></li><li class="toc-h3"><a href="#slide-08-注意力机制的动机跨语言词对齐差异">Slide 08 · 注意力机制的动机：跨语言词对齐差异</a></li><li class="toc-h2"><a href="#三transformer-模型核心组件与现代变体">三、Transformer 模型核心组件与现代变体</a></li><li class="toc-h3"><a href="#slide-09-本讲议程二transformer-模型">Slide 09 · 本讲议程（二）：Transformer 模型</a></li><li class="toc-h3"><a href="#slide-10-transformer-整体架构与数据流">Slide 10 · Transformer 整体架构与数据流</a></li><li class="toc-h3"><a href="#slide-11-词元嵌入与位置嵌入embedding">Slide 11 · 词元嵌入与位置嵌入（Embedding）</a></li><li class="toc-h3"><a href="#slide-12-正弦余弦位置嵌入sinusoidal-positional-embedding">Slide 12 · 正弦余弦位置嵌入（Sinusoidal Positional Embedding）</a></li><li class="toc-h3"><a href="#slide-13-多头注意力multi-head-attention">Slide 13 · 多头注意力（Multi-head Attention）</a></li><li class="toc-h3"><a href="#slide-14-多头注意力的矩阵维度与缩放因子">Slide 14 · 多头注意力的矩阵维度与缩放因子</a></li><li class="toc-h3"><a href="#slide-15-多头注意力与前馈网络mha-amp-ffn内部结构">Slide 15 · 多头注意力与前馈网络（MHA &amp;amp; FFN）内部结构</a></li><li class="toc-h3"><a href="#slide-16-注意力变体分组查询注意力gqa">Slide 16 · 注意力变体：分组查询注意力（GQA）</a></li><li class="toc-h3"><a href="#slide-17-注意力变体多头潜在注意力mla">Slide 17 · 注意力变体：多头潜在注意力（MLA）</a></li><li class="toc-h3"><a href="#slide-18-多头潜在注意力mla的矩阵吸收与缓存推导">Slide 18 · 多头潜在注意力（MLA）的矩阵吸收与缓存推导</a></li><li class="toc-h3"><a href="#slide-19-解码器自注意力掩码decoder-self-attention-mask">Slide 19 · 解码器自注意力掩码（Decoder Self-Attention Mask）</a></li><li class="toc-h3"><a href="#slide-20-基于-swiglu-的前馈网络ffn-with-swiglu">Slide 20 · 基于 SwiGLU 的前馈网络（FFN with SwiGLU）</a></li><li class="toc-h3"><a href="#slide-21-残差连接与层归一化post-norm-与-pre-norm">Slide 21 · 残差连接与层归一化（Post-norm 与 Pre-norm）</a></li><li class="toc-h3"><a href="#slide-22-相对位置嵌入relative-positional-embedding">Slide 22 · 相对位置嵌入（Relative Positional Embedding）</a></li><li class="toc-h3"><a href="#slide-23-旋转位置嵌入rope二维旋转原理">Slide 23 · 旋转位置嵌入（RoPE）：二维旋转原理</a></li><li class="toc-h3"><a href="#slide-24-旋转位置嵌入rope高维分块推广">Slide 24 · 旋转位置嵌入（RoPE）：高维分块推广</a></li><li class="toc-h3"><a href="#slide-25-稀疏注意力sparse-attention">Slide 25 · 稀疏注意力（Sparse Attention）</a></li><li class="toc-h2"><a href="#四transformer-训练技术与优化策略">四、Transformer 训练技术与优化策略</a></li><li class="toc-h3"><a href="#slide-26-本讲议程三transformer-训练技术与性能">Slide 26 · 本讲议程（三）：Transformer 训练技术与性能</a></li><li class="toc-h3"><a href="#slide-27-原始论文中的-transformer-配置与结构">Slide 27 · 原始论文中的 Transformer 配置与结构</a></li><li class="toc-h3"><a href="#slide-28-transformer-的训练目标与教师强制teacher-forcing">Slide 28 · Transformer 的训练目标与教师强制（Teacher-Forcing）</a></li><li class="toc-h3"><a href="#slide-29-机器翻译中的-transformer-训练技巧">Slide 29 · 机器翻译中的 Transformer 训练技巧</a></li><li class="toc-h3"><a href="#slide-30-标签平滑label-smoothing">Slide 30 · 标签平滑（Label Smoothing）</a></li><li class="toc-h3"><a href="#slide-31-批处理硬件训练规模与学习率调度">Slide 31 · 批处理、硬件训练规模与学习率调度</a></li><li class="toc-h3"><a href="#slide-32-adam-优化器更新规则">Slide 32 · Adam 优化器更新规则</a></li><li class="toc-h3"><a href="#slide-33-其他主流优化器adamw-与-muon">Slide 33 · 其他主流优化器：AdamW 与 Muon</a></li><li class="toc-h3"><a href="#slide-34-模型平均model-average与解码长度设置">Slide 34 · 模型平均（Model Average）与解码长度设置</a></li><li class="toc-h2"><a href="#五典型预训练大语言模型t5llama-与-gpt-3">五、典型预训练大语言模型：T5、LLaMA 与 GPT-3</a></li><li class="toc-h3"><a href="#slide-35-本讲议程四预训练大语言模型">Slide 35 · 本讲议程（四）：预训练大语言模型</a></li><li class="toc-h3"><a href="#slide-36-t5模型架构与参数规模">Slide 36 · T5：模型架构与参数规模</a></li><li class="toc-h3"><a href="#slide-37-t5-训练流程预训练与多任务微调">Slide 37 · T5 训练流程：预训练与多任务微调</a></li><li class="toc-h3"><a href="#slide-38-t5-预训练目标恢复随机损坏片段">Slide 38 · T5 预训练目标：恢复随机损坏片段</a></li><li class="toc-h3"><a href="#slide-39-t5-多任务指令微调multitask-sft">Slide 39 · T5 多任务指令微调（Multitask SFT）</a></li><li class="toc-h3"><a href="#slide-40-llama解码器架构与关键改进">Slide 40 · LLaMA：解码器架构与关键改进</a></li><li class="toc-h3"><a href="#slide-41-llama模型规模与超参数配置">Slide 41 · LLaMA：模型规模与超参数配置</a></li><li class="toc-h3"><a href="#slide-42-llama训练策略与开源预训练语料配比">Slide 42 · LLaMA：训练策略与开源预训练语料配比</a></li><li class="toc-h3"><a href="#slide-43-gpt-3模型架构与交替稀疏注意力">Slide 43 · GPT-3：模型架构与交替稀疏注意力</a></li><li class="toc-h3"><a href="#slide-44-gpt-3模型规模与超参数配置">Slide 44 · GPT-3：模型规模与超参数配置</a></li><li class="toc-h3"><a href="#slide-45-gpt-3无监督预训练策略与数据集构成">Slide 45 · GPT-3：无监督预训练策略与数据集构成</a></li><li class="toc-h3"><a href="#slide-46-预训练算力消耗对比bertt5-与-gpt-3">Slide 46 · 预训练算力消耗对比（BERT、T5 与 GPT-3）</a></li><li class="toc-h2"><a href="#六课程总结代码精读与下节预习">六、课程总结、代码精读与下节预习</a></li><li class="toc-h3"><a href="#slide-47-本讲总结一transformer-与-llm-核心架构组件">Slide 47 · 本讲总结（一）：Transformer 与 LLM 核心架构组件</a></li><li class="toc-h3"><a href="#slide-48-本讲总结二训练技术预训练与指令微调">Slide 48 · 本讲总结（二）：训练技术、预训练与指令微调</a></li><li class="toc-h3"><a href="#slide-49-代码精读the-annotated-transformer">Slide 49 · 代码精读：The Annotated Transformer</a></li><li class="toc-h3"><a href="#slide-50-课堂测验quiz">Slide 50 · 课堂测验（Quiz）</a></li><li class="toc-h3"><a href="#slide-51-下节课前预习文献">Slide 51 · 下节课前预习文献</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

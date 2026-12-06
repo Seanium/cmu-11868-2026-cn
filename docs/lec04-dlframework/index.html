@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 04：深度学习框架与自动微分（DL Frameworks &amp; Autodiff） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="计算图抽象、前向/反向自动微分、Tensor 视图步长与 MiniTorch 设计" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec04-dlframework/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/" class="active"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L04 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 04：深度学习框架与自动微分（DL Frameworks &amp; Autodiff）</h1>
+        <p class="chapter-subtitle">计算图抽象、前向/反向自动微分、Tensor 视图步长与 MiniTorch 设计</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec04-dlframework/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导览与前置回顾">一、课程导览与前置回顾</h2>
+<h3 id="slide-01-深度学习框架与自动微分">Slide 01 · 深度学习框架与自动微分</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-01.jpg" alt="Slide 01：深度学习框架与自动微分" loading="lazy" /><figcaption>Slide 01：深度学习框架与自动微分</figcaption></figure>
+<p><strong>深度学习框架与自动微分</strong>（Deep Learning Framework and Auto Differentiation）</p>
+<ul>
+<li>主讲人：Lei Li（李磊）</li>
+<li>所属机构：卡内基梅隆大学计算机科学学院（Carnegie Mellon University, School of Computer Science）语言技术研究所（Language Technologies Institute, LTI）</li>
+<li>课程标识：LLM Systems（大语言模型系统，CMU 11-868）</li>
+</ul>
+<hr>
+<h3 id="slide-02-课程日程与作业通知">Slide 02 · 课程日程与作业通知</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-02.jpg" alt="Slide 02：课程日程与作业通知" loading="lazy" /><figcaption>Slide 02：课程日程与作业通知</figcaption></figure>
+<p>本页同步课程近期重要时间节点：</p>
+<ul>
+<li><strong>HW1 延期</strong>：<a href="../hw1-cuda/">Assignment 1（CUDA 编程）</a> 截止时间顺延至 9 月 4 日午夜。</li>
+<li><strong>HW2 发布</strong>：<a href="../hw2-minitorch/">Assignment 2（MiniTorch 框架）</a> 于当日发布，截止时间仍为 9 月 9 日。</li>
+<li><strong>课程项目组队</strong>：项目组队截止日期为 9 月 16 日，需在 Canvas 平台提交分组名单。</li>
+</ul>
+<hr>
+<h3 id="slide-03-上节回顾gpu-性能加速">Slide 03 · 上节回顾：GPU 性能加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-03.jpg" alt="Slide 03：上节回顾 GPU 性能加速" loading="lazy" /><figcaption>Slide 03：上节回顾 GPU 性能加速</figcaption></figure>
+<p>回顾上一讲 <a href="../lec03-gpu-acceleration/">Lecture 03（GPU 性能加速）</a> 的四项核心主题：</p>
+<ul>
+<li><strong>分块计算（Tiling）</strong>：利用片上 Shared Memory 对矩阵分块，提升矩阵计算的数据复用率与访存效率。</li>
+<li><strong>合并内存访问（Coalesced Memory Access）</strong>：使同一 Warp 内相邻线程访问连续全局显存地址，减少显存事务开销。</li>
+<li><strong>稀疏矩阵表示与乘法</strong>：针对稀疏结构采用压缩存储格式并优化稀疏矩阵乘法计算。</li>
+<li><strong>cuBLAS</strong>：NVIDIA 官方高度优化的基础线性代数加速库。</li>
+</ul>
+<hr>
+<h3 id="slide-04-本讲议程一神经网络学习算法">Slide 04 · 本讲议程（一）：神经网络学习算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-04.jpg" alt="Slide 04：本讲议程 神经网络学习算法" loading="lazy" /><figcaption>Slide 04：本讲议程 神经网络学习算法</figcaption></figure>
+<p>本讲内容按四个递进模块展开，当前红色箭头指向第一部分：</p>
+<ul>
+<li>$\Rightarrow$ <strong>神经网络学习算法</strong>（Learning algorithm for Neural Network）</li>
+<li>计算图（Computation Graph）</li>
+<li>自动微分（Auto Differentiation）</li>
+<li>综合实践：实现一个深度学习框架（Put Together: Implementing a Deep Learning Framework）</li>
+</ul>
+<hr>
+<h2 id="二神经网络学习算法与梯度下降">二、神经网络学习算法与梯度下降</h2>
+<h3 id="slide-05-简单前馈神经网络">Slide 05 · 简单前馈神经网络</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-05.jpg" alt="Slide 05：简单前馈神经网络" loading="lazy" /><figcaption>Slide 05：简单前馈神经网络</figcaption></figure>
+<p>左侧列举典型神经网络的基础层类型：</p>
+<ul>
+<li>神经网络层（Neural network layers）
+<ul>
+<li><strong>Embedding（查找表，lookup table）</strong>：将离散词元映射为稠密向量表示。</li>
+<li><strong>Linear</strong>：线性变换层（全连接层）。</li>
+<li><strong>ReLU</strong>：非线性激活层。</li>
+<li><strong>Average pooling</strong>：平均池化层。</li>
+<li><strong>Softmax</strong>：将未归一化得分映射为类别概率分布。</li>
+</ul>
+</li>
+</ul>
+<p>右侧结构图展示了一个文本分类前馈网络自底向上的数据流：输入句子 <code>&quot;It is a good movie&quot;</code> 依次经过 <code>Embedding</code> $\to$ <code>Linear</code> $\to$ <code>ReLU</code> $\to$ <code>Linear</code> $\to$ <code>Avg</code>（平均池化） $\to$ <code>Softmax</code> 输出预测概率。</p>
+<hr>
+<h3 id="slide-06-学习问题的形式化定义">Slide 06 · 学习问题的形式化定义</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-06.jpg" alt="Slide 06：学习问题的形式化定义" loading="lazy" /><figcaption>Slide 06：学习问题的形式化定义</figcaption></figure>
+<ul>
+<li>给定由输入-输出对组成的训练集：</li>
+</ul>
+<p>\[D = \{(x_n, y_n)\}_{n=1}^{N}\]</p>
+<ul>
+<li>其中 $x_n$ 和 $y_n$ 都可以是向量。</li>
+<li><strong>优化目标</strong>：寻找一组模型参数，使模型对每个训练输入都产生最准确的输出（或其紧密近似）。</li>
+<li><strong>神经网络参数学习正是这一问题的具体实例</strong>：在网络拓扑架构预先给定的前提下，通过数据求解所有可学习参数。</li>
+</ul>
+<p>右侧示意图刻画了一个多层全连接神经网络的映射结构：底部输入向量 $\mathbf{x}$ 经由多条带权有向边逐层连接至隐层神经元，最终汇聚至顶部输出 $y$。</p>
+<hr>
+<h3 id="slide-07-分类任务的训练损失">Slide 07 · 分类任务的训练损失</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-07.jpg" alt="Slide 07：分类任务的训练损失" loading="lazy" /><figcaption>Slide 07：分类任务的训练损失</figcaption></figure>
+<ul>
+<li>$(x_n, y_n)$ 为用于训练的数据与标签对。</li>
+<li><strong>交叉熵损失（Cross entropy）</strong>：</li>
+</ul>
+<p>\[\mathcal{L}(\theta) = \frac{1}{N} \sum_{n=1}^{N} -\log f(x_n)_{y_n}\]</p>
+<p>其中 $f(x_n)_{y_n}$ 表示模型对样本 $x_n$ 预测出的真实类别 $y_n$ 对应的概率。</p>
+<ul>
+<li><strong>PyTorch 中 <code>CrossEntropyLoss</code> 的工程实现</strong>：
+<ul>
+<li>直接在 <strong>logits</strong>（未归一化的原始输出分数）上计算负对数似然（Negative Log-Likelihood），而非先显式计算 Softmax 再取对数（即融合 <code>LogSoftmax</code> 与 <code>NLLLoss</code>，既避免指数上溢/下溢，又提升数值稳定性）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-08-本讲核心问题以-pytorch-为例">Slide 08 · 本讲核心问题：以 PyTorch 为例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-08.jpg" alt="Slide 08：本讲核心问题 以 PyTorch 为例" loading="lazy" /><figcaption>Slide 08：本讲核心问题 以 PyTorch 为例</figcaption></figure>
+<p>以三行典型 PyTorch 训练代码切入核心机制：</p>
+<pre><code class="hljs language-python">loss = nn.CrossEntropyLoss()
+output = loss(input_logits, target_labels)
+grads = output.backward()
+</code></pre>
+<p>右侧红色箭头指向 <code>output.backward()</code>，引出本讲必须回答的两个底层系统问题：</p>
+<ul>
+<li><code>backward()</code> 内部究竟是如何实现的？</li>
+<li>它为何能够通用地作用于<strong>任意结构</strong>的神经网络？</li>
+</ul>
+<hr>
+<h3 id="slide-09-通用迭代优化算法">Slide 09 · 通用迭代优化算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-09.jpg" alt="Slide 09：通用迭代优化算法" loading="lazy" /><figcaption>Slide 09：通用迭代优化算法</figcaption></figure>
+<ul>
+<li>考虑一般的函数最小化问题，其中 $x$ 为待求未知变量：</li>
+</ul>
+<p>\[\min_{x} f(x), \quad \text{where } f : \mathbb{R}^d \to \mathbb{R}\]</p>
+<ul>
+<li><strong>迭代更新算法（Iterative update algorithm）</strong>：</li>
+</ul>
+<p>\[x_{t+1} \leftarrow x_t + \Delta\]</p>
+<ul>
+<li>目标是使更新后的函数值显著下降：$f(x_{t+1}) \ll f(x_t)$。</li>
+<li><strong>核心问题</strong>：如何确定每一步的更新量 $\Delta$？</li>
+</ul>
+<hr>
+<h3 id="slide-10-梯度下降法">Slide 10 · 梯度下降法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-10.jpg" alt="Slide 10：梯度下降法" loading="lazy" /><figcaption>Slide 10：梯度下降法</figcaption></figure>
+<p>对目标函数在 $x_t$ 处进行一阶泰勒展开近似：</p>
+<p>\[f(x_t + \Delta x) \approx f(x_t) + \Delta x^T \nabla f\big|_{x_t}\]</p>
+<ul>
+<li>为使线性增量项 $\Delta x^T \nabla f\big|_{x_t}$ 尽可能小：
+<ul>
+<li>需令 $\Delta x$ 取梯度 $\nabla f\big|_{x_t}$ 的反方向，即 $\Delta x = -\nabla f\big|_{x_t}$。</li>
+</ul>
+</li>
+<li><strong>梯度下降更新规则（Update rule）</strong>：</li>
+</ul>
+<p>\[x_{t+1} = x_t - \eta \nabla f\big|_{x_t}\]</p>
+<ul>
+<li>其中 $\eta$ 是用于控制更新步长的超参数，即<strong>学习率</strong>（learning rate）。</li>
+</ul>
+<hr>
+<h3 id="slide-11-随机梯度下降算法伪代码">Slide 11 · 随机梯度下降算法伪代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-11.jpg" alt="Slide 11：随机梯度下降算法伪代码" loading="lazy" /><figcaption>Slide 11：随机梯度下降算法伪代码</figcaption></figure>
+<p><strong>（随机）梯度下降算法（(Stochastic) Gradient Descent Algorithm）</strong>：</p>
+<p>设定学习率 <code>eta</code>，按如下步骤迭代更新参数 $\theta$：</p>
+<ol>
+<li>初始化模型参数：$\theta \leftarrow \theta_0$。</li>
+<li><code>for epoch = 1 to maxEpoch or until converg:</code>（遍历训练轮次直至达到上限或收敛）</li>
+<li>　<code>for each batch in the data:</code>（遍历数据中的每一个批次）</li>
+<li>　　<code>total_g = 0</code>（初始化当前批次的累积梯度）</li>
+<li>　　<code>for each data (x, y) in data batch:</code>（遍历当前批次中的每条样本 $(x, y)$）</li>
+<li>　　　计算样本误差 $\text{err}(f(x; \theta) - y)$</li>
+<li>　　　计算该样本关于参数的梯度：</li>
+</ol>
+<p>\[g = \frac{\partial \text{err}(\theta)}{\partial \theta}\]</p>
+<ol start="8">
+<li>　　　<code>total_g += g</code>（累加梯度）</li>
+<li>　　更新参数：$\theta = \theta - \text{eta} \times \text{total\_g} / N$（其中 $N$ 为批次大小）</li>
+</ol>
+<hr>
+<h3 id="slide-12-核心挑战如何计算任意网络中每个参数的梯度">Slide 12 · 核心挑战：如何计算任意网络中每个参数的梯度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-12.jpg" alt="Slide 12：计算任意网络中每个参数的梯度" loading="lazy" /><figcaption>Slide 12：计算任意网络中每个参数的梯度</figcaption></figure>
+<p>如何在结构任意复杂的神经网络中计算每一个参数的梯度？</p>
+<ul>
+<li><strong>目标</strong>：为网络中的每一个参数 $w_i$ 计算损失函数对其的偏导数 $\dfrac{\partial l}{\partial w_i}$。</li>
+<li>整个过程包含两个阶段：
+<ul>
+<li><strong>前向计算</strong>（Forward computation）</li>
+<li><strong>反向传播</strong>（Backpropagation）</li>
+</ul>
+</li>
+</ul>
+<p>右侧再次给出 Slide 05 的前馈网络示意图（<code>&quot;It is a good movie&quot;</code> $\to$ <code>Embedding</code> $\to$ <code>Linear</code> $\to$ <code>ReLU</code> $\to$ <code>Linear</code> $\to$ <code>Avg</code> $\to$ <code>Softmax</code>），说明无论网络层如何堆叠组合，框架都需要统一机制完成上述两个阶段。</p>
+<hr>
+<h2 id="三计算图与拓扑排序">三、计算图与拓扑排序</h2>
+<h3 id="slide-13-本讲议程二计算图">Slide 13 · 本讲议程（二）：计算图</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-13.jpg" alt="Slide 13：本讲议程 计算图" loading="lazy" /><figcaption>Slide 13：本讲议程 计算图</figcaption></figure>
+<p>课程推进至第二部分（红色箭头指向第二项）：</p>
+<ul>
+<li>神经网络学习算法（Learning algorithm for Neural Network）</li>
+<li>$\Rightarrow$ <strong>计算图</strong>（Computation Graph）</li>
+<li>自动微分（Auto Differentiation）</li>
+<li>综合实践：实现一个深度学习框架（Put Together: Implementing a Deep Learning Framework）</li>
+</ul>
+<hr>
+<h3 id="slide-14-计算图的定义与结构">Slide 14 · 计算图的定义与结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-14.jpg" alt="Slide 14：计算图的定义与结构" loading="lazy" /><figcaption>Slide 14：计算图的定义与结构</figcaption></figure>
+<ul>
+<li>神经网络上的所有数学计算都可以用<strong>计算图</strong>（Computation Graph）来定义。</li>
+<li><strong>节点（Node）</strong>：每个节点代表一个变量（输入、参数或中间结果）或一项算子操作（Operation）。</li>
+<li><strong>有向边（Directed Edge）</strong>：连接各个节点，指明算子所需的输入值来源及数据依赖方向。</li>
+</ul>
+<p>底部示例图展示了一个两层感知机配合交叉熵损失的计算图结构：</p>
+<ul>
+<li>输入 $x_1$ 与参数 $w_1$ 经乘法算子 <code>*</code> 流入节点 $h_2$（即 $h_2 = x_1 \cdot w_1$）。</li>
+<li>节点 $h_2$ 经激活算子 <code>relu(.)</code> 流入节点 $h_3$（即 $h_3 = \text{relu}(h_2)$）。</li>
+<li>节点 $h_3$ 与参数 $w_2$ 经乘法算子 <code>*</code> 流入节点 $h_4$（即 $h_4 = h_3 \cdot w_2$）。</li>
+<li>节点 $h_4$ 与真实标签 $y_1$ 经交叉熵损失算子 <code>CEloss</code> 流入最终输出节点 $o_5$（即 $o_5 = \text{CEloss}(h_4, y_1)$）。</li>
+</ul>
+<hr>
+<h3 id="slide-15-计算图求值示例">Slide 15 · 计算图求值示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-15.jpg" alt="Slide 15：计算图求值示例" loading="lazy" /><figcaption>Slide 15：计算图求值示例</figcaption></figure>
+<p>以标量函数 $f = x_1 + \exp(1.5 \cdot x_1 + 2.0 \cdot x_2)$ 在 $x_1 = 3,\ x_2 = 0.5$ 处的求值为例。</p>
+<p>左侧计算图将该表达式拆解为有向无环图（DAG）中的基本节点：</p>
+<ul>
+<li>顶层叶节点：输入变量 $x_1$、常量 $1.5$、输入变量 $x_2$、常量 $2.0$。</li>
+<li>$x_3 = x_1 \times 1.5$（由 $x_1$ 与 $1.5$ 经 <code>*</code> 算子指向 $x_3$）。</li>
+<li>$x_4 = x_2 \times 2.0$（由 $x_2$ 与 $2.0$ 经 <code>*</code> 算子指向 $x_4$）。</li>
+<li>$x_5 = x_3 + x_4$（由 $x_3$ 与 $x_4$ 经 <code>+</code> 算子指向 $x_5$）。</li>
+<li>$x_6 = \exp(x_5)$（由 $x_5$ 经 <code>exp(.)</code> 算子指向 $x_6$）。</li>
+<li>$x_7 = x_1 + x_6$（由 $x_1$ 经一条跨层直连边与 $x_6$ 共同经 <code>+</code> 算子指向 $x_7$）。</li>
+</ul>
+<p>右侧给出在计算图上执行求值的标准两步流程：</p>
+<ol>
+<li>对图中所有节点执行<strong>拓扑排序</strong>（Topological sorting of all nodes）。</li>
+<li>按拓扑序，依据每个节点的输入依次计算其数值。</li>
+</ol>
+<hr>
+<h3 id="slide-16-拓扑排序算法">Slide 16 · 拓扑排序算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-16.jpg" alt="Slide 16：拓扑排序算法" loading="lazy" /><figcaption>Slide 16：拓扑排序算法</figcaption></figure>
+<p>左侧沿用 Slide 15 的计算图，右侧给出基于入度的迭代式拓扑排序（Kahn 算法）与求值流程：</p>
+<ul>
+<li>将所有节点放入<strong>未处理队列</strong>（un-processed queue）。</li>
+<li>重复执行以下操作，直至队列为空：
+<ul>
+<li>寻找一个<strong>没有任何来自未处理节点的入边</strong>（即所有前驱依赖均已就绪）的节点；
+<ul>
+<li>根据其对应的算子计算该节点的输出值；</li>
+<li>将该节点从未处理队列中移除，并加入<strong>已处理队列</strong>（processed queue）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p>以左图为例，一种合法的拓扑求值序列为：$x_1,\ 1.5,\ x_2,\ 2.0 \to x_3,\ x_4 \to x_5 \to x_6 \to x_7$。</p>
+<hr>
+<h2 id="四自动微分向量雅可比积与工程实现">四、自动微分、向量雅可比积与工程实现</h2>
+<h3 id="slide-17-本讲议程三自动微分">Slide 17 · 本讲议程（三）：自动微分</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-17.jpg" alt="Slide 17：本讲议程 自动微分" loading="lazy" /><figcaption>Slide 17：本讲议程 自动微分</figcaption></figure>
+<p>课程推进至第三部分（红色箭头指向第三项）：</p>
+<ul>
+<li>神经网络学习算法（Learning algorithm for Neural Network）</li>
+<li>计算图（Computation Graph）</li>
+<li>$\Rightarrow$ <strong>自动微分</strong>（Auto Differentiation）</li>
+<li>综合实践：实现一个深度学习框架（Put Together: Implementing a Deep Learning Framework）</li>
+</ul>
+<hr>
+<h3 id="slide-18-梯度计算与链式法则">Slide 18 · 梯度计算与链式法则</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-18.jpg" alt="Slide 18：梯度计算与链式法则" loading="lazy" /><figcaption>Slide 18：梯度计算与链式法则</figcaption></figure>
+<ul>
+<li>训练神经网络需要计算损失函数关于各个参数的梯度。</li>
+<li>模型参数同样属于变量，在计算图中统一表示为节点。</li>
+<li><strong>链式法则（Chain rule）直接导出反向传播（Backpropagation）</strong>：</li>
+</ul>
+<p>\[\frac{dy(z)}{dx} = \frac{dy(z)}{dz} \cdot \frac{dz}{dx}\]</p>
+<hr>
+<h3 id="slide-19-反向求导示例符号与计算图设定">Slide 19 · 反向求导示例：符号与计算图设定</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-19.jpg" alt="Slide 19：反向求导示例 符号与计算图设定" loading="lazy" /><figcaption>Slide 19：反向求导示例 符号与计算图设定</figcaption></figure>
+<p>继续以 $y = x_1 + \exp(1.5 \cdot x_1 + 2.0 \cdot x_2)$（其中 $x_1 = 3,\ x_2 = 0.5$）为例，演示如何计算各节点偏导数 $\dfrac{\partial y}{\partial x_i}$。</p>
+<ul>
+<li><strong>伴随变量（Adjoint）定义</strong>：</li>
+</ul>
+<p>\[\overline{x_i} = \frac{\partial y}{\partial x_i}\]</p>
+<ul>
+<li>左侧计算图将先前的常量节点显式记为参数节点 $w_1 = 1.5$ 与 $w_2 = 2.0$，其余拓扑完全一致：$x_3 = w_1 x_1$，$x_4 = w_2 x_2$，$x_5 = x_3 + x_4$，$x_6 = \exp(x_5)$，$x_7 = x_1 + x_6$（输出 $y = x_7$）。</li>
+</ul>
+<hr>
+<h3 id="slide-20-反向求导示例逐节点推导伴随梯度">Slide 20 · 反向求导示例：逐节点推导伴随梯度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-20.jpg" alt="Slide 20：反向求导示例 逐节点推导伴随梯度" loading="lazy" /><figcaption>Slide 20：反向求导示例 逐节点推导伴随梯度</figcaption></figure>
+<p>在 Slide 19 的计算图上，从输出节点 $x_7$ 沿逆拓扑序自底向上逐一应用链式法则：</p>
+<p>\[\begin{aligned}
+\overline{x_7} &= 1 \\
+\overline{x_6} &= 1 \\
+\overline{x_5} &= \frac{\partial y}{\partial x_6} \cdot \frac{\partial x_6}{\partial x_5} = \overline{x_6} \cdot \exp(x_5) \\
+\overline{x_4} &= \frac{\partial y}{\partial x_5} \cdot \frac{\partial x_5}{\partial x_4} = \overline{x_5} \\
+\overline{x_3} &= \frac{\partial y}{\partial x_5} \cdot \frac{\partial x_5}{\partial x_3} = \overline{x_5} \\
+\overline{w_2} &= \frac{\partial y}{\partial x_4} \cdot \frac{\partial x_4}{\partial w_2} = \overline{x_4} \cdot x_2
+\end{aligned}\]</p>
+<p>观察可见：计算 $\overline{x_5}$ 需复用前向值 $x_5$，计算 $\overline{w_2}$ 需复用前向值 $x_2$；但对于拥有两条出边的节点 $x_1$（同时指向 $x_3$ 和 $x_7$），需要下一页的多分支梯度累加规则。</p>
+<hr>
+<h3 id="slide-21-多出边节点的梯度累加规则">Slide 21 · 多出边节点的梯度累加规则</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-21.jpg" alt="Slide 21：多出边节点的梯度累加规则" loading="lazy" /><figcaption>Slide 21：多出边节点的梯度累加规则</figcaption></figure>
+<p><strong>具有多条出边的节点（Node with multiple outgoing edges）</strong>：</p>
+<p>左侧图结构展示节点 $x$ 同时拥有两条出边，分别指向节点 $y$ 与节点 $z$，随后 $y$ 和 $z$ 各自向下游汇入最终输出。</p>
+<p>依据多元微积分全微分链式法则，$x$ 的伴随梯度等于其所有下游后继分支回传梯度之和：</p>
+<p>\[\overline{x} = \overline{y} \cdot \frac{\partial y}{\partial x} + \overline{z} \cdot \frac{\partial z}{\partial x}\]</p>
+<p>在前一页示例中，这意味着 $\overline{x_1} = \overline{x_7} \cdot 1 + \overline{x_3} \cdot w_1$。</p>
+<hr>
+<h3 id="slide-22-向量的偏导数与雅可比矩阵">Slide 22 · 向量的偏导数与雅可比矩阵</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-22.jpg" alt="Slide 22：向量的偏导数与雅可比矩阵" loading="lazy" /><figcaption>Slide 22：向量的偏导数与雅可比矩阵</figcaption></figure>
+<p>当计算图中的节点从标量推广为向量时，向量函数 $y(x)$ 对向量 $x$ 的一阶偏导数组成<strong>雅可比矩阵</strong>（Jacobian）：</p>
+<p>\[J = \frac{\partial y}{\partial x} = \begin{pmatrix} \dfrac{\partial y_1}{\partial x_1} & \dfrac{\partial y_1}{\partial x_2} \\ \dfrac{\partial y_2}{\partial x_1} & \dfrac{\partial y_2}{\partial x_2} \end{pmatrix}\]</p>
+<p>矩阵行列索引约定（分子布局，Numerator Layout）：</p>
+<ul>
+<li><strong>行（row）</strong>：固定输出分量 $y$ 的下标，遍历输入分量 $x$ 的下标。</li>
+<li><strong>列（col）</strong>：固定输入分量 $x$ 的下标，遍历输出分量 $y$ 的下标。</li>
+</ul>
+<hr>
+<h3 id="slide-23-向量雅可比积vjp">Slide 23 · 向量雅可比积（VJP）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-23.jpg" alt="Slide 23：向量雅可比积" loading="lazy" /><figcaption>Slide 23：向量雅可比积</figcaption></figure>
+<p>延续雅可比矩阵定义：</p>
+<p>\[J = \frac{\partial y}{\partial x} = \begin{pmatrix} \dfrac{\partial y_1}{\partial x_1} & \dfrac{\partial y_1}{\partial x_2} \\ \dfrac{\partial y_2}{\partial x_1} & \dfrac{\partial y_2}{\partial x_2} \end{pmatrix}\]</p>
+<ul>
+<li>在反向传播中，每个向量节点（设最终标量损失为 $L$，伴随向量 $\overline{y} = \frac{\partial L}{\partial y}$、$\overline{x} = \frac{\partial L}{\partial x}$）的梯度通过<strong>向量雅可比积</strong>（Vector-Jacobian Product, VJP）计算：</li>
+</ul>
+<p>\[\overline{x} = J^T \overline{y}\]</p>
+<p>工程上无需显式物化庞大的完整雅可比矩阵 $J$，只需为每个基础算子直接实现映射 $\overline{y} \mapsto J^T \overline{y}$ 的 VJP 函数，即可在极低显存和计算复杂度下完成反向求导。</p>
+<hr>
+<h3 id="slide-24-线性变换的-vjp-示例">Slide 24 · 线性变换的 VJP 示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-24.jpg" alt="Slide 24：线性变换的 VJP 示例" loading="lazy" /><figcaption>Slide 24：线性变换的 VJP 示例</figcaption></figure>
+<p>以最常见的矩阵-向量线性变换为例：</p>
+<ul>
+<li>前向运算：</li>
+</ul>
+<p>\[y = Wx\]</p>
+<ul>
+<li>因其雅可比矩阵为 $J = \dfrac{\partial y}{\partial x} = W$，代入 $\overline{x} = J^T \overline{y}$ 即得关于输入 $x$ 的反向梯度：</li>
+</ul>
+<p>\[\overline{x} = W^T \overline{y}\]</p>
+<hr>
+<h3 id="slide-25-自动微分的核心思想">Slide 25 · 自动微分的核心思想</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-25.jpg" alt="Slide 25：自动微分的核心思想" loading="lazy" /><figcaption>Slide 25：自动微分的核心思想</figcaption></figure>
+<ul>
+<li>与其针对每条数据样本按反向路径手工逐一推导并显式计算导数，</li>
+<li><strong>自动微分（Auto Differentiation）</strong> 的做法是：<strong>为计算图中的每一个节点构造一张专门用于梯度计算的反向计算图</strong>。</li>
+<li>这张构造出的梯度计算图与具体数值解耦，可通用于<strong>任意输入数据</strong>（以及任意最终输出或损失函数）。</li>
+</ul>
+<hr>
+<h3 id="slide-26-自动微分图构造示例前向计算图准备">Slide 26 · 自动微分图构造示例：前向计算图准备</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-26.jpg" alt="Slide 26：自动微分图构造示例 前向计算图准备" loading="lazy" /><figcaption>Slide 26：自动微分图构造示例 前向计算图准备</figcaption></figure>
+<p>本页为构造自动微分反向图的前置铺垫，再次给出函数 $y = x_1 + \exp(1.5 \cdot x_1 + 2.0 \cdot x_2)$（$x_1 = 3,\ x_2 = 0.5$）的前向计算图，以及求导目标 $\dfrac{\partial y}{\partial x_i}$ 与伴随符号定义 $\overline{x_i} = \dfrac{\partial y}{\partial x_i}$。左侧保留完整前向 DAG，右侧留白以便在下一页展开对应的橙色反向自动微分图。</p>
+<hr>
+<h3 id="slide-27-自动微分图构造示例完整前向与反向计算图">Slide 27 · 自动微分图构造示例：完整前向与反向计算图</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-27.jpg" alt="Slide 27：自动微分图构造示例 完整前向与反向计算图" loading="lazy" /><figcaption>Slide 27：自动微分图构造示例 完整前向与反向计算图</figcaption></figure>
+<p>本页完整展示了将反向传播显式构建为<strong>扩展计算图</strong>（左侧黑色为前向计算图，右侧橙色为伴随梯度计算图）的结果，图中每一条橙色有向边都对应一项基础算子或跨图激活值引用：</p>
+<ul>
+<li><strong>起点初始化</strong>：底部节点 $\overline{x_7} = 1$。</li>
+<li><strong>反传至 $\overline{x_6}$</strong>：经恒等算子 <code>id</code> 得到 $\overline{x_6} = \overline{x_7}$。</li>
+<li><strong>反传至 $\overline{x_5}$</strong>：前向节点 $x_5$ 经跨图边与 <code>exp(.)</code> 算子计算局部导数节点 $\overline{x_{5\to 6}} = \exp(x_5)$，再与 $\overline{x_6}$ 经乘法算子 <code>*</code> 汇入 $\overline{x_5}$。</li>
+<li><strong>反传至 $\overline{x_3}$ 与 $\overline{x_4}$</strong>：加法节点 $x_5 = x_3 + x_4$ 的局部导数均为 1，故 $\overline{x_5}$ 分别经两个恒等算子 <code>id</code> 直接分流至 $\overline{x_3}$ 和 $\overline{x_4}$。</li>
+<li><strong>反传至 $\overline{w_2}$ 与 $\overline{x_2}$</strong>：前向节点 $x_2$ 通过顶部跨图橙边与 $\overline{x_4}$ 相乘（<code>*</code>）得到 $\overline{w_2}$；前向节点 $w_2$ 通过顶部跨图橙边与 $\overline{x_4}$ 相乘（<code>*</code>）得到 $\overline{x_2}$。</li>
+<li><strong>反传至 $\overline{w_1}$ 与 $\overline{x_{1\to 3}}$</strong>：前向节点 $x_1$ 通过顶部跨图橙边与 $\overline{x_3}$ 相乘（<code>*</code>）得到 $\overline{w_1}$；前向节点 $w_1$ 通过中部跨图橙边与 $\overline{x_3}$ 相乘（<code>*</code>）得到中间梯度节点 $\overline{x_{1\to 3}}$。</li>
+<li><strong>多路径汇聚至 $\overline{x_1}$</strong>：来自直接跳跃路径的 $\overline{x_7}$ 与来自乘法路径的 $\overline{x_{1\to 3}}$ 经加法算子 <code>+</code> 合并，输出最终梯度 $\overline{x_1}$。</li>
+</ul>
+<hr>
+<h3 id="slide-28-反向传播的代码实现hw2-关键">Slide 28 · 反向传播的代码实现（HW2 关键）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-28.jpg" alt="Slide 28：反向传播的代码实现" loading="lazy" /><figcaption>Slide 28：反向传播的代码实现</figcaption></figure>
+<p>本页给出类似 HIPS Autograd 风格的反向传播核心实现（明确标注为 <a href="../hw2-minitorch/">HW2</a> 的关键参考）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">backward_pass</span>(<span class="hljs-params">g, end_node</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Backpropagation.
+
+    Traverse computation graph backwards in topological order from the end node.
+    For each node, compute local gradient contribution and accumulate.
+    &quot;&quot;&quot;</span>
+    outgrads = {end_node: g}
+    <span class="hljs-keyword">for</span> node <span class="hljs-keyword">in</span> toposort(end_node):
+        outgrad = outgrads.pop(node)
+        fun, value, args, kwargs, argnums = node.recipe
+        <span class="hljs-keyword">for</span> argnum, parent <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(argnums, node.parents):
+            <span class="hljs-comment"># Lookup vector-Jacobian product (gradient) function for this</span>
+            <span class="hljs-comment"># function/argument.</span>
+            vjp = primitive_vjps[fun][argnum]
+
+            <span class="hljs-comment"># Compute vector-Jacobian product (gradient) contribution due to</span>
+            <span class="hljs-comment"># parent node&#x27;s use in this function.</span>
+            parent_grad = vjp(outgrad, value, *args, **kwargs)
+
+            <span class="hljs-comment"># Save vector-Jacobian product (gradient) for upstream nodes.</span>
+            <span class="hljs-comment"># Sum contributions with all others also using parent&#x27;s output.</span>
+            outgrads[parent] = add_outgrads(outgrads.get(parent), parent_grad)
+    <span class="hljs-keyword">return</span> outgrad
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_outgrads</span>(<span class="hljs-params">prev_g, g</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Add gradient contributions together.&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">if</span> prev_g <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">return</span> g
+    <span class="hljs-keyword">return</span> prev_g + g
+</code></pre>
+<p><strong>代码机制解析</strong>：</p>
+<ul>
+<li><code>outgrads</code> 字典以节点为键保存其上游累积梯度，初始填入终节点 <code>end_node</code> 的初始梯度 <code>g</code>（通常为 1）。</li>
+<li><code>toposort(end_node)</code> 从输出节点出发生成逆拓扑序；每次弹出当前节点的 <code>outgrad</code>，解包该节点在前向追踪时记录的配方 <code>node.recipe</code>（算子函数 <code>fun</code>、输出值 <code>value</code>、位置参数 <code>args</code>、关键字参数 <code>kwargs</code> 及求导参数索引 <code>argnums</code>）。</li>
+<li>遍历该节点的每个父节点 <code>parent</code>，从全局注册表 <code>primitive_vjps[fun][argnum]</code> 查表获取对应 VJP 函数，计算该父节点的局部梯度贡献 <code>parent_grad</code>，并通过 <code>add_outgrads</code> 累加进 <code>outgrads[parent]</code>，自然处理多出边分支的梯度求和。</li>
+</ul>
+<hr>
+<h3 id="slide-29-构造自动微分图makevjp-与-grad">Slide 29 · 构造自动微分图：<code>make_vjp</code> 与 <code>grad</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-29.jpg" alt="Slide 29：构造自动微分图 make_vjp 与 grad" loading="lazy" /><figcaption>Slide 29：构造自动微分图 make_vjp 与 grad</figcaption></figure>
+<p>本页展示了如何基于前向追踪（<code>trace</code>）与 <code>backward_pass</code> 封装出通用的 VJP 构造器 <code>make_vjp</code> 和高阶函数变换 <code>grad</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">make_vjp</span>(<span class="hljs-params">fun, x</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Make function for vector-Jacobian product.
+
+    Args:
+      fun: single-arg function. Jacobian derived from this.
+      x: ndarray. Point to differentiate about.
+
+    Returns:
+      vjp: single-arg function. vector -&gt; vector-Jacobian[fun, x] product.
+      end_value: end_value = fun(start_node)
+    &quot;&quot;&quot;</span>
+    start_node = Node.new_root()
+    end_value, end_node = trace(start_node, fun, x)
+    <span class="hljs-keyword">if</span> end_node <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">vjp</span>(<span class="hljs-params">g</span>): <span class="hljs-keyword">return</span> np.zeros_like(x)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">def</span> <span class="hljs-title function_">vjp</span>(<span class="hljs-params">g</span>): <span class="hljs-keyword">return</span> backward_pass(g, end_node)
+    <span class="hljs-keyword">return</span> vjp, end_value
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">grad</span>(<span class="hljs-params">fun, argnum=<span class="hljs-number">0</span></span>):
+    <span class="hljs-string">&quot;&quot;&quot;Constructs gradient function.
+
+    Given a function fun(x), returns a function fun&#x27;(x) that returns the
+    gradient of fun(x) wrt x.
+
+    Args:
+      fun: single-argument function. ndarray -&gt; ndarray.
+      argnum: integer. Index of argument to take derivative wrt.
+
+    Returns:
+      gradfun: function that takes same args as fun(), but returns the gradient
+        wrt to fun()&#x27;s argnum-th argument.
+    &quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">gradfun</span>(<span class="hljs-params">*args, **kwargs</span>):
+        <span class="hljs-comment"># Replace args[argnum] with x. Define a single-argument function to</span>
+        <span class="hljs-comment"># compute derivative wrt.</span>
+        unary_fun = <span class="hljs-keyword">lambda</span> x: fun(*subval(args, argnum, x), **kwargs)
+
+        <span class="hljs-comment"># Construct vector-Jacobian product</span>
+        vjp, ans = make_vjp(unary_fun, args[argnum])
+        <span class="hljs-keyword">return</span> vjp(np.ones_like(ans))
+    <span class="hljs-keyword">return</span> gradfun
+</code></pre>
+<p><strong>代码机制解析</strong>：</p>
+<ul>
+<li><code>make_vjp(fun, x)</code> 创建计算图根节点 <code>start_node</code>，调用 <code>trace</code> 跟踪 <code>fun(x)</code> 的执行并记录前向计算图，返回前向结果 <code>end_value</code> 与闭包函数 <code>vjp(g)</code>。若输出与输入无关（<code>end_node is None</code>），直接返回全零张量；否则在调用 <code>vjp(g)</code> 时执行 <code>backward_pass(g, end_node)</code>。</li>
+<li><code>grad(fun, argnum=0)</code> 将多参函数固定其余参数、转化为关于第 <code>argnum</code> 个参数的一元函数 <code>unary_fun</code>，构造其 VJP 后传入全 1 种子梯度 <code>np.ones_like(ans)</code>，即可返回 <code>fun</code> 关于该参数的完整梯度函数 <code>gradfun</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-30-使用-autograd-训练神经网络">Slide 30 · 使用 AutoGrad 训练神经网络</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-30.jpg" alt="Slide 30：使用 AutoGrad 训练神经网络" loading="lazy" /><figcaption>Slide 30：使用 AutoGrad 训练神经网络</figcaption></figure>
+<p>本页以完整分类神经网络为例，演示用户如何用一行 <code>grad(objective)</code> 直接获得整个模型的梯度函数：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Define training objective</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">objective</span>(<span class="hljs-params">params, <span class="hljs-built_in">iter</span></span>):
+    idx = batch_indices(<span class="hljs-built_in">iter</span>)
+    <span class="hljs-keyword">return</span> -log_posterior(params, train_images[idx], train_labels[idx], L2_reg)
+
+<span class="hljs-comment"># Get gradient of objective using autograd.</span>
+objective_grad = grad(objective)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">neural_net_predict</span>(<span class="hljs-params">params, inputs</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Implements a deep neural network for classification.
+       params is a list of (weights, bias) tuples.
+       inputs is an (N x D) matrix.
+       returns normalized class log-probabilities.&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">for</span> W, b <span class="hljs-keyword">in</span> params:
+        outputs = np.dot(inputs, W) + b
+        inputs = np.tanh(outputs)
+    <span class="hljs-keyword">return</span> outputs - logsumexp(outputs, axis=<span class="hljs-number">1</span>, keepdims=<span class="hljs-literal">True</span>)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">log_posterior</span>(<span class="hljs-params">params, inputs, targets, L2_reg</span>):
+    log_prior = -L2_reg * l2_norm(params)
+    log_lik = np.<span class="hljs-built_in">sum</span>(neural_net_predict(params, inputs) * targets)
+    <span class="hljs-keyword">return</span> log_prior + log_lik
+</code></pre>
+<p><strong>代码要点</strong>：</p>
+<ul>
+<li><code>neural_net_predict</code> 接收 <code>(W, b)</code> 元组列表 <code>params</code> 与形状为 $N \times D$ 的输入矩阵 <code>inputs</code>，逐层执行线性变换与 <code>tanh</code> 激活，最终通过 <code>outputs - logsumexp(...)</code> 输出归一化对数类别概率。</li>
+<li><code>log_posterior</code> 合并高斯先验对应的 $L_2$ 正则项 <code>log_prior</code> 与对数似然项 <code>log_lik</code>；训练目标 <code>objective</code> 取其负值。</li>
+<li>调用 <code>grad(objective)</code> 默认对第 0 个参数 <code>params</code> 自动求导，用户完全无需手写任何反向传播公式。</li>
+</ul>
+<hr>
+<h3 id="slide-31-梯度正确性校验有限差分法">Slide 31 · 梯度正确性校验：有限差分法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-31.jpg" alt="Slide 31：梯度正确性校验 有限差分法" loading="lazy" /><figcaption>Slide 31：梯度正确性校验 有限差分法</figcaption></figure>
+<ul>
+<li>使用<strong>中心有限差分</strong>（Finite Differences）校验自动微分算子实现的梯度是否正确：</li>
+</ul>
+<p>\[\frac{\partial f(x_1, x_2)}{\partial x_1} \approx \frac{f(x_1 + h, x_2) - f(x_1 - h, x_2)}{2h}\]</p>
+<ul>
+<li><strong>高度注意数值精度（Care the precision!）</strong>：
+<ul>
+<li>使用<strong>双精度浮点数</strong>（<code>fp64</code>），避免单精度舍入误差掩盖梯度错误。</li>
+<li>选取极小扰动步长，例如 $h = 0.000001$（即 $10^{-6}$）。</li>
+<li>对每个待测变量分量，沿计算图执行两次前向传播（分别输入 $+h$ 与 $-h$）求得数值差分，再与解析/自动微分梯度比对。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-32-课堂测验计算图求导练习">Slide 32 · 课堂测验：计算图求导练习</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-32.jpg" alt="Slide 32：课堂测验 计算图求导练习" loading="lazy" /><figcaption>Slide 32：课堂测验 计算图求导练习</figcaption></figure>
+<p>本页给出一道课堂测验（Quiz），左侧计算图展示了一个由基本算子构成的标量函数：</p>
+<ul>
+<li>顶层叶节点：输入 $x_1$ 与参数 $w$。</li>
+<li>$x_2 = x_1 \cdot w$（算子 <code>*</code>）。</li>
+<li>$x_3 = -x_2$（算子 <code>-</code>，取相反数）。</li>
+<li>$x_4 = \exp(x_3)$（算子 <code>exp(.)</code>）。</li>
+<li>常量叶节点：$x_5 = 1$。</li>
+<li>$x_6 = x_5 + x_4 = 1 + \exp(-w x_1)$（算子 <code>+</code>）。</li>
+<li>$x_7 = 1 / x_6 = \dfrac{1}{1 + \exp(-w x_1)} = \sigma(w x_1)$（算子 <code>1/x</code>，即 Sigmoid 函数）。</li>
+</ul>
+<p><strong>测验要求</strong>：仿照 Slide 20 与 Slide 27 的方法，从 $\overline{x_7} = 1$ 沿逆拓扑序构造该图的反向伴随计算图，并逐节点求解 $\overline{x_6}, \overline{x_4}, \overline{x_3}, \overline{x_2}, \overline{w}, \overline{x_1}$（最终可化简验证 $\overline{w} = x_7(1 - x_7) x_1$ 与 $\overline{x_1} = x_7(1 - x_7) w$）。</p>
+<hr>
+<h2 id="五深度学习框架架构设计与-mini-tensorflow-实现">五、深度学习框架架构设计与 Mini-TensorFlow 实现</h2>
+<h3 id="slide-33-本讲议程四实现一个深度学习框架">Slide 33 · 本讲议程（四）：实现一个深度学习框架</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-33.jpg" alt="Slide 33：本讲议程 实现一个深度学习框架" loading="lazy" /><figcaption>Slide 33：本讲议程 实现一个深度学习框架</figcaption></figure>
+<p>课程推进至第四部分（红色箭头指向第四项）：</p>
+<ul>
+<li>神经网络学习算法（Learning algorithm for Neural Network）</li>
+<li>计算图（Computation Graph）</li>
+<li>自动微分（Auto Differentiation）</li>
+<li>$\Rightarrow$ <strong>综合实践：实现一个深度学习框架</strong>（Put Together: Implementing a Deep Learning Framework）</li>
+</ul>
+<hr>
+<h3 id="slide-34-深度学习框架含-llm的三大设计目标">Slide 34 · 深度学习框架（含 LLM）的三大设计目标</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-34.jpg" alt="Slide 34：深度学习框架的设计目标" loading="lazy" /><figcaption>Slide 34：深度学习框架的设计目标</figcaption></figure>
+<p>现代深度学习与大语言模型框架（Deep Learning Frameworks, also for LLMs）需同时满足三项核心目标：</p>
+<ul>
+<li><strong>强表达能力（Expressive）</strong>：能够灵活描述任意神经网络架构。
+<ul>
+<li>支持未来扩展自定义算子与网络层（custom operators/layers）。</li>
+</ul>
+</li>
+<li><strong>高开发效率（Productive for ML engineers）</strong>：大幅降低算法工程师的研发门槛。
+<ul>
+<li>隐藏底层硬件细节（无需手写 CUDA 核函数）。</li>
+<li>内置自动微分（无需手工推导并编写梯度计算代码）。</li>
+</ul>
+</li>
+<li><strong>大规模训练与推理的高效性（Efficient in large-scale training and inference）</strong>：
+<ul>
+<li>自动随数据规模与模型规模进行扩展（scale to data and model size）。</li>
+<li>自动利用底层硬件加速（GPU/TPU 等）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-35-主流框架横向对比pytorchtensorflowjax-与-numpy">Slide 35 · 主流框架横向对比：PyTorch、TensorFlow、JAX 与 NumPy</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-35.jpg" alt="Slide 35：主流框架横向对比" loading="lazy" /><figcaption>Slide 35：主流框架横向对比</figcaption></figure>
+<p>本页以对照表总结四大科学计算与深度学习框架的核心特征：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度（Aspect）</th>
+<th style="text-align:left">PyTorch</th>
+<th style="text-align:left">TensorFlow</th>
+<th style="text-align:left">JAX</th>
+<th style="text-align:left">NumPy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>主要用途（Primary Use）</strong></td>
+<td style="text-align:left">深度学习（Deep learning）</td>
+<td style="text-align:left">深度学习（Deep learning）</td>
+<td style="text-align:left">数值计算与机器学习计算（numerical and ML computing）</td>
+<td style="text-align:left">数值计算（numerical computing）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>编程范式（Programming Paradigm）</strong></td>
+<td style="text-align:left">动态图 / 即时执行（Dynamic, eager execution）</td>
+<td style="text-align:left">静态图模式，亦支持即时执行（Static Graph mode, or Eager）</td>
+<td style="text-align:left">函数式变换（Functional transformations）</td>
+<td style="text-align:left">过程式编程（Procedural）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>自动微分（Autograd）</strong></td>
+<td style="text-align:left">动态计算图（dynamic comp graph）</td>
+<td style="text-align:left">静态计算图（static comp graph）</td>
+<td style="text-align:left">基于函数式变换 <code>grad</code>/<code>jit</code>（Functional-based with grad/jit）</td>
+<td style="text-align:left">不支持（Not available）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>硬件支持（Hardware Support）</strong></td>
+<td style="text-align:left">CPU, GPU, TPU</td>
+<td style="text-align:left">CPU, GPU, TPU</td>
+<td style="text-align:left">CPU, GPU, TPU</td>
+<td style="text-align:left">仅支持 CPU（CPU only）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>易用性（Ease of Use）</strong></td>
+<td style="text-align:left">符合 Python 习惯（Pythonic）</td>
+<td style="text-align:left">存在一定学习曲线（a bit learning curve）</td>
+<td style="text-align:left">符合 Python 习惯且偏向函数式（Pythonic and functional）</td>
+<td style="text-align:left">极易上手，原生 Python 风格（Very easy, native python）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>生态工具（Ecosystem）</strong></td>
+<td style="text-align:left">PyTorch Lightning, TorchVision</td>
+<td style="text-align:left">TensorBoard, TensorFlow Extended</td>
+<td style="text-align:left">与 NumPy 深度集成（integrates with NumPy）</td>
+<td style="text-align:left">无（NA）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>并行能力（Parallelism）</strong></td>
+<td style="text-align:left">通过 <code>DataParallel</code> 或 <code>DDP</code> 支持多 GPU</td>
+<td style="text-align:left">通过 <code>tf.distribute</code> 支持多 GPU/TPU</td>
+<td style="text-align:left">通过 <code>pmap</code> 支持多 GPU/TPU</td>
+<td style="text-align:left">无内置并行（No parallelism）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-36-深度学习框架设计原则">Slide 36 · 深度学习框架设计原则</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-36.jpg" alt="Slide 36：深度学习框架设计原则" loading="lazy" /><figcaption>Slide 36：深度学习框架设计原则</figcaption></figure>
+<ul>
+<li><strong>由基础原语算子构成的数据流图（Dataflow graphs / computation graph of primitive operators）</strong>。</li>
+<li><strong>延迟执行（Deferred execution），严格划分为两个阶段</strong>：
+<ol>
+<li><strong>定义阶段</strong>：编写符号化程序，即构造包含占位符（placeholders）的符号数据流图，本质上是在内存中构建计算图拓扑结构。</li>
+<li><strong>执行阶段</strong>：对计算图进行优化，并在可用硬件设备集合上实际调度执行优化后的程序。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-37-框架核心组件以-tensorflow-为蓝本">Slide 37 · 框架核心组件（以 TensorFlow 为蓝本）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-37.jpg" alt="Slide 37：框架核心组件" loading="lazy" /><figcaption>Slide 37：框架核心组件</figcaption></figure>
+<p>遵循 TensorFlow 的经典设计，一个最小完备框架包含两大核心抽象：</p>
+<ul>
+<li><strong>计算图（Computation Graph）</strong>，由四类节点组成：
+<ul>
+<li><strong>Placeholder（占位符）</strong>：用于承接外部输入数据（以张量/多维数组形式传入）。</li>
+<li><strong>Variable（变量）</strong>：用于存储可训练的神经网络参数。</li>
+<li><strong>Constant（常量）</strong>：存储静态不变的数据。</li>
+<li><strong>Operation（算子）</strong>：执行神经网络各层的数学运算，其输入可以是上述任意节点，计算结果保存在输出中。
+<ul>
+<li>每个算子节点必须同时定义 <code>forward</code>（前向计算）和 <code>backward</code>（反向求导）两个方法。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>会话（Session）</strong>：图的运行与执行环境。
+<ul>
+<li>通过对图节点进行<strong>拓扑排序</strong>来驱动整个计算图的求值执行。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-38-张量表示一切数据皆为-tensor">Slide 38 · 张量表示：一切数据皆为 Tensor</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-38.jpg" alt="Slide 38：张量表示" loading="lazy" /><figcaption>Slide 38：张量表示</figcaption></figure>
+<ul>
+<li><strong>张量（Tensor）</strong> 是多维数组（multi-dimensional array），是对向量（一维）和矩阵（二维）的高维推广。</li>
+</ul>
+<p>TensorFlow 示例：</p>
+<pre><code class="hljs language-python">tf.constant([[<span class="hljs-number">1</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">3</span>, <span class="hljs-number">4</span>]])
+<span class="hljs-comment"># 是一个元素类型为 int32 的 2x2 张量</span>
+</code></pre>
+<p>张量对象打印形态示例：</p>
+<pre><code class="hljs language-text">tf.Tensor([[2 3] [4 5]], shape=(2, 2), dtype=int32)
+</code></pre>
+<p>PyTorch 示例：</p>
+<pre><code class="hljs language-python">torch.tensor([[<span class="hljs-number">1.</span>, <span class="hljs-number">2.</span>], [<span class="hljs-number">3.</span>, <span class="hljs-number">4.</span>]])
+</code></pre>
+<hr>
+<h3 id="slide-39-tensorflow-计算图构建示例">Slide 39 · TensorFlow 计算图构建示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-39.jpg" alt="Slide 39：TensorFlow 计算图构建示例" loading="lazy" /><figcaption>Slide 39：TensorFlow 计算图构建示例</figcaption></figure>
+<p>以单层感知机前向公式 $h = \text{ReLU}(Wx + b)$ 为例（代码中采用行向量右乘形式 <code>tf.matmul(x, W) + b</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tensorflow <span class="hljs-keyword">as</span> tf
+
+b = tf.Variable(tf.zeros((<span class="hljs-number">100</span>,)))
+W = tf.Variable(tf.random_uniform((<span class="hljs-number">784</span>, <span class="hljs-number">100</span>), -<span class="hljs-number">1</span>, <span class="hljs-number">1</span>))
+x = tf.placeholder(tf.float32, (<span class="hljs-number">1</span>, <span class="hljs-number">784</span>))
+h = tf.nn.relu(tf.matmul(x, W) + b)
+</code></pre>
+<p>右侧数据流图清晰呈现了节点配色与连接关系：</p>
+<ul>
+<li>浅蓝圆形节点表示变量 <code>b</code> 与 <code>W</code>；浅绿圆形节点表示输入占位符 <code>x</code>；浅紫圆角矩形表示算子节点 <code>MatMul</code>、<code>Add</code> 与 <code>ReLU</code>。</li>
+<li>数据流向：<code>W</code> 与 <code>x</code> 输入 <code>MatMul</code> $\to$ <code>MatMul</code> 输出与 <code>b</code> 输入 <code>Add</code> $\to$ <code>Add</code> 输出进入 <code>ReLU</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-40-占位符节点-placeholdertensorflow-v1">Slide 40 · 占位符节点 Placeholder（TensorFlow v1）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-40.jpg" alt="Slide 40：占位符节点 Placeholder" loading="lazy" /><figcaption>Slide 40：占位符节点 Placeholder</figcaption></figure>
+<p>针对 $h = \text{ReLU}(Wx + b)$ 中的输入节点（右侧图高亮标出绿色圆形节点 <code>x</code>，其余节点置灰）：</p>
+<pre><code class="hljs language-python">x = tf.placeholder(tf.float32, (<span class="hljs-number">1</span>, <span class="hljs-number">784</span>))
+</code></pre>
+<ul>
+<li>用于表示外部输入特征、训练标签（Inputs, Labels, ...）等运行时传入数据。</li>
+<li>其具体数值在<strong>图执行阶段</strong>（execution time）通过外部馈送注入。</li>
+<li>注：在 TensorFlow v2 的默认 Eager 模式下，已无需显式定义 <code>Placeholder</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-41-变量节点-variable">Slide 41 · 变量节点 Variable</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-41.jpg" alt="Slide 41：变量节点 Variable" loading="lazy" /><figcaption>Slide 41：变量节点 Variable</figcaption></figure>
+<p>针对 $h = \text{ReLU}(Wx + b)$ 中的参数节点（右侧图高亮标出蓝色圆形节点 <code>b</code> 和 <code>W</code>，其余节点置灰）：</p>
+<pre><code class="hljs language-python">b = tf.Variable(tf.zeros((<span class="hljs-number">100</span>,)))
+tf.Variable(initial_value=<span class="hljs-literal">None</span>, trainable=<span class="hljs-literal">None</span>, name=<span class="hljs-literal">None</span>)
+</code></pre>
+<ul>
+<li><strong>变量（Variables）</strong> 是<strong>有状态节点</strong>（stateful nodes），每次执行时输出其当前存储的数值。</li>
+<li>变量的状态在计算图的<strong>多次执行之间保持持久化</strong>（retained across multiple executions of a graph）。</li>
+<li>在深度学习中，变量节点主要用来存放模型的可学习参数（权重与偏置）。</li>
+</ul>
+<hr>
+<h3 id="slide-42-算子节点-operation">Slide 42 · 算子节点 Operation</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-42.jpg" alt="Slide 42：算子节点 Operation" loading="lazy" /><figcaption>Slide 42：算子节点 Operation</figcaption></figure>
+<p>针对 $h = \text{ReLU}(Wx + b)$ 中的运算节点（右侧图高亮标出紫色矩形节点 <code>MatMul</code>、<code>Add</code> 和 <code>ReLU</code>，叶节点置灰）：</p>
+<p><strong>TensorFlow 对应算子</strong>：</p>
+<ul>
+<li><code>tf.linalg.matmul(a, b)</code>：执行两个矩阵的乘法。</li>
+<li><code>tf.math.add(a, b)</code>：执行逐元素加法（Add elementwise）。</li>
+<li><code>tf.nn.relu(a)</code>：执行逐元素线性整流激活函数：</li>
+</ul>
+<p>\[\text{ReLU}(x) = \begin{cases} 0, & x \le 0 \\ x, & x > 0 \end{cases}\]</p>
+<p><strong>PyTorch 对应算子</strong>：</p>
+<ul>
+<li><code>torch.matmul(a, b)</code></li>
+<li><code>torch.add(a, b)</code></li>
+<li><code>torch.nn.ReLU(a)</code></li>
+</ul>
+<hr>
+<h3 id="slide-43-实现算子节点">Slide 43 · 实现算子节点</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-43.jpg" alt="Slide 43：实现算子节点" loading="lazy" /><figcaption>Slide 43：实现算子节点</figcaption></figure>
+<ul>
+<li>实现一个自定义算子节点，核心是声明其<strong>输入节点列表</strong>（<code>input_nodes</code>）以及对应的 <strong><code>forward</code> / <code>backward</code> 函数</strong>。</li>
+</ul>
+<p>以加法算子 <code>AddOperation</code> 为例：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">AddOperation</span>(<span class="hljs-title class_ inherited__">Operation</span>):
+    <span class="hljs-comment"># define Add operation a+b</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, a, b</span>):
+        <span class="hljs-comment"># a, b are input nodes.</span>
+        <span class="hljs-built_in">super</span>().__init__([a, b])
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, a, b</span>): <span class="hljs-comment"># calculating the result of op</span>
+        <span class="hljs-keyword">return</span> a + b
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">self, upstream_grad</span>):
+        ...
+</code></pre>
+<hr>
+<h3 id="slide-44-将损失函数定义为图节点">Slide 44 · 将损失函数定义为图节点</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-44.jpg" alt="Slide 44：将损失函数定义为图节点" loading="lazy" /><figcaption>Slide 44：将损失函数定义为图节点</figcaption></figure>
+<ul>
+<li>使用 <code>placeholder</code> 表示样本的真实标签（labels）。</li>
+<li>基于真实标签节点 <code>label</code> 与网络输出预测节点 <code>prediction</code> 构造损失函数节点：</li>
+</ul>
+<pre><code class="hljs language-python">prediction = tf.nn.softmax(...) <span class="hljs-comment"># Output of neural network</span>
+label = tf.placeholder(tf.float32, [<span class="hljs-number">100</span>, <span class="hljs-number">10</span>])
+
+cross_entropy = -tf.reduce_sum(label * tf.log(prediction), axis=<span class="hljs-number">1</span>)
+</code></pre>
+<hr>
+<h3 id="slide-45-优化器与图内梯度计算">Slide 45 · 优化器与图内梯度计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-45.jpg" alt="Slide 45：优化器与图内梯度计算" loading="lazy" /><figcaption>Slide 45：优化器与图内梯度计算</figcaption></figure>
+<pre><code class="hljs language-python">train_step = tf.train.GradientDescentOptimizer(<span class="hljs-number">0.5</span>).minimize(cross_entropy)
+</code></pre>
+<ul>
+<li><code>tf.train.GradientDescentOptimizer</code> 是一个优化器（Optimizer）对象。</li>
+<li>调用 <code>tf.train.GradientDescentOptimizer(lr).minimize(cross_entropy)</code> 会直接向计算图中<strong>追加优化更新算子</strong>（optimization operation）。</li>
+<li>TensorFlow 计算图中的每个前向节点都关联有对应的梯度算子（attached gradient operations）。</li>
+<li>损失函数关于所有可训练参数的梯度，由前文介绍的<strong>自动微分</strong>（Auto Differentiation）机制自动在图中构建并计算完成。</li>
+</ul>
+<hr>
+<h3 id="slide-46-会话执行环境-session">Slide 46 · 会话执行环境 Session</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-46.jpg" alt="Slide 46：会话执行环境 Session" loading="lazy" /><figcaption>Slide 46：会话执行环境 Session</figcaption></figure>
+<ul>
+<li>在 TensorFlow v1 中，需要通过 <strong>Session（会话）</strong> 来部署并运行构建好的计算图：Session 是计算图到特定执行上下文（execution context，例如 CPU 或 GPU）的绑定抽象。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">with</span> tf.Session() <span class="hljs-keyword">as</span> s:
+    ...
+    s.run()
+</code></pre>
+<p>右侧示意图展示左侧封装好的计算图（<code>W</code>、<code>x</code>、<code>b</code>、<code>MatMul</code>、<code>Add</code>、<code>ReLU</code>）通过 Session 抽象分别绑定并调度至右侧的 <strong>CPU</strong> 或 <strong>GPU</strong> 执行设备。</p>
+<hr>
+<h3 id="slide-47-tensorflow-v1-两阶段执行完整代码示例">Slide 47 · TensorFlow v1 两阶段执行完整代码示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-47.jpg" alt="Slide 47：TensorFlow v1 两阶段执行完整代码示例" loading="lazy" /><figcaption>Slide 47：TensorFlow v1 两阶段执行完整代码示例</figcaption></figure>
+<p>本页通过一段完整的 TensorFlow v1 代码清晰演示延迟执行的两个阶段——先建图、后执行：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> tensorflow <span class="hljs-keyword">as</span> tf
+
+<span class="hljs-keyword">with</span> tf.Session() <span class="hljs-keyword">as</span> sess:
+    <span class="hljs-comment"># Phase 1: constructing the graph</span>
+    a = tf.constant(<span class="hljs-number">15</span>, name=<span class="hljs-string">&quot;a&quot;</span>)
+    b = tf.constant(<span class="hljs-number">5</span>, name=<span class="hljs-string">&quot;b&quot;</span>)
+    prod = tf.multiply(a, b, name=<span class="hljs-string">&quot;Multiply&quot;</span>)
+    <span class="hljs-built_in">sum</span> = tf.add(a, b, name=<span class="hljs-string">&quot;Add&quot;</span>)
+    res = tf.divide(prod, <span class="hljs-built_in">sum</span>, name=<span class="hljs-string">&quot;Divide&quot;</span>)
+
+    <span class="hljs-comment"># Phase 2: running the session</span>
+    out = sess.run(res)
+    <span class="hljs-built_in">print</span>(out)
+</code></pre>
+<ul>
+<li><strong>Phase 1（构图阶段）</strong>：创建常量 <code>a = 15</code>、<code>b = 5</code> 及乘法、加法、除法三个算子节点，此时尚未执行任何实际数值计算。</li>
+<li><strong>Phase 2（执行阶段）</strong>：调用 <code>sess.run(res)</code> 触发拓扑求值，计算 $(15 \times 5) / (15 + 5) = 75 / 20 = 3.75$ 并打印输出。</li>
+</ul>
+<hr>
+<h3 id="slide-48-递归实现拓扑排序">Slide 48 · 递归实现拓扑排序</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-48.jpg" alt="Slide 48：递归实现拓扑排序" loading="lazy" /><figcaption>Slide 48：递归实现拓扑排序</figcaption></figure>
+<p>给出在简易框架中实现后序深度优先（DFS）拓扑排序的编程思路：</p>
+<ul>
+<li>针对每一个 <code>Operation</code> 节点（通过 Python 的 <code>isinstance</code> 检查节点类型）：
+<ul>
+<li>递归查找其所有入边依赖节点（<code>input_nodes</code>），<strong>优先访问所有输入节点</strong>，再将当前节点追加到已访问节点列表（<code>visited</code>）中。</li>
+</ul>
+</li>
+</ul>
+<p>该递归后序遍历天然保证：任何算子在列表中的位置必然晚于它的全部输入节点，直接形成合法的前向执行序。</p>
+<hr>
+<h3 id="slide-49-实现执行会话-session">Slide 49 · 实现执行会话 Session</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-49.jpg" alt="Slide 49：实现执行会话 Session" loading="lazy" /><figcaption>Slide 49：实现执行会话 Session</figcaption></figure>
+<p>给出 <code>Session.run(operation, feed_dict)</code> 的完整实现逻辑：</p>
+<ul>
+<li>从目标最终算子节点出发，对计算图执行<strong>拓扑排序</strong>。</li>
+<li>通过字典 <code>feed_dict</code> 注入外部输入数据，该字典将每个 <code>Placeholder</code> 节点映射到实际的数值数组。</li>
+<li>按拓扑序依次计算每个节点的值：
+<ul>
+<li>若节点为 <strong>Placeholder</strong>：直接从 <code>feed_dict</code> 中读取对应数值；</li>
+<li>若节点为 <strong>Variable</strong> 或 <strong>Constant</strong>：直接使用节点自身保存的值（<code>node.value</code>）；</li>
+<li>若节点为 <strong>Operation</strong>：取出该节点各 <code>input_nodes</code> 的已算输出值，调用其 <code>forward</code> 方法计算并缓存当前节点输出。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-50-代码实践实现-mini-tensorflow-计算图">Slide 50 · 代码实践：实现 Mini-TensorFlow 计算图</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-50.jpg" alt="Slide 50：代码实践 实现 Mini-TensorFlow 计算图" loading="lazy" /><figcaption>Slide 50：代码实践 实现 Mini-TensorFlow 计算图</figcaption></figure>
+<p>课上编程练习（Code Practice: Implement Computation Graph）仓库与 Notebook 链接：</p>
+<ul>
+<li>项目目录：<a href="https://github.com/llmsystem/llmsys_code_examples/tree/main/mini_tensorflow">https://github.com/llmsystem/llmsys_code_examples/tree/main/mini_tensorflow</a></li>
+<li>请按指引补全练习 Notebook 中的代码：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/mini_tensorflow/mini_tensorflow.ipynb">https://github.com/llmsystem/llmsys_code_examples/blob/main/mini_tensorflow/mini_tensorflow.ipynb</a></li>
+<li>完整参考实现：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/mini_tensorflow/mini_tensorflow_full.ipynb">https://github.com/llmsystem/llmsys_code_examples/blob/main/mini_tensorflow/mini_tensorflow_full.ipynb</a></li>
+</ul>
+<hr>
+<h2 id="六课程总结延伸阅读与课堂测验">六、课程总结、延伸阅读与课堂测验</h2>
+<h3 id="slide-51-本讲核心要点总结">Slide 51 · 本讲核心要点总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-51.jpg" alt="Slide 51：本讲核心要点总结" loading="lazy" /><figcaption>Slide 51：本讲核心要点总结</figcaption></figure>
+<ul>
+<li><strong>神经网络参数学习</strong>本质上依赖损失函数关于参数的<strong>梯度计算</strong>。</li>
+<li><strong>计算图（Computation Graph）</strong>：
+<ul>
+<li>执行前向计算的核心机制是沿有向无环图（DAG）执行<strong>拓扑遍历</strong>（topological traversal）。</li>
+</ul>
+</li>
+<li><strong>自动微分（Auto Differentiation）</strong>：
+<ul>
+<li>核心机制是构造用于梯度计算的<strong>反向计算图</strong>（backward computation graph）。</li>
+</ul>
+</li>
+<li><strong>系统整合：深度学习框架（Deep Learning Framework）的两大阶段</strong>：
+<ol>
+<li><strong>定义程序</strong>：使用 Placeholder、Variable 与 Operation 节点构建符号计算图。</li>
+<li><strong>执行程序</strong>：在一组可用硬件设备上执行（经优化的）计算图。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-52-延伸阅读">Slide 52 · 延伸阅读</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-52.jpg" alt="Slide 52：延伸阅读" loading="lazy" /><figcaption>Slide 52：延伸阅读</figcaption></figure>
+<p>推荐深入阅读的自动微分与深度学习系统经典文献：</p>
+<ul>
+<li><strong>自动微分综述</strong>（Auto Diff survey）：Baydin et al., <em>Automatic Differentiation in Machine Learning: a Survey</em>, <a href="https://arxiv.org/abs/1502.05767">https://arxiv.org/abs/1502.05767</a></li>
+<li><strong>可微编程专著</strong>：<em>The Elements of Differentiable Programming</em> (Book), <a href="https://arxiv.org/abs/2403.14606">https://arxiv.org/abs/2403.14606</a></li>
+<li><strong>TensorFlow 系统论文</strong>：Abadi et al., <em>TensorFlow: A System for Large-Scale Machine Learning</em>, OSDI 2016.</li>
+</ul>
+<hr>
+<h3 id="slide-53-下节课前预习文献">Slide 53 · 下节课前预习文献</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-53.jpg" alt="Slide 53：下节课前预习文献" loading="lazy" /><figcaption>Slide 53：下节课前预习文献</figcaption></figure>
+<p>下一讲 <a href="../lec05-llm-architecture/">Lecture 05（LLM 架构与预训练）</a> 课前必读论文：</p>
+<ul>
+<li><em>Attention Is All You Need</em>. Vaswani et al., NeurIPS 2017.</li>
+<li><em>DeepSeek-V2</em>. 2024.</li>
+<li><em>GPT-3</em> (<em>Language Models are Few-Shot Learners</em>). 2020.</li>
+</ul>
+<hr>
+<h3 id="slide-54-课堂测验">Slide 54 · 课堂测验</h3>
+<figure class="book-figure"><img src="../assets/slides/lec04-dlframework/slide-54.jpg" alt="Slide 54：课堂测验" loading="lazy" /><figcaption>Slide 54：课堂测验</figcaption></figure>
+<p><strong>Quiz（课堂测验）</strong>：本页为课程结束后的随堂测验提示页，用于巩固本讲关于计算图拓扑排序、反向模式自动微分与 VJP 梯度计算的掌握情况。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec03-gpu-acceleration/"><span class="pager-dir">← 上一节 (L03)</span><span class="pager-title">L03 · GPU 性能加速</span></a>
+        <a class="pager-card next" href="../lec05-llm-architecture/"><span class="pager-dir">下一节 (L05) →</span><span class="pager-title">L05 · LLM 架构与预训练</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览与前置回顾">一、课程导览与前置回顾</a></li><li class="toc-h3"><a href="#slide-01-深度学习框架与自动微分">Slide 01 · 深度学习框架与自动微分</a></li><li class="toc-h3"><a href="#slide-02-课程日程与作业通知">Slide 02 · 课程日程与作业通知</a></li><li class="toc-h3"><a href="#slide-03-上节回顾gpu-性能加速">Slide 03 · 上节回顾：GPU 性能加速</a></li><li class="toc-h3"><a href="#slide-04-本讲议程一神经网络学习算法">Slide 04 · 本讲议程（一）：神经网络学习算法</a></li><li class="toc-h2"><a href="#二神经网络学习算法与梯度下降">二、神经网络学习算法与梯度下降</a></li><li class="toc-h3"><a href="#slide-05-简单前馈神经网络">Slide 05 · 简单前馈神经网络</a></li><li class="toc-h3"><a href="#slide-06-学习问题的形式化定义">Slide 06 · 学习问题的形式化定义</a></li><li class="toc-h3"><a href="#slide-07-分类任务的训练损失">Slide 07 · 分类任务的训练损失</a></li><li class="toc-h3"><a href="#slide-08-本讲核心问题以-pytorch-为例">Slide 08 · 本讲核心问题：以 PyTorch 为例</a></li><li class="toc-h3"><a href="#slide-09-通用迭代优化算法">Slide 09 · 通用迭代优化算法</a></li><li class="toc-h3"><a href="#slide-10-梯度下降法">Slide 10 · 梯度下降法</a></li><li class="toc-h3"><a href="#slide-11-随机梯度下降算法伪代码">Slide 11 · 随机梯度下降算法伪代码</a></li><li class="toc-h3"><a href="#slide-12-核心挑战如何计算任意网络中每个参数的梯度">Slide 12 · 核心挑战：如何计算任意网络中每个参数的梯度</a></li><li class="toc-h2"><a href="#三计算图与拓扑排序">三、计算图与拓扑排序</a></li><li class="toc-h3"><a href="#slide-13-本讲议程二计算图">Slide 13 · 本讲议程（二）：计算图</a></li><li class="toc-h3"><a href="#slide-14-计算图的定义与结构">Slide 14 · 计算图的定义与结构</a></li><li class="toc-h3"><a href="#slide-15-计算图求值示例">Slide 15 · 计算图求值示例</a></li><li class="toc-h3"><a href="#slide-16-拓扑排序算法">Slide 16 · 拓扑排序算法</a></li><li class="toc-h2"><a href="#四自动微分向量雅可比积与工程实现">四、自动微分、向量雅可比积与工程实现</a></li><li class="toc-h3"><a href="#slide-17-本讲议程三自动微分">Slide 17 · 本讲议程（三）：自动微分</a></li><li class="toc-h3"><a href="#slide-18-梯度计算与链式法则">Slide 18 · 梯度计算与链式法则</a></li><li class="toc-h3"><a href="#slide-19-反向求导示例符号与计算图设定">Slide 19 · 反向求导示例：符号与计算图设定</a></li><li class="toc-h3"><a href="#slide-20-反向求导示例逐节点推导伴随梯度">Slide 20 · 反向求导示例：逐节点推导伴随梯度</a></li><li class="toc-h3"><a href="#slide-21-多出边节点的梯度累加规则">Slide 21 · 多出边节点的梯度累加规则</a></li><li class="toc-h3"><a href="#slide-22-向量的偏导数与雅可比矩阵">Slide 22 · 向量的偏导数与雅可比矩阵</a></li><li class="toc-h3"><a href="#slide-23-向量雅可比积vjp">Slide 23 · 向量雅可比积（VJP）</a></li><li class="toc-h3"><a href="#slide-24-线性变换的-vjp-示例">Slide 24 · 线性变换的 VJP 示例</a></li><li class="toc-h3"><a href="#slide-25-自动微分的核心思想">Slide 25 · 自动微分的核心思想</a></li><li class="toc-h3"><a href="#slide-26-自动微分图构造示例前向计算图准备">Slide 26 · 自动微分图构造示例：前向计算图准备</a></li><li class="toc-h3"><a href="#slide-27-自动微分图构造示例完整前向与反向计算图">Slide 27 · 自动微分图构造示例：完整前向与反向计算图</a></li><li class="toc-h3"><a href="#slide-28-反向传播的代码实现hw2-关键">Slide 28 · 反向传播的代码实现（HW2 关键）</a></li><li class="toc-h3"><a href="#slide-29-构造自动微分图makevjp-与-grad">Slide 29 · 构造自动微分图：make_vjp 与 grad</a></li><li class="toc-h3"><a href="#slide-30-使用-autograd-训练神经网络">Slide 30 · 使用 AutoGrad 训练神经网络</a></li><li class="toc-h3"><a href="#slide-31-梯度正确性校验有限差分法">Slide 31 · 梯度正确性校验：有限差分法</a></li><li class="toc-h3"><a href="#slide-32-课堂测验计算图求导练习">Slide 32 · 课堂测验：计算图求导练习</a></li><li class="toc-h2"><a href="#五深度学习框架架构设计与-mini-tensorflow-实现">五、深度学习框架架构设计与 Mini-TensorFlow 实现</a></li><li class="toc-h3"><a href="#slide-33-本讲议程四实现一个深度学习框架">Slide 33 · 本讲议程（四）：实现一个深度学习框架</a></li><li class="toc-h3"><a href="#slide-34-深度学习框架含-llm的三大设计目标">Slide 34 · 深度学习框架（含 LLM）的三大设计目标</a></li><li class="toc-h3"><a href="#slide-35-主流框架横向对比pytorchtensorflowjax-与-numpy">Slide 35 · 主流框架横向对比：PyTorch、TensorFlow、JAX 与 NumPy</a></li><li class="toc-h3"><a href="#slide-36-深度学习框架设计原则">Slide 36 · 深度学习框架设计原则</a></li><li class="toc-h3"><a href="#slide-37-框架核心组件以-tensorflow-为蓝本">Slide 37 · 框架核心组件（以 TensorFlow 为蓝本）</a></li><li class="toc-h3"><a href="#slide-38-张量表示一切数据皆为-tensor">Slide 38 · 张量表示：一切数据皆为 Tensor</a></li><li class="toc-h3"><a href="#slide-39-tensorflow-计算图构建示例">Slide 39 · TensorFlow 计算图构建示例</a></li><li class="toc-h3"><a href="#slide-40-占位符节点-placeholdertensorflow-v1">Slide 40 · 占位符节点 Placeholder（TensorFlow v1）</a></li><li class="toc-h3"><a href="#slide-41-变量节点-variable">Slide 41 · 变量节点 Variable</a></li><li class="toc-h3"><a href="#slide-42-算子节点-operation">Slide 42 · 算子节点 Operation</a></li><li class="toc-h3"><a href="#slide-43-实现算子节点">Slide 43 · 实现算子节点</a></li><li class="toc-h3"><a href="#slide-44-将损失函数定义为图节点">Slide 44 · 将损失函数定义为图节点</a></li><li class="toc-h3"><a href="#slide-45-优化器与图内梯度计算">Slide 45 · 优化器与图内梯度计算</a></li><li class="toc-h3"><a href="#slide-46-会话执行环境-session">Slide 46 · 会话执行环境 Session</a></li><li class="toc-h3"><a href="#slide-47-tensorflow-v1-两阶段执行完整代码示例">Slide 47 · TensorFlow v1 两阶段执行完整代码示例</a></li><li class="toc-h3"><a href="#slide-48-递归实现拓扑排序">Slide 48 · 递归实现拓扑排序</a></li><li class="toc-h3"><a href="#slide-49-实现执行会话-session">Slide 49 · 实现执行会话 Session</a></li><li class="toc-h3"><a href="#slide-50-代码实践实现-mini-tensorflow-计算图">Slide 50 · 代码实践：实现 Mini-TensorFlow 计算图</a></li><li class="toc-h2"><a href="#六课程总结延伸阅读与课堂测验">六、课程总结、延伸阅读与课堂测验</a></li><li class="toc-h3"><a href="#slide-51-本讲核心要点总结">Slide 51 · 本讲核心要点总结</a></li><li class="toc-h3"><a href="#slide-52-延伸阅读">Slide 52 · 延伸阅读</a></li><li class="toc-h3"><a href="#slide-53-下节课前预习文献">Slide 53 · 下节课前预习文献</a></li><li class="toc-h3"><a href="#slide-54-课堂测验">Slide 54 · 课堂测验</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 4：Transformer 高性能 CUDA 融合算子 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="手写融合 Softmax、LayerNorm 与反向传播 CUDA Kernel 加速训练" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw4-transformer-cuda/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/" class="active"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW4 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 4：Transformer 高性能 CUDA 融合算子</h1>
+        <p class="chapter-subtitle">手写融合 Softmax、LayerNorm 与反向传播 CUDA Kernel 加速训练</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw4-transformer-cuda/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业在 <a href="../hw1-cuda/">Assignment 1</a> 与 <a href="../hw2-minitorch/">Assignment 2</a> 的基础上进一步扩展，通过编写自定义 CUDA 核函数（CUDA Kernel）加速 Transformer 模型的训练与推理。核心任务聚焦于优化 <strong>Softmax</strong> 与 <strong>LayerNorm</strong> 中的批量归约（Batch Reduction）操作。</p>
+<p>本作业的 CUDA 优化方法源自 <a href="https://arxiv.org/abs/2010.13887">LightSeq</a> 与 <a href="https://arxiv.org/abs/2110.05722">LightSeq2</a> 两篇论文。<strong>强烈建议</strong>在完成作业期间结合这两篇论文以及配套课程讲义 <a href="../lec08-transformer-acc/">Lecture 08：GPU 上的 Transformer 加速（LightSeq / LightSeq2）</a> 进行研读。在动手编写 CUDA 代码之前，请务必完整通读本文档并理解每个核函数（Kernel）的底层执行逻辑。</p>
+<h3 id="题目与评测总览">题目与评测总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:left">任务内容</th>
+<th style="text-align:left">核心文件</th>
+<th style="text-align:left">验证命令</th>
+<th style="text-align:center">参考加速比</th>
+<th style="text-align:center">分值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1.1</strong></td>
+<td style="text-align:left">融合注意力 Softmax 前向传播核函数与框架绑定</td>
+<td style="text-align:left"><code>src/softmax_kernel.cu</code>、<code>minitorch/cuda_kernel_ops.py</code>、<code>minitorch/tensor_functions.py</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_softmax_fw</code></td>
+<td style="text-align:center">约 6.5×</td>
+<td style="text-align:center">20 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 1.2</strong></td>
+<td style="text-align:left">Softmax 反向传播核函数、模板分派与框架绑定</td>
+<td style="text-align:left"><code>src/softmax_kernel.cu</code>、<code>minitorch/cuda_kernel_ops.py</code>、<code>minitorch/tensor_functions.py</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_softmax_bw</code></td>
+<td style="text-align:center">约 5.5×</td>
+<td style="text-align:center">20 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2.1</strong></td>
+<td style="text-align:left">基于 <code>float4</code> 向量化与并行归约的 LayerNorm 前向核函数</td>
+<td style="text-align:left"><code>src/layernorm_kernel.cu</code>、<code>minitorch/cuda_kernel_ops.py</code>、<code>minitorch/tensor_functions.py</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_layernorm_fw</code></td>
+<td style="text-align:center">约 15.8×</td>
+<td style="text-align:center">20 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2.2</strong></td>
+<td style="text-align:left">LayerNorm 反向传播（输入梯度与参数梯度）核函数与绑定</td>
+<td style="text-align:left"><code>src/layernorm_kernel.cu</code>、<code>minitorch/cuda_kernel_ops.py</code>、<code>minitorch/tensor_functions.py</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_layernorm_bw</code></td>
+<td style="text-align:center">约 3.7×</td>
+<td style="text-align:center">20 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3</strong></td>
+<td style="text-align:left">在 Transformer 模型中接入融合核函数并对比单轮训练耗时</td>
+<td style="text-align:left"><code>minitorch/modules_transfomer.py</code></td>
+<td style="text-align:left"><code>python -m project.run_machine_translation --use-fused-kernel True/False</code></td>
+<td style="text-align:center">约 1.1×</td>
+<td style="text-align:center">20 分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"><strong>100 分</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="环境与代码配置setting-up-the-code">环境与代码配置（Setting up the Code）</h2>
+<p>初始代码仓库由 <a href="https://github.com/llmsystem/llmsys_hw4">llmsys_hw4</a> 提供（公开仓库说明标识为 <code>llmsys_f25_hw4</code>，即 CMU 11-868 LLM Systems 的 Assignment 4 初始代码库）。你需要将其与此前作业的实现进行合并，建议按以下四个步骤完成配置。</p>
+<h3 id="步骤-1安装依赖step-1-install-requirements">步骤 1：安装依赖（Step 1: Install Requirements）</h3>
+<p>运行以下命令配置环境、安装依赖包并以可编辑模式安装 MiniTorch：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># instruction on psc</span>
+module load cuda/12.4
+
+<span class="hljs-comment"># Please ensure you are using python 3.12+ (conda or uv are the best options to have that on PSC)</span>
+uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+uv pip install -r requirements.txt
+uv pip install -Ue .
+</code></pre>
+<h3 id="步骤-2复制并编译-cuda-核函数step-2-copy-and-compile-cuda-kernels">步骤 2：复制并编译 CUDA 核函数（Step 2: Copy and Compile CUDA Kernels）</h3>
+<p>从 <a href="../hw3-transformer/">Assignment 3</a> 复制 CUDA 核函数文件 <code>combine.cu</code> 并执行编译：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># From Assignment 3 to the current directory</span>
+<span class="hljs-built_in">cp</span> &lt;path_to_assignment_3&gt;/combine.cu src/combine.cu
+
+<span class="hljs-comment"># Compile the CUDA kernels</span>
+bash compile_cuda.sh
+</code></pre>
+<h3 id="步骤-3从-assignment-3-复制文件step-3-copy-files-from-assignment-3">步骤 3：从 Assignment 3 复制文件（Step 3: Copy Files from Assignment 3）</h3>
+<p>将 <a href="../hw3-transformer/">Assignment 3</a> 中的 <code>autodiff.py</code> 复制到指定位置：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cp</span> &lt;path_to_assignment_3&gt;/autodiff.py minitorch/autodiff.py
+</code></pre>
+<blockquote>
+<p><strong>复制与粘贴提示（Hints for Copying and Pasting）</strong>：复制 <code>backpropagate()</code> 函数时，请务必仔细核对你此前的实现。在 <code>backpropagate()</code> 中累加梯度之前，建议为梯度先设置默认值 <code>0.0</code>；推荐在 <code>for</code> 循环外部就将每个 <code>unique_id</code> 对应的导数映射表（derivatives map）条目初始化为 <code>0.0</code>。</p>
+</blockquote>
+<h3 id="步骤-4按需增量补充函数step-4-incrementally-add-functions">步骤 4：按需增量补充函数（Step 4: Incrementally Add Functions）</h3>
+<p>在完成本作业的过程中，继续按需从 Assignment 3 复制其他若干函数。对于以下文件，<strong>仅复制你在 Assignment 3 中修改过的函数</strong>：</p>
+<ul>
+<li><code>minitorch/nn.py</code></li>
+<li><code>minitorch/modules_basic.py</code></li>
+<li><code>minitorch/modules_transfomer.py</code></li>
+</ul>
+<h2 id="问题-1softmax-优化40-分">问题 1：Softmax 优化（40 分）</h2>
+<h3 id="问题-11softmax-前向传播20-分">问题 1.1：Softmax 前向传播（20 分）</h3>
+<p>在本部分中，你需要为注意力机制（Attention Mechanism）实现一个融合（Fused）Softmax 核函数。</p>
+<p>对于向量 $\mathbf{x}$，Softmax 函数定义为：</p>
+<p>\[\text{softmax}(\mathbf{x})_i = \frac{e^{x_i}}{\sum_{j} e^{x_j}}\]</p>
+<p>其中 $x_i$ 表示向量 $\mathbf{x}$ 的第 $i$ 个元素。</p>
+<p>该核函数同时融合了注意力机制的相关逻辑，重点涵盖对注意力掩码（Attention Mask）的处理——注意力掩码用于控制模型将注意力聚焦于输入序列的特定部分。</p>
+<h4>实现步骤（Instructions）</h4>
+<ol>
+<li>
+<p><strong>实现 CUDA 核函数（Implement the CUDA Kernel）</strong></p>
+<p>在 <code>src/softmax_kernel.cu</code> 中编写 Softmax 的 CUDA 核函数：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-type">int</span> block_dim, <span class="hljs-type">int</span> ele_per_thread&gt;
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">ker_attn_softmax</span><span class="hljs-params">(T *inp, ...)</span> </span>{
+    ...
+}
+
+<span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-type">int</span> block_dim, <span class="hljs-type">int</span> ele_per_thread&gt;
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">ker_attn_softmax_lt32</span><span class="hljs-params">(T *inp, ...)</span> </span>{
+    ...
+}
+</code></pre>
+<ul>
+<li><code>ker_attn_softmax_lt32</code> 已经实现完毕，适用于长度小于 32 的短序列，无需块级并行（Block-Level Parallelism）。</li>
+<li>请仔细阅读已提供的 <code>ker_attn_softmax_lt32</code> 实现，并以其为参考完成 <code>ker_attn_softmax</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>编译 CUDA 文件（Compile the CUDA File）</strong></p>
+<p>使用以下命令将源码编译为共享库：</p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/softmax_kernel.so --shared src/softmax_kernel.cu -Xcompiler -fPIC
+</code></pre>
+</li>
+<li>
+<p><strong>将核函数绑定到 MiniTorch（Bind the Kernel to miniTorch）</strong></p>
+<p>在 <code>minitorch/cuda_kernel_ops.py</code> 中传入 CUDA 流（CUDA Stream）完成核函数绑定：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">attn_softmax_fw</span>(<span class="hljs-params">inp: Tensor, mask: Tensor</span>):
+        ...
+</code></pre>
+<p>在 <code>minitorch/tensor_functions.py</code> 中定义 Softmax 的前向传播函数：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Attn_Softmax</span>(<span class="hljs-title class_ inherited__">Function</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx: Context, inp: Tensor, mask: Tensor</span>) -&gt; Tensor:
+        ...
+</code></pre>
+</li>
+<li>
+<p><strong>测试实现（Test the Implementation）</strong></p>
+<p>运行提供的测试脚本，确保实现通过正确性校验并达到约 <strong>6.5×</strong> 的平均加速比：</p>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_softmax_fw
+</code></pre>
+</li>
+</ol>
+<h4>理解 Softmax 前向核函数（Understanding Softmax Forward Kernels）</h4>
+<p><code>ker_attn_softmax_lt32</code> 与 <code>ker_attn_softmax</code> 分别针对不同输入规模进行了专门优化：</p>
+<ul>
+<li><strong><code>ker_attn_softmax_lt32</code></strong>
+<ul>
+<li>使用线程束级原语（Warp-Level Primitives）执行归约。</li>
+<li>适用于较小的输入尺寸（序列长度 <code>&lt; 32</code>）。</li>
+<li>无需块内全局同步即可完成高效并行归约。</li>
+</ul>
+</li>
+<li><strong><code>ker_attn_softmax</code></strong>
+<ul>
+<li>采用线程块级归约（Block-Level Reduction）技术。</li>
+<li>适用于较大尺寸的输入序列。</li>
+<li>包含两个阶段的归约（求最大值 max 与求和 sum），随后结合线程块同步执行归一化计算。</li>
+</ul>
+</li>
+</ul>
+<h4>算法步骤（Algorithmic Steps）</h4>
+<p>两个核函数中的 Softmax 计算均由以下三个核心步骤组成：</p>
+<ol>
+<li><strong>计算最大值（Compute Max）</strong>：找出用于归一化的最大值，防止指数运算发生数值溢出（Numerical Overflow）。</li>
+<li><strong>计算指数与求和（Compute Exponentials and Sum）</strong>：计算平移后数值的指数并求和，作为最终归一化的分母。</li>
+<li><strong>计算最终结果（Compute Final Result）</strong>：将各指数值除以总和得到 Softmax 概率分布，并利用 CUB 库的 <code>BlockStore</code> 最小化显存访存事务（Memory Transactions）。</li>
+</ol>
+<h4>用于归一化的最大值计算（Computing the Maximum Value for Normalization）</h4>
+<p>两个核函数计算最大值的方式一致，请重点研读 <code>ker_attn_softmax_lt32</code> 中的对应实现。</p>
+<p><strong>计算最大值的具体步骤（Steps to Compute the Maximum Value）：</strong></p>
+<ul>
+<li><strong>线程局部最大值（Thread Local Max）</strong>：每个线程独立计算局部最大值：
+<ul>
+<li>中间数值与注意力掩码调整结果保存在数组 <code>val[token_per_reduce][ele_per_thread]</code> 中。</li>
+<li>线程局部最大值记录在 <code>l_max[token_per_reduce]</code> 中，初始值设为 <code>REDUCE_FLOAT_INF_NEG</code>。</li>
+</ul>
+</li>
+<li><strong>未来 Token 掩码（Future Token Masking）</strong>：若开启了未来 Token 掩码（因果掩码），则将对应位置的值置为 <code>REDUCE_FLOAT_INF_NEG</code>，使其不参与最大值统计。</li>
+<li><strong>注意力掩码调整（Attention Mask Adjustment）</strong>：将输入值加上对应的注意力掩码值。</li>
+<li><strong>迭代更新（Iterative Updates）</strong>：调用 <code>fmaxf</code> 迭代更新线程局部最大值。</li>
+</ul>
+<p><strong>用于全局最大值的块级归约（Block-Level Reduction for Global Max）：</strong></p>
+<ul>
+<li><strong><code>ker_attn_softmax_lt32</code></strong>：调用自定义的 <code>warpReduce</code> 函数执行线程束级（Warp-Level）归约。</li>
+<li><strong><code>ker_attn_softmax</code></strong>：借助 CUB 库的 <code>BlockLoad</code> 与共享内存（Shared Memory）同步机制执行线程块级（Block-Wide）归约。</li>
+</ul>
+<h3 id="问题-12softmax-反向传播20-分">问题 1.2：Softmax 反向传播（20 分）</h3>
+<p>向量 $\mathbf{x}$ 的 Softmax 函数梯度公式为：</p>
+<p>\[\frac{\partial \text{softmax}(\mathbf{x})_i}{\partial x_j} = \text{softmax}(\mathbf{x})_i (\delta_{ij} - \text{softmax}(\mathbf{x})_j)\]</p>
+<p>其中 $\delta_{ij}$ 为克罗内克 $\delta$ 函数（Kronecker delta）。</p>
+<h4>实现步骤</h4>
+<ol>
+<li>
+<p><strong>实现 <code>launch_attn_softmax_bw</code> 启动函数</strong></p>
+<p>在 <code>src/softmax_kernel.cu</code> 中实现 <code>launch_attn_softmax_bw</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">launch_attn_softmax_bw</span><span class="hljs-params">(<span class="hljs-type">float</span> *out_grad, <span class="hljs-type">const</span> <span class="hljs-type">float</span> *soft_outp, <span class="hljs-type">int</span> rows,
+                            <span class="hljs-type">int</span> softmax_len, cudaStream_t stream)</span>
+</span></code></pre>
+<p>正如课堂所讲，我们可以利用 C++ 模板在编译期调优核函数参数。实现 <code>launch_attn_softmax_bw</code> 时，应根据集合 <code>{32, 64, 128, 256, 384, 512, 768, 1024, 2048}</code> 中的不同最大序列长度，计算并实例化 <code>ker_attn_softmax_bw</code> 的模板参数 <code>ITERATIONS</code>。</p>
+<blockquote>
+<p><strong>提示（Hint）</strong>：可参考 <code>launch_attn_softmax</code> 中使用模板分派的写法。</p>
+</blockquote>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-type">int</span> ITERATIONS&gt;
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">ker_attn_softmax_bw</span><span class="hljs-params">(T *grad, ...)</span> </span>{
+    ...
+}
+</code></pre>
+</li>
+<li>
+<p><strong>编译 CUDA 文件</strong></p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/softmax_kernel.so --shared src/softmax_kernel.cu -Xcompiler -fPIC
+</code></pre>
+</li>
+<li>
+<p><strong>在 MiniTorch 中绑定核函数</strong></p>
+<p>在 <code>minitorch/cuda_kernel_ops.py</code> 中完成绑定。</p>
+<blockquote>
+<p><strong>提示（Hint）</strong>：你需要向底层函数传递 CUDA 流，定义方式如下：</p>
+<pre><code class="hljs language-python">stream_1 = torch.cuda.current_stream().cuda_stream
+</code></pre>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">attn_softmax_bw</span>(<span class="hljs-params">out_grad: Tensor, soft_inp: Tensor</span>):
+        ...
+</code></pre>
+<p>并在 <code>minitorch/tensor_functions.py</code> 中补全 <code>Attn_Softmax.backward</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Attn_Softmax</span>(<span class="hljs-title class_ inherited__">Function</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx: Context, out_grad: Tensor</span>) -&gt; Tensor:
+        ...
+</code></pre>
+</li>
+<li>
+<p><strong>运行测试并观察加速比</strong></p>
+<p>通过单元测试后，在默认最大序列长度集合 <code>{32, 64, 128, 256, 384, 512, 768, 1024, 2048}</code> 下，预期可获得约 <strong>5.5×</strong> 的平均加速比。你可以自行尝试其他最大长度配置以冲击更高加速比，但额外配置不纳入评分范围。</p>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_softmax_bw
+</code></pre>
+</li>
+</ol>
+<h4>理解 Softmax 反向核函数（Understanding Softmax Backward Kernel）</h4>
+<p><code>ker_attn_softmax_bw</code> 是用于计算自注意力机制中 Softmax 反向传播的 CUDA 核函数，主要包含三个阶段：</p>
+<ol>
+<li><strong>初始化（Initialization）</strong>
+<ul>
+<li>核函数针对上游梯度与 Softmax 前向输出中的每个元素执行反向传播计算。</li>
+<li>根据批次大小（Batch Size）、注意力头数（Number of Heads）与序列长度（Sequence Length）配置网格（Grid）与线程块（Block）维度。</li>
+</ul>
+</li>
+<li><strong>梯度局部累加（Gradient Calculation）</strong>
+<ul>
+<li>沿 Softmax 长度维度迭代，每个线程负责处理其中一部分元素。</li>
+<li>将上游梯度与输入数据（即 Softmax 前向传播输出）加载到寄存器（Registers）中。</li>
+<li>每个线程计算局部求和（Local Sum），这是 Softmax 梯度公式中的核心项。</li>
+</ul>
+</li>
+<li><strong>最终梯度计算（Gradient Computation）</strong>
+<ul>
+<li>利用线程束洗牌操作（Warp Shuffle Operations）在 Warp 内共享并汇总局部和。</li>
+<li>结合前向输出与汇总后的总和，计算每个元素的最终输入梯度。</li>
+</ul>
+</li>
+</ol>
+<h2 id="问题-2layernorm-优化40-分">问题 2：LayerNorm 优化（40 分）</h2>
+<h3 id="问题-21layernorm-前向传播20-分">问题 2.1：LayerNorm 前向传播（20 分）</h3>
+<p>层归一化（LayerNorm）对输入向量 $\boldsymbol{x}$ 执行如下归一化变换：</p>
+<p>\[\boldsymbol{y}_{i} = \boldsymbol{\gamma}_{i} \cdot \frac{\boldsymbol{x}_{i} - \mu(\boldsymbol{x})}{\sigma(\boldsymbol{x})} + \boldsymbol{\beta}_{i}\]</p>
+<p>其中 $\mu(\boldsymbol{x})$ 和 $\sigma(\boldsymbol{x})$ 分别为 $\boldsymbol{x}$ 的均值和标准差，$\boldsymbol{\gamma}$ 和 $\boldsymbol{\beta}$ 为 LayerNorm 中可学习的仿射变换（Affine Transform）参数。</p>
+<p>注意到上述公式原本需要两次串行归约（先求均值，再求标准差），两者存在数据依赖而无法并行计算。通过将标准差改写为如下等价形式，可以实现显著加速：</p>
+<p>\[\sigma(\boldsymbol{x}) = \sqrt{\mu(\boldsymbol{x}^{2}) - \mu(\boldsymbol{x})^{2} + \epsilon}\]</p>
+<p>其中 $\epsilon = 1 \times 10^{-8}$ 是加在方差上的极小常数，用于保障数值稳定性（Numerical Stability）。该改写使得 $\boldsymbol{x}$ 的均值与 $\boldsymbol{x}^{2}$ 的均值可以<strong>并发执行归约计算</strong>。</p>
+<h4>实现步骤（Steps）</h4>
+<ol>
+<li>
+<p><strong>实现 LayerNorm 前向 CUDA 核函数</strong></p>
+<p>在 <code>src/layernorm_kernel.cu</code> 中实现 <code>ker_layer_norm</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> T&gt;
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">ker_layer_norm</span><span class="hljs-params">(T *ln_res, ...)</span> </span>{
+    ...
+}
+</code></pre>
+</li>
+<li>
+<p><strong>编译 CUDA 文件</strong></p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/layernorm_kernel.so --shared src/layernorm_kernel.cu -Xcompiler -fPIC
+</code></pre>
+</li>
+<li>
+<p><strong>在 MiniTorch 中绑定核函数</strong></p>
+<p>在 <code>minitorch/cuda_kernel_ops.py</code> 中完成绑定。</p>
+<blockquote>
+<p><strong>提示（Hint）</strong>：需将 CUDA 流传入核函数，定义方式如下：</p>
+<pre><code class="hljs language-python">stream_1 = torch.cuda.current_stream().cuda_stream
+</code></pre>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">layernorm_fw</span>(<span class="hljs-params">inp: Tensor, gamma: Tensor, beta: Tensor</span>):
+        ...
+</code></pre>
+<p>并在 <code>minitorch/tensor_functions.py</code> 中实现 <code>LayerNorm.forward</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">LayerNorm</span>(<span class="hljs-title class_ inherited__">Function</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx: Context, ...</span>) -&gt; Tensor:
+        ...
+        <span class="hljs-keyword">return</span> out
+</code></pre>
+</li>
+<li>
+<p><strong>运行测试并验证加速比</strong></p>
+<p>通过单元测试并观察约 <strong>15.8×</strong> 的平均加速比：</p>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_layernorm_fw
+</code></pre>
+</li>
+</ol>
+<h4>理解 LayerNorm 前向核函数（Understanding LayerNorm Forward Kernels）</h4>
+<p>在此核函数中，我们使用 <code>float4</code> 向量化数据类型来加速计算。该方法通过单条指令同时处理多个数据元素，充分利用 GPU 固有的 SIMD（Single Instruction, Multiple Data，单指令多数据）并行能力，在处理大规模数据时可显著提升内存吞吐与计算性能。</p>
+<p>在 CUDA 编程中使用 <code>float4</code> 时，需要借助 <code>reinterpret_cast</code> 完成指针类型转换。例如，在 <code>src/layernorm_kernel.cu</code> 的第 1 步中计算 $\boldsymbol{x}$ 的和时：</p>
+<ul>
+<li>使用 <code>reinterpret_cast</code> 将 <code>float</code> 数组 <code>inp</code> 转换为 <code>float4</code> 向量指针 <code>inp_f4</code>。</li>
+<li>线程块内的每个线程对其分配到的 <code>inp_f4</code> 元素计算局部和 <code>l_sum</code>。</li>
+</ul>
+<h4>算法步骤（Algorithmic Steps）</h4>
+<ol>
+<li><strong>计算 $\boldsymbol{x}$ 与 $\boldsymbol{x}^{2}$ 的和</strong>：使用 <code>reinterpret_cast</code> 强转为 <code>float4</code> 以加速访存与累加。</li>
+<li><strong>执行块级归约（Perform reduction）</strong>：调用 <code>blockReduce</code> 计算归约总和，并在方差中加上平滑项 $\epsilon$（<code>LN_EPSILON</code>）。</li>
+<li><strong>计算 LayerNorm 输出结果（Compute the LayerNorm result）</strong>：再次使用 <code>reinterpret_cast</code> 强转为 <code>float4</code> 完成向量化缩放、平移与写回。</li>
+</ol>
+<h3 id="问题-22layernorm-反向传播20-分">问题 2.2：LayerNorm 反向传播（20 分）</h3>
+<p>令归一化后的中间特征为 $\hat{\boldsymbol{x}}_{i} = \frac{\boldsymbol{x}_{i} - \mu(\boldsymbol{x})}{\sigma(\boldsymbol{x})}$，则输入 $\boldsymbol{x}_{i}$ 的最终梯度可改写为：</p>
+<p>\[\nabla \boldsymbol{x}_{i} = \frac{\nabla \boldsymbol{y}_{i} \boldsymbol{\gamma}_{i}}{\sigma(\boldsymbol{x})} - \frac{1}{m \sigma(\boldsymbol{x})} \left( \sum_{j} \nabla \boldsymbol{y}_{j} \boldsymbol{\gamma}_{j} + \hat{\boldsymbol{x}}_{i} \sum_{j} \nabla \boldsymbol{y}_{j} \boldsymbol{\gamma}_{j} \hat{\boldsymbol{x}}_{j} \right)\]</p>
+<p>其中 $m$ 是向量 $\boldsymbol{x}$ 的维度，$\nabla \boldsymbol{x}$ 和 $\nabla \boldsymbol{y}$ 分别为输入梯度与输出梯度。通过<strong>并发执行</strong>括号内的两项批量归约操作，可以有效加速反向传播计算。</p>
+<p>参数 $\boldsymbol{\gamma}_{i}$ 与 $\boldsymbol{\beta}_{i}$ 的梯度表达式为：</p>
+<p>\[\nabla \boldsymbol{\gamma}_{i} = \sum_{j} \nabla \boldsymbol{y}_{j} \hat{\boldsymbol{x}}_{j}, \quad \nabla \boldsymbol{\beta}_{i} = \sum_{j} \nabla \boldsymbol{y}_{j}\]</p>
+<h4>实现步骤（Steps to Implement）</h4>
+<ol>
+<li>
+<p><strong>实现 LayerNorm 反向传播 CUDA 核函数</strong></p>
+<p>在 <code>src/layernorm_kernel.cu</code> 中分别实现计算输入梯度与参数梯度的两个核函数：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> T&gt;
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">ker_ln_bw_dinp</span><span class="hljs-params">(T *inp_grad, ...)</span> </span>{
+    ...
+}
+
+<span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> T&gt;
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">ker_ln_bw_dgamma_dbetta</span><span class="hljs-params">(T *gamma_grad, ...)</span> </span>{
+    ...
+}
+</code></pre>
+</li>
+<li>
+<p><strong>编译 CUDA 文件</strong></p>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/layernorm_kernel.so --shared src/layernorm_kernel.cu -Xcompiler -fPIC
+</code></pre>
+</li>
+<li>
+<p><strong>在 MiniTorch 中绑定核函数</strong></p>
+<p>在 <code>minitorch/cuda_kernel_ops.py</code> 中完成绑定。</p>
+<blockquote>
+<p><strong>提示（Hint）</strong>：同样需要将 CUDA 流传入函数，定义方式如下：</p>
+<pre><code class="hljs language-python">stream_1 = torch.cuda.current_stream().cuda_stream
+</code></pre>
+</blockquote>
+<p>示例接口签名如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">layernorm_bw</span>(<span class="hljs-params">out_grad: Tensor, ...</span>):
+        ...
+</code></pre>
+<p>随后在 <code>minitorch/tensor_functions.py</code> 中集成反向传播逻辑：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">LayerNorm</span>(<span class="hljs-title class_ inherited__">Function</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx: Context, out_grad: Tensor</span>) -&gt; Tensor:
+        ...
+</code></pre>
+</li>
+<li>
+<p><strong>运行测试并验证加速比</strong></p>
+<p>通过测试后，预期可观察到约 <strong>3.7×</strong> 的平均加速比：</p>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_layernorm_bw
+</code></pre>
+</li>
+</ol>
+<h4>理解 LayerNorm 反向核函数（Understanding LayerNorm Backward Kernels）</h4>
+<h5>输入梯度（Input Gradients）</h5>
+<ul>
+<li><strong>初始化（Initialization）</strong>：每个线程负责计算 <code>inp_grad</code> 数组中特定位置的元素。</li>
+<li><strong>算法步骤（Algorithmic Steps）</strong>：
+<ol>
+<li>使用 <code>reinterpret_cast</code> 强转为 <code>float4</code> 加速计算 $\nabla \boldsymbol{y}_{i} \boldsymbol{\gamma}_{i}$。</li>
+<li>使用 <code>reinterpret_cast</code> 强转为 <code>float4</code> 加速计算 $\hat{\boldsymbol{x}}_{i}$。</li>
+<li>调用 <code>blockReduce</code> 对 $\nabla \boldsymbol{y}_{i} \boldsymbol{\gamma}_{i}$ 与 $\nabla \boldsymbol{y}_{i} \boldsymbol{\gamma}_{i} \hat{\boldsymbol{x}}_{i}$ 并发执行归约求和。</li>
+<li>计算并写回最终的输入梯度。</li>
+</ol>
+</li>
+</ul>
+<h5>Gamma 与 Beta 参数梯度（Gamma and Beta Gradients）</h5>
+<ul>
+<li><strong>初始化（Initialization）</strong>
+<ul>
+<li>声明共享内存数组 <code>betta_buffer</code> 和 <code>gamma_buffer</code>，用于在线程块内部暂存中间结果。</li>
+<li>使用 CUDA 协作组（Cooperative Groups）中的线程块对象 <code>cg::thread_block</code> 与线程块分片 <code>cg::thread_block_tile</code> 组织线程协作。</li>
+</ul>
+</li>
+<li><strong>按行循环（Loop Over Rows）</strong>
+<ul>
+<li>沿 <code>y</code> 维度的线程遍历输入行，根据给定输入（<code>out_grad</code>、<code>inp</code>、<code>means</code>、<code>vars</code>）计算每一行的部分梯度（Partial Gradients）。</li>
+</ul>
+</li>
+<li><strong>共享内存存储（Shared Memory Storage）</strong>
+<ul>
+<li>将计算得到的部分梯度值以分块（Tiled）布局写入共享内存数组 <code>betta_buffer</code> 与 <code>gamma_buffer</code>。</li>
+</ul>
+</li>
+<li><strong>线程块内归约（Reduction within Thread Block）</strong>
+<ul>
+<li>线程协同工作，沿 <code>threadIdx.y</code> 方向使用 <code>g.shfl_down</code>（向下洗牌，Shuffle Down）原语对 <code>betta_buffer</code> 和 <code>gamma_buffer</code> 执行归约。</li>
+<li>这种归约方式能够有效避免共享内存存储体冲突（Bank Conflicts），并提升线程束级并行度（Warp-Level Parallelism）。</li>
+</ul>
+</li>
+<li><strong>最终结果写回（Final Result Assignment）</strong>
+<ul>
+<li>将最终归约结果写入全局输出数组（<code>gamma_grad</code> 与 <code>betta_grad</code>）的对应位置。</li>
+</ul>
+</li>
+</ul>
+<p><strong>算法步骤（Algorithmic Steps）：</strong></p>
+<ol>
+<li>遍历 <code>inp</code> 的所有行，累加计算部分梯度。</li>
+<li>将部分梯度存入共享内存数组。</li>
+<li>使用 <code>g.shfl_down</code> 对共享内存数组执行归约求和。</li>
+<li>将最终结果写回全局输出数组的正确位置。</li>
+</ol>
+<blockquote>
+<p><strong>关于 <code>g.shfl_down</code> 的进一步提示</strong>：</p>
+<p>请阅读 NVIDIA 官方技术博客中的相关段落：<a href="https://developer.nvidia.com/blog/cooperative-groups/#:~:text=Using%20thread_block_tile%3A%3Ashfl_down()%20to%20simplify%20our%20warp%2Dlevel%20reduction%20does%20benefit%20our%20code%3A%20it%20simplifies%20it%20and%20eliminates%20the%20need%20for%20shared%20memory.">Cooperative Groups: Flexible CUDA Thread Programming（<code>thread_block_tile::shfl_down()</code> 章节）</a>。</p>
+<p>高亮部分清晰阐述了 <code>g.shfl_down</code> 的核心机制：在常规实现中，线程块内的所有线程通常需要先将数据全部加载至共享内存，再协同完成归约（例如你在 <a href="../hw1-cuda/">HW1</a> 中实现的 <code>reduce</code> 函数）。而 <code>g.shfl_down</code> 允许线程在 Warp 内部直接通过寄存器交换数据完成归约，无需额外占用共享内存，从而带来更高的执行效率。</p>
+</blockquote>
+<h2 id="问题-3在-transformer-中集成融合核函数20-分">问题 3：在 Transformer 中集成融合核函数（20 分）</h2>
+<p>至此，优化后的 CUDA 核函数已绑定至 MiniTorch 库。接下来需要将其集成到你在 <a href="../hw3-transformer/">Assignment 3</a> 中构建的 Transformer 模型中。</p>
+<ol>
+<li>
+<p><strong>替换模型中的 Softmax 与 LayerNorm 算子</strong></p>
+<p>在 <code>minitorch/modules_transfomer.py</code> 中，将 <code>MultiHeadAttention</code>、<code>TransformerLayer</code> 与 <code>DecoderLM</code> 中的原生 Softmax 和 LayerNorm 操作替换为你加速后的融合核函数实现。</p>
+</li>
+<li>
+<p><strong>对比端到端单轮训练耗时</strong></p>
+<p>分别在关闭和开启融合核函数的情况下训练 Transformer 一个 Epoch，并记录各自的运行时间：</p>
+<pre><code class="hljs language-bash">python -m project.run_machine_translation --use-fused-kernel False
+python -m project.run_machine_translation --use-fused-kernel True
+</code></pre>
+<p>根据阿姆达尔定律（Amdahl's Law），由于本次仅加速了 Softmax 与 LayerNorm 两类算子，端到端训练的整体提速幅度不会非常悬殊；即便如此，你仍应观察到约 <strong>1.1×</strong> 的平均端到端加速比。</p>
+</li>
+</ol>
+<h2 id="提交要求submission">提交要求（Submission）</h2>
+<p>请将整个 <code>llmsys_hw4</code> 文件夹打包为 ZIP 压缩包提交至 Canvas，并附上一张终端运行截图，清晰展示使用与不使用自定义融合核函数时单轮（Single Epoch）训练的运行时间对比。</p>
+<p>在包含 <code>llmsys_hw4</code> 目录的上一级目录中，运行以下命令创建提交压缩包：</p>
+<pre><code class="hljs language-bash">zip -r llmsys_hw4.zip llmsys_hw4 -x <span class="hljs-string">&#x27;*/.*&#x27;</span>
+</code></pre>
+<p>该命令会自动排除所有隐藏文件与隐藏目录，包括 <code>.venv</code>、<code>.git</code> 及其全部内容。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw3-transformer/"><span class="pager-dir">← 上一节 (HW3)</span><span class="pager-title">HW3 · Transformer 构建</span></a>
+        <a class="pager-card next" href="../hw5-distributed/"><span class="pager-dir">下一节 (HW5) →</span><span class="pager-title">HW5 · 分布式训练与微调</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#题目与评测总览">题目与评测总览</a></li><li class="toc-h2"><a href="#环境与代码配置setting-up-the-code">环境与代码配置（Setting up the Code）</a></li><li class="toc-h3"><a href="#步骤-1安装依赖step-1-install-requirements">步骤 1：安装依赖（Step 1: Install Requirements）</a></li><li class="toc-h3"><a href="#步骤-2复制并编译-cuda-核函数step-2-copy-and-compile-cuda-kernels">步骤 2：复制并编译 CUDA 核函数（Step 2: Copy and Compile CUDA Kernels）</a></li><li class="toc-h3"><a href="#步骤-3从-assignment-3-复制文件step-3-copy-files-from-assignment-3">步骤 3：从 Assignment 3 复制文件（Step 3: Copy Files from Assignment 3）</a></li><li class="toc-h3"><a href="#步骤-4按需增量补充函数step-4-incrementally-add-functions">步骤 4：按需增量补充函数（Step 4: Incrementally Add Functions）</a></li><li class="toc-h2"><a href="#问题-1softmax-优化40-分">问题 1：Softmax 优化（40 分）</a></li><li class="toc-h3"><a href="#问题-11softmax-前向传播20-分">问题 1.1：Softmax 前向传播（20 分）</a></li><li class="toc-h3"><a href="#问题-12softmax-反向传播20-分">问题 1.2：Softmax 反向传播（20 分）</a></li><li class="toc-h2"><a href="#问题-2layernorm-优化40-分">问题 2：LayerNorm 优化（40 分）</a></li><li class="toc-h3"><a href="#问题-21layernorm-前向传播20-分">问题 2.1：LayerNorm 前向传播（20 分）</a></li><li class="toc-h3"><a href="#问题-22layernorm-反向传播20-分">问题 2.2：LayerNorm 反向传播（20 分）</a></li><li class="toc-h2"><a href="#问题-3在-transformer-中集成融合核函数20-分">问题 3：在 Transformer 中集成融合核函数（20 分）</a></li><li class="toc-h2"><a href="#提交要求submission">提交要求（Submission）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

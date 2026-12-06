@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 3：基于 MiniTorch 构建 Transformer 与解码 · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="多头注意力、LayerNorm、前馈网络、GPT 解码器与语言模型训练" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../hw3-transformer/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/" class="active"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW3 · 交互精学版</div>
+        <h1 class="chapter-title">Assignment 3：基于 MiniTorch 构建 Transformer 与解码</h1>
+        <p class="chapter-subtitle">多头注意力、LayerNorm、前馈网络、GPT 解码器与语言模型训练</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../hw3-transformer/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">1. 数值稳定损失算子</div>
+    <p>在 <code>minitorch/nn.py</code> 实现 <code>logsumexp</code> 与 <code>softmax_loss</code>，掌握最大值平移技巧与交叉熵梯度化简。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">2. 基础神经网络模块</div>
+    <p>在 <code>minitorch/modules_basic.py</code> 构建支持多维张量与 GPU 后端的 <code>Linear</code>、<code>Dropout</code>、<code>LayerNorm1d</code> 与 <code>Embedding</code>。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">3. GPT-2 解码器架构</div>
+    <p>在 <code>minitorch/transformer.py</code> 端到端拼装 <code>MultiHeadAttention</code>、Pre-LN <code>TransformerLayer</code> 与 <code>DecoderLM</code>。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">4. IWSLT14 翻译训练与解码</div>
+    <p>在 <code>project/run_machine_translation.py</code> 实现自回归 <code>generate</code>，在德英翻译任务上收敛至 BLEU $20 \pm 2$。</p>
+  </div>
+</div>
+<div class="takeaway">
+<p><strong>本作业核心定位</strong>：Assignment 3 承接 <a href="../hw1-cuda/">HW1 · CUDA 编程</a> 的四个基础 GPU 核函数与 <a href="../hw2-minitorch/">HW2 · MiniTorch 框架</a> 的动态自动微分引擎，并结合 <a href="../lec05-llm-architecture/">L05 · LLM 架构与预训练</a>、<a href="../lec06-tokenization/">L06 · 分词与词嵌入</a> 与 <a href="../lec07-decoding/">L07 · 生成与投机解码</a> 的核心理论，在 <strong>MiniTorch</strong> 上从零构建完整的 <strong>GPT-2 Decoder-only Transformer</strong>，并在 <strong>IWSLT14 德英（De-En）机器翻译</strong>任务上完成训练与评估。本作业产出的纯 MiniTorch 算子级 Transformer 将成为 <a href="../hw4-transformer-cuda/">HW4 · Transformer 融合核</a> 的性能基线。</p>
+<p><strong>时间预算预警</strong>：Problem 4 的机器翻译端到端训练<strong>至少需要 10 小时</strong>（在 PSC 集群 V100 上单个 Epoch 约需 1 小时，达到目标 BLEU $\approx 20$ 约需 10 个 Epoch）。请务必尽早跑通前 3 题单元测试并启动训练任务。</p>
+</div>
+<hr>
+<h2 id="1-任务全景代码迁移与-fp32-后端变更">1. 任务全景、代码迁移与 FP32 后端变更</h2>
+<h3 id="11-四大任务与评分权重">1.1 四大任务与评分权重</h3>
+<p>整个作业基于 <code>llmsystem/llmsys_hw3</code> 起始仓库展开，满分 100 分，核心编码集中在 4 个源码文件的标记区间内：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:center">分值</th>
+<th style="text-align:left">目标文件</th>
+<th style="text-align:left">代码标记区间</th>
+<th style="text-align:left">核心交付物与对应 <code>pytest</code> 验收命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1：张量函数</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>minitorch/nn.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_1</code> ～ <code>END ASSIGN3_1</code></td>
+<td style="text-align:left"><code>logsumexp</code>、<code>softmax_loss</code>；测试 <code>-k &quot;test_logsumexp_student&quot;</code>、<code>-k &quot;test_softmax_loss_student&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2：基础模块</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>minitorch/modules_basic.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_2</code> ～ <code>END ASSIGN3_2</code></td>
+<td style="text-align:left"><code>Linear</code>、<code>Dropout</code>、<code>LayerNorm1d</code>、<code>Embedding</code>；测试 <code>linear</code> / <code>dropout</code> / <code>layernorm</code> / <code>embedding</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3：GPT-2 模型</strong></td>
+<td style="text-align:center">40</td>
+<td style="text-align:left"><code>minitorch/transformer.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_3</code> ～ <code>END ASSIGN3_3</code></td>
+<td style="text-align:left"><code>MultiHeadAttention</code>、<code>TransformerLayer</code>（Pre-LN）、<code>DecoderLM</code>（<code>FeedForward</code> 已内置）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 4：翻译流水线</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>project/run_machine_translation.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_4</code> ～ <code>END ASSIGN3_4</code></td>
+<td style="text-align:left">实现逐样本贪心自回归解码 <code>generate</code>，在 IWSLT14 De-En 上达到 BLEU $20 \pm 2$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-环境初始化与四步代码配置">1.2 环境初始化与四步代码配置</h3>
+<p>要求系统已安装 <strong>Python 3.12+</strong>。请严格按以下顺序配置环境并迁移前序作业代码：</p>
+<p><strong>Step 1：克隆仓库并安装依赖</strong></p>
+<pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw3.git
+<span class="hljs-built_in">cd</span> llmsys_hw3
+
+<span class="hljs-comment"># 加载 CUDA 模块（PSC 集群环境）</span>
+module load cuda/12.4.0
+
+<span class="hljs-comment"># 创建并激活 Python 3.12 虚拟环境</span>
+uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+
+<span class="hljs-comment"># 先安装扩展依赖，再安装主依赖，最后以可编辑模式安装 minitorch</span>
+uv pip install -r requirements.extra.txt
+uv pip install -r requirements.txt
+uv pip install -e .
+</code></pre>
+<p><strong>Step 2：从 Assignment 2 复制核心文件</strong></p>
+<p>将 HW2 中已通过验证的两个文件复制到 HW3 对应位置（注意情感分析脚本的目标文件名后缀多了 <code>_linear</code>）：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cp</span> &lt;path_to_llmsys_hw2&gt;/minitorch/autodiff.py minitorch/autodiff.py
+<span class="hljs-built_in">cp</span> &lt;path_to_llmsys_hw2&gt;/project/run_sentiment.py project/run_sentiment_linear.py
+</code></pre>
+<p><strong>Step 3：仅从 Assignment 1 迁移四个 CUDA 核函数体</strong></p>
+<p>从 <code>llmsys_hw1/src/combine.cu</code> 中<strong>仅提取并复制以下四个核函数的实现体</strong>到 <code>llmsys_hw3/src/combine.cu</code> 的对应空位，<strong>严禁直接整文件覆盖 <code>src/combine.cu</code></strong>：</p>
+<ul>
+<li><code>MatrixMultiplyKernel</code></li>
+<li><code>mapKernel</code></li>
+<li><code>zipKernel</code></li>
+<li><code>reduceKernel</code></li>
+</ul>
+<div class="intuition-box">
+<div class="box-label">系统架构变更：为什么严禁整文件覆盖 combine.cu？</div>
+<p>相比 HW1 / HW2，HW3 对 MiniTorch 的底层 CUDA 后端做了两项关键重构：</p>
+<ol>
+<li><strong>显存生命周期下沉至 C++/CUDA 层</strong>：GPU 显存的分配（<code>cudaMalloc</code>）、释放（<code>cudaFree</code>）以及 Host-to-Device / Device-to-Host 数据拷贝已从 Python 侧的 <code>cuda_kernel_ops.py</code> 整体迁移进 <code>src/combine.cu</code>。直接覆盖旧版 <code>combine.cu</code> 会破坏全部 FFI 符号签名与显存管理逻辑。</li>
+<li><strong>存储精度从 FP64 降为 FP32</strong>：<code>Tensor._tensor._storage</code> 的底层数据类型已从 <code>numpy.float64</code> 切换为 <strong><code>numpy.float32</code></strong>。
+<ul>
+<li><strong>硬件收益</strong>：所有张量存储与全局显存（HBM）带宽开销直接减半，且在 V100 / 消费级 GPU 上 FP32 算力远高于 FP64（通常相差 2×～32×），使 10 小时内完成 Transformer 翻译训练成为可能。</li>
+<li><strong>迁移排雷</strong>：复制 HW1 的四个核函数时，务必检查函数体内部是否硬编码了 <code>double</code>（例如临时累加器或常量 <code>double acc = 0.0</code> / Shared Memory 数组 <code>double a_shared[...]</code>），必须与 <code>llmsys_hw3/src/combine.cu</code> 的 <code>float</code> 模板/签名保持一致，否则编译报错或触发精度/对齐异常。</li>
+</ul>
+</li>
+</ol>
+</div>
+<p><strong>Step 4（原文档标注 Step 5）：编译 CUDA 核函数</strong></p>
+<pre><code class="hljs language-bash">bash compile_cuda.sh
+</code></pre>
+<blockquote>
+<p>每次修改 <code>src/combine.cu</code> 后都必须重新执行 <code>bash compile_cuda.sh</code>，确保共享库与当前源码同步。</p>
+</blockquote>
+<h3 id="13-hw3-端到端系统调用栈">1.3 HW3 端到端系统调用栈</h3>
+<pre><code class="hljs language-text">┌────────────────────────────────────────────────────────────────────────────┐
+│ Layer 4 · 训练与自回归评测层 (project/run_machine_translation.py)           │
+│   IWSLT14 De-En Tokenizer · collate_batch · loss_fn · generate (Argmax)    │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Layer 3 · GPT-2 解码器架构层 (minitorch/transformer.py)                     │
+│   DecoderLM ─▶ L × TransformerLayer(Pre-LN) ─▶ MultiHeadAttention + FFN   │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Layer 2 · 基础算子与神经网络层 (minitorch/nn.py &amp; modules_basic.py)         │
+│   logsumexp · softmax_loss · Linear · Dropout · LayerNorm1d · Embedding    │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Layer 1 · 自动微分与 FP32 CUDA 后端 (autodiff.py + src/combine.cu)         │
+│   topological_sort · backpropagate · FP32 map / zip / reduce / tiled matmul│
+└────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<hr>
+<h2 id="2-problem-1数值稳定张量函数20-分">2. Problem 1：数值稳定张量函数（20 分）</h2>
+<p>目标文件：<code>minitorch/nn.py</code>（区间 <code>BEGIN ASSIGN3_1</code> ～ <code>END ASSIGN3_1</code>），实现 <code>logsumexp</code> 与 <code>softmax_loss</code>。</p>
+<h3 id="21-logsumexpfp32-数值溢出分析与平移推导">2.1 <code>logsumexp</code>：FP32 数值溢出分析与平移推导</h3>
+<p>给定张量 $z \in \mathbb{R}^{d_0 \times \dots \times d_k}$ 及归约维度 <code>dim</code>，<code>logsumexp</code> 沿 <code>dim</code> 计算：</p>
+<p>\[\operatorname{LSE}(z) = \log\left(\sum_{i=1}^{C} \exp(z_i)\right)\]</p>
+<div class="formula-card">
+<div class="box-label">核心数学推导 · Log-Sum-Exp 平移不变性与反向梯度</div>
+<p><strong>1. 为什么朴素实现会在 FP32 下立即崩溃？</strong></p>
+<p>IEEE 754 <code>float32</code> 的最大有限正数为 $3.4028 \times 10^{38}$。只要任意一个 logit 满足 $z_i > \ln(3.4028 \times 10^{38}) \approx 88.72$，$\exp(z_i)$ 就会上溢为 <code>+inf</code>，进而使 $\log(+\infty) = +\infty$；反之若所有 $z_i < -104$，所有 $\exp(z_i)$ 在 FP32 中下溢为 <code>0.0</code>，导致 $\log(0) = -\infty$，整个 batch 梯度瞬间变为 <code>NaN</code>。</p>
+<p><strong>2. 最大值平移等价变换</strong></p>
+<p>记沿归约维度 <code>dim</code> 的最大值为 $m = \max_{1 \le i \le C} z_i$。提取公共因子 $e^m$：</p>
+<p>\[\begin{aligned}
+\log\left(\sum_{i=1}^{C} e^{z_i}\right)
+&= \log\left(e^{m} \sum_{i=1}^{C} e^{z_i - m}\right) \\
+&= \log(e^{m}) + \log\left(\sum_{i=1}^{C} e^{z_i - m}\right) \\
+&= m + \log\left(\sum_{i=1}^{C} e^{z_i - m}\right)
+\end{aligned}\]</p>
+<p>由于对所有 $i$ 都有 $z_i - m \le 0$，且至少存在一个下标 $i^*$ 使得 $z_{i^*} - m = 0$，因此每一项满足 $0 < e^{z_i - m} \le 1$，求和项严格落在区间 $[1, C]$ 内。无论 $z_i$ 量级为 $+10^4$ 还是 $-10^4$，既不会指数上溢，也不会对数下溢。</p>
+<p><strong>3. 反向传播（VJP）对 $m$ 的求导为什么无需特殊截断？</strong></p>
+<p>对任意分量 $z_j$ 求偏导（设 $p_i = \frac{e^{z_i - m}}{\sum_r e^{z_r - m}} = \operatorname{softmax}(z)_i$）：</p>
+<p>\[\begin{aligned}
+\frac{\partial \operatorname{LSE}(z)}{\partial z_j}
+&= \frac{\partial m}{\partial z_j} + \frac{\sum_{i=1}^{C} e^{z_i - m}\left(\delta_{ij} - \frac{\partial m}{\partial z_j}\right)}{\sum_{r=1}^{C} e^{z_r - m}} \\
+&= \frac{\partial m}{\partial z_j} + p_j - \frac{\partial m}{\partial z_j}\underbrace{\sum_{i=1}^{C} p_i}_{=\,1}
+= p_j = \operatorname{softmax}(z)_j
+\end{aligned}\]</p>
+<p>$\frac{\partial m}{\partial z_j}$ 在代数上精确抵消！因此在 MiniTorch 中直接复用已有张量算子 <code>max(input, dim)</code>、减法、<code>.exp()</code>、<code>.sum(dim)</code> 与 <code>.log()</code> 组合实现，自动微分得到的梯度天然等于 $\operatorname{softmax}(z)$。</p>
+</div>
+<h3 id="22-softmaxloss交叉熵化简与形状契约">2.2 <code>softmax_loss</code>：交叉熵化简与形状契约</h3>
+<p><code>softmax_loss(logits, target)</code> 将 Softmax 与负对数似然（Negative Log-Likelihood / Cross-Entropy）合并为单个数值稳定表达式。</p>
+<p><strong>输入/输出张量契约</strong>：</p>
+<ul>
+<li><code>logits</code>：形状为 <code>(minibatch, C)</code>，每行表示一个样本未经 Softmax 的原始分类得分 $z \in \mathbb{R}^C$；</li>
+<li><code>target</code>：形状为 <code>(minibatch,)</code>，每个元素为样本真实类别下标 $y \in \{0, \dots, C-1\}$；</li>
+<li><strong>返回值</strong>：<strong>不执行 batch 归约</strong>（等价于 PyTorch <code>reduction='none'</code>，即不能求 mean 或 sum），输出形状必须严格为 <strong><code>(minibatch,)</code></strong>。</li>
+</ul>
+<div class="formula-card">
+<div class="box-label">核心数学推导 · Softmax + Cross-Entropy 融合公式与梯度</div>
+<p>对于单个样本的原始得分向量 $z \in \mathbb{R}^C$ 与真实标签 $y$，其预测概率为 $p_y = \frac{\exp(z_y)}{\sum_{i=1}^{C} \exp(z_i)}$。负对数似然损失展开为：</p>
+<p>\[\begin{aligned}
+\ell(z, y) &= -\log p_y \\
+&= -\log \left(\frac{\exp(z_y)}{\sum_{i=1}^{C} \exp(z_i)}\right) \\
+&= -\log(\exp(z_y)) + \log\left(\sum_{i=1}^{C} \exp(z_i)\right) \\
+&= \log\left(\sum_{i=1}^{C} \exp(z_i)\right) - z_y \\
+&= \operatorname{LSE}(z) - \sum_{i=1}^{C} \mathbb{I}[i = y] \cdot z_i
+\end{aligned}\]</p>
+<p>其中 $\mathbb{I}[i = y]$ 即由 <code>one_hot(target, num_classes=C)</code> 构造的独热向量。对 $z_j$ 求偏导可得极其简洁的梯度形式：</p>
+<p>\[\frac{\partial \ell(z, y)}{\partial z_j} = \frac{\partial \operatorname{LSE}(z)}{\partial z_j} - \mathbb{I}[j = y] = \operatorname{softmax}(z)_j - \mathbb{I}[j = y]\]</p>
+</div>
+<p><strong>工程实现细节与常见陷阱</strong>：</p>
+<ol>
+<li><strong>避免对归约轴做错维度</strong>：<code>logits</code> 形状为 <code>(B, C)</code>，类别维度是 <code>dim=1</code>。<code>logsumexp(logits, dim=1)</code> 在 MiniTorch 中返回保留维度的 <code>(B, 1)</code>，<code>(logits * one_hot(target, C)).sum(dim=1)</code> 同样返回 <code>(B, 1)</code>。</li>
+<li><strong>输出维度压平</strong>：相减后必须调用 <code>.view(minibatch)</code> 将 <code>(B, 1)</code> 转为 <code>(B,)</code>，否则与单元测试期望形状 <code>(minibatch,)</code> 不匹配。</li>
+<li><strong>不手工做 <code>softmax</code> 再取 <code>.log()</code></strong>：先算 <code>softmax</code> 再 <code>log</code> 会在小概率处出现 $\log(0) = -\infty$，且多一次 exp/div 访存；官方参考实现仅需 <strong>3 行</strong>，直接组合 <code>logsumexp</code>、<code>one_hot</code> 与 <code>.sum(dim=1)</code>。</li>
+</ol>
+<details class="details-box"><summary>参考实现模式：Problem 1（minitorch/nn.py）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">logsumexp</span>(<span class="hljs-params"><span class="hljs-built_in">input</span>: Tensor, dim: <span class="hljs-built_in">int</span></span>) -&gt; Tensor:
+    <span class="hljs-comment"># 沿归约轴取最大值，输出保持维度（例如 (B, C) -&gt; (B, 1)），可直接广播相减</span>
+    max_val = <span class="hljs-built_in">max</span>(<span class="hljs-built_in">input</span>, dim)
+    shifted = <span class="hljs-built_in">input</span> - max_val
+    <span class="hljs-keyword">return</span> shifted.exp().<span class="hljs-built_in">sum</span>(dim).log() + max_val
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">softmax_loss</span>(<span class="hljs-params">logits: Tensor, target: Tensor</span>) -&gt; Tensor:
+    batch_size, num_classes = logits.shape
+    lse = logsumexp(logits, dim=<span class="hljs-number">1</span>)                                       <span class="hljs-comment"># (B, 1)</span>
+    target_logits = (logits * one_hot(target, num_classes)).<span class="hljs-built_in">sum</span>(dim=<span class="hljs-number">1</span>)   <span class="hljs-comment"># (B, 1)</span>
+    <span class="hljs-keyword">return</span> (lse - target_logits).view(batch_size)                        <span class="hljs-comment"># (B,)</span>
+</code></pre>
+<blockquote>
+<p><strong>边界核对</strong>：若 <code>minitorch/nn.py</code> 中 <code>max</code> 函数的参数名或导入方式为 <code>minitorch.nn.max</code> / <code>max(input, dim)</code>，请以起始代码上下文中已定义的 <code>max</code> 函数为准；同时确保 <code>logsumexp</code> 在 <code>dim</code> 为负索引（如 <code>dim=-1</code>）时也能正确归一化（若 <code>max</code> / <code>sum</code> 不支持负轴，可先加 <code>if dim &lt; 0: dim += len(input.shape)</code>）。</p>
+</blockquote>
+</div></details>
+<p><strong>单元测试验证</strong>：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;test_logsumexp_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_softmax_loss_student&quot;</span>
+</code></pre>
+<hr>
+<h2 id="3-problem-2基础神经网络模块20-分">3. Problem 2：基础神经网络模块（20 分）</h2>
+<p>目标文件：<code>minitorch/modules_basic.py</code>（区间 <code>BEGIN ASSIGN3_2</code> ～ <code>END ASSIGN3_2</code>），依次实现 <code>Linear</code>、<code>Dropout</code>、<code>LayerNorm1d</code> 与 <code>Embedding</code> 四个 <code>Module</code> 子类。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模块</th>
+<th style="text-align:left">输入形状</th>
+<th style="text-align:left">输出形状</th>
+<th style="text-align:left">核心参数（<code>Parameter</code>）</th>
+<th style="text-align:left">关键实现约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>Linear</code></td>
+<td style="text-align:left"><code>(..., in_size)</code>（2D 或 3D）</td>
+<td style="text-align:left"><code>(..., out_size)</code></td>
+<td style="text-align:left"><code>weights: (in_size, out_size)</code>；可选 <code>bias: (out_size,)</code></td>
+<td style="text-align:left">新增 <code>backend</code> 参数；必须兼容 3D <code>(B, S, D)</code> 输入</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Dropout</code></td>
+<td style="text-align:left">任意形状 <code>x.shape</code></td>
+<td style="text-align:left">与输入相同</td>
+<td style="text-align:left">无</td>
+<td style="text-align:left"><code>self.training == False</code> 时恒等透传；训练时<strong>必须用 <code>np.random.binomial</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>LayerNorm1d</code></td>
+<td style="text-align:left"><code>(B, D)</code>（2D）</td>
+<td style="text-align:left"><code>(B, D)</code></td>
+<td style="text-align:left"><code>weights</code> ($\gamma$, 初始化全 1)、<code>bias</code> ($\beta$, 初始化全 0)</td>
+<td style="text-align:left">沿最后一维计算有偏方差（除 $D$），加 $\epsilon$ 后开方</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Embedding</code></td>
+<td style="text-align:left"><code>(B, S)</code> 整数索引</td>
+<td style="text-align:left"><code>(B, S, D)</code></td>
+<td style="text-align:left"><code>weights: (num_embeddings, embedding_dim)</code></td>
+<td style="text-align:left">通过 <code>one_hot</code> + 矩阵乘查表</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="31-linear适配-backend-与高维张量展平">3.1 <code>Linear</code>：适配 <code>backend</code> 与高维张量展平</h3>
+<p>从 HW2 迁移 <code>Linear</code> 时，有两个必须适配的接口变化：</p>
+<ol>
+<li><strong>显式传递 <code>backend</code></strong>：所有参数初始化（<code>weights</code>、<code>bias</code>）都必须通过 <code>minitorch.tensor(..., backend=backend)</code> 或 <code>rand(..., backend=backend)</code> 绑定到传入的 <code>backend</code>（例如 <code>CudaKernelOps</code>），否则参数默认落在 CPU 后端，与 GPU 输入张量做矩阵乘时会报后端不匹配错误。</li>
+<li><strong>兼容 3D 输入 <code>(B, S, D_in)</code></strong>：HW2 的情感分类 MLP 只输入 2D <code>(B, D_in)</code>，但在 HW3 的 Transformer 中，<code>q_projection</code>、<code>k_projection</code>、<code>v_projection</code>、<code>out_projection</code>、<code>FeedForward</code> 和 <code>lm_head</code> 接收的都是 3D 张量 <code>(B, S, D_in)</code>。
+<ul>
+<li><strong>最佳实践</strong>：若 <code>len(x.shape) == 3</code>，先将 <code>x</code> 展平为 <code>(B * S, D_in)</code>，执行 2D 矩阵乘 <code>x_2d @ weights + bias</code>（直接命中 HW1 的共享内存分块 <code>MatrixMultiplyKernel</code>，避免 3D×2D 广播步长坑），再 <code>.view(B, S, out_size)</code> 恢复三维形状。</li>
+<li>参数初始化范围通常遵循起始代码注释中的均匀分布 $\mathcal{U}\left(-\frac{1}{\sqrt{d_{\text{in}}}}, \frac{1}{\sqrt{d_{\text{in}}}}\right)$（<code>bias=True</code> 时偏置同样按此范围或全 0 初始化，务必先核对 <code>modules_basic.py</code> 内的 docstring 约定）。</li>
+</ul>
+</li>
+</ol>
+<h3 id="32-dropout反向缩放inverted-dropout与随机种子对齐">3.2 <code>Dropout</code>：反向缩放（Inverted Dropout）与随机种子对齐</h3>
+<p>Dropout 在训练阶段以概率 $p$ 随机将每个神经元置零。为保证推理阶段无需乘以 $(1 - p)$，现代深度学习框架均采用 <strong>Inverted Dropout</strong>：</p>
+<p>\[y_i = \begin{cases} \dfrac{m_i}{1 - p} \cdot x_i, & \text{if } \texttt{self.training} \text{ and } p > 0 \\[6pt] x_i, & \text{otherwise} \end{cases}, \qquad m_i \sim \operatorname{Bernoulli}(1 - p)\]</p>
+<p>验证期望不变性（无偏估计）：</p>
+<p>\[\mathbb{E}[y_i] = \frac{\mathbb{E}[m_i]}{1 - p} \cdot x_i = \frac{1 - p}{1 - p} \cdot x_i = x_i\]</p>
+<div class="intuition-box">
+<div class="box-label">自动评测强约束：必须使用 np.random.binomial</div>
+<p>单元测试为了确定性地比对你的输出与参考实现，固定了 NumPy 的全局随机种子。官方明确要求：<strong>必须调用 <code>np.random.binomial(1, 1 - self.p_dropout, size=x.shape)</code></strong> 来生成 0/1 掩码，而不能使用 <code>np.random.rand(...) &gt; p</code> 或 <code>minitorch.rand(...)</code>，因为不同随机数生成器消耗 PRNG 状态的序列不同，会导致掩码逐位错开而测试失败！</p>
+<p>另外需处理边界条件：当 <code>not self.training</code> 或 <code>self.p_dropout == 0</code> 时直接返回 <code>x</code>（切勿在 <code>eval</code> 模式下仍然消耗随机数或置零）。</p>
+</div>
+<h3 id="33-layernorm1d特征维归一化与梯度稳定性">3.3 <code>LayerNorm1d</code>：特征维归一化与梯度稳定性</h3>
+<p>给定 2D 张量 $X \in \mathbb{R}^{B \times D}$，<code>LayerNorm1d</code> 沿每个样本自身的特征维 $D$ 独立标准化，再施加可学习的逐通道仿射变换 $\gamma, \beta \in \mathbb{R}^{D}$：</p>
+<div class="formula-card">
+<div class="box-label">核心数学定义 · LayerNorm1d 前向计算与有偏方差约定</div>
+<p>对第 $b$ 个样本的行向量 $x \in \mathbb{R}^D$：</p>
+<p>\[\mu_b = \frac{1}{D}\sum_{j=1}^{D} x_{b,j}, \qquad \sigma_b^2 = \frac{1}{D}\sum_{j=1}^{D} (x_{b,j} - \mu_b)^2\]</p>
+<p>\[\hat{x}_{b,j} = \frac{x_{b,j} - \mu_b}{\sqrt{\sigma_b^2 + \epsilon}}, \qquad y_{b,j} = \gamma_j \cdot \hat{x}_{b,j} + \beta_j\]</p>
+<p><strong>两个高频扣分点</strong>：</p>
+<ol>
+<li><strong>分母是 $D$ 而不是 $D - 1$</strong>：PyTorch 的 <code>nn.LayerNorm</code> 与 MiniTorch 均采用<strong>有偏方差</strong>（<code>unbiased=False</code>），即直接用均值算子 <code>((x - mean) ** 2).mean(dim=1)</code>（或确认 <code>x.var(dim=1)</code> 在 MiniTorch 中为有偏实现）。</li>
+<li><strong>$\epsilon$ 的位置</strong>：在开方内部 $\sqrt{\sigma_b^2 + \epsilon}$ 还是外部 $\sqrt{\sigma_b^2} + \epsilon$ 会导致数值和梯度细微差异。PyTorch 标准定义是 $\sqrt{\sigma_b^2 + \epsilon}$（<code>((var + self.eps) ** 0.5)</code>），请同时对照起始代码中的注释确认。</li>
+</ol>
+</div>
+<h3 id="34-embedding从独热矩阵乘到工业级-gatherscatter-对比">3.4 <code>Embedding</code>：从独热矩阵乘到工业级 Gather/Scatter 对比</h3>
+<p><code>Embedding(num_embeddings, embedding_dim, backend)</code> 维护一个词嵌入查找表 $W \in \mathbb{R}^{V \times D}$。给定整数 token ID 张量 $X \in \{0, \dots, V-1\}^{B \times S}$，数学上等价于将每个索引转为 $V$ 维独热行向量再右乘 $W$：</p>
+<p>\[E = \operatorname{OneHot}(X) \cdot W \in \mathbb{R}^{B \times S \times D}\]</p>
+<p>在 MiniTorch 中，具体实现步骤为：</p>
+<ol>
+<li>调用 <code>one_hot(x, self.num_embeddings)</code> 得到形状 <code>(B, S, V)</code>；</li>
+<li><code>.view(B * S, V)</code> 展平为二维矩阵；</li>
+<li>与权重 <code>self.weights.value</code>（形状 <code>(V, D)</code>）执行矩阵乘 <code>@</code>，得到 <code>(B * S, D)</code>；</li>
+<li><code>.view(B, S, D)</code> 还原为三维嵌入张量。</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">MiniTorch 实现（<code>one_hot @ W</code>）</th>
+<th style="text-align:left">生产框架实现（PyTorch / CUDA <code>Gather</code> + <code>ScatterAdd</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>前向时间复杂度</strong></td>
+<td style="text-align:left">$O(B \cdot S \cdot V \cdot D)$（存在大量乘零无效计算）</td>
+<td style="text-align:left">$O(B \cdot S \cdot D)$（按索引直接寻址拷贝行向量）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>前向峰值显存</strong></td>
+<td style="text-align:left">需物化 <code>(B, S, V)</code> 稠密独热张量（大词表极易 OOM）</td>
+<td style="text-align:left">$O(B \cdot S \cdot D)$，零独热张量开销</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>反向梯度传播</strong></td>
+<td style="text-align:left">自动复用 <code>MatMul.backward</code>（<code>one_hot^T @ grad_out</code>）</td>
+<td style="text-align:left">稀疏梯度聚合（<code>atomicAdd</code> / 分段归约至对应行）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>设计取舍</strong></td>
+<td style="text-align:left">零新增底层 CUDA 核函数，快速打通自动微分闭环</td>
+<td style="text-align:left">极致显存与带宽效率（详见 <a href="../lec06-tokenization/">L06 · 分词与词嵌入</a>）</td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>参考实现模式：Problem 2（minitorch/modules_basic.py）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Linear</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, in_size: <span class="hljs-built_in">int</span>, out_size: <span class="hljs-built_in">int</span>, bias: <span class="hljs-built_in">bool</span>, backend: TensorBackend</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.out_size = out_size
+        <span class="hljs-variable language_">self</span>.in_size = in_size
+        bound = <span class="hljs-number">1.0</span> / np.sqrt(in_size)
+        w = rand((in_size, out_size), backend=backend) * (<span class="hljs-number">2</span> * bound) - bound
+        <span class="hljs-variable language_">self</span>.weights = Parameter(w)
+        <span class="hljs-keyword">if</span> bias:
+            b = rand((out_size,), backend=backend) * (<span class="hljs-number">2</span> * bound) - bound
+            <span class="hljs-variable language_">self</span>.bias = Parameter(b)
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-variable language_">self</span>.bias = <span class="hljs-literal">None</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+        orig_shape = x.shape
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(orig_shape) == <span class="hljs-number">3</span>:
+            b, s, d = orig_shape
+            out = x.contiguous().view(b * s, d) @ <span class="hljs-variable language_">self</span>.weights.value
+            <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.bias <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+                out = out + <span class="hljs-variable language_">self</span>.bias.value
+            <span class="hljs-keyword">return</span> out.view(b, s, <span class="hljs-variable language_">self</span>.out_size)
+        out = x @ <span class="hljs-variable language_">self</span>.weights.value
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.bias <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+            out = out + <span class="hljs-variable language_">self</span>.bias.value
+        <span class="hljs-keyword">return</span> out
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Dropout</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, p_dropout: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.1</span></span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.p_dropout = p_dropout
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+        <span class="hljs-keyword">if</span> (<span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.training) <span class="hljs-keyword">or</span> <span class="hljs-variable language_">self</span>.p_dropout == <span class="hljs-number">0.0</span>:
+            <span class="hljs-keyword">return</span> x
+        keep_prob = <span class="hljs-number">1.0</span> - <span class="hljs-variable language_">self</span>.p_dropout
+        mask = np.random.binomial(<span class="hljs-number">1</span>, keep_prob, size=x.shape)
+        mask_tensor = tensor_from_numpy(mask.astype(np.float32), backend=x.backend)
+        <span class="hljs-keyword">return</span> (x * mask_tensor) / keep_prob
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">LayerNorm1d</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, dim: <span class="hljs-built_in">int</span>, eps: <span class="hljs-built_in">float</span>, backend: TensorBackend</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.dim = dim
+        <span class="hljs-variable language_">self</span>.eps = eps
+        <span class="hljs-variable language_">self</span>.weights = Parameter(ones((dim,), backend=backend))
+        <span class="hljs-variable language_">self</span>.bias = Parameter(zeros((dim,), backend=backend))
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+        <span class="hljs-comment"># x: (batch_size, dim)</span>
+        mean = x.mean(dim=<span class="hljs-number">1</span>)                              <span class="hljs-comment"># (batch_size, 1)</span>
+        diff = x - mean                                   <span class="hljs-comment"># (batch_size, dim)</span>
+        var = (diff * diff).mean(dim=<span class="hljs-number">1</span>)                   <span class="hljs-comment"># (batch_size, 1)，有偏方差</span>
+        x_norm = diff / ((var + <span class="hljs-variable language_">self</span>.eps) ** <span class="hljs-number">0.5</span>)         <span class="hljs-comment"># (batch_size, dim)</span>
+        <span class="hljs-keyword">return</span> x_norm * <span class="hljs-variable language_">self</span>.weights.value + <span class="hljs-variable language_">self</span>.bias.value
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Embedding</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, num_embeddings: <span class="hljs-built_in">int</span>, embedding_dim: <span class="hljs-built_in">int</span>, backend: TensorBackend</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.backend = backend
+        <span class="hljs-variable language_">self</span>.num_embeddings = num_embeddings
+        <span class="hljs-variable language_">self</span>.embedding_dim = embedding_dim
+        <span class="hljs-variable language_">self</span>.weights = Parameter(rand((num_embeddings, embedding_dim), backend=backend))
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+        <span class="hljs-comment"># x: (batch_size, seq_len)</span>
+        batch_size, seq_len = x.shape
+        oh = one_hot(x, <span class="hljs-variable language_">self</span>.num_embeddings)              <span class="hljs-comment"># (batch_size, seq_len, num_embeddings)</span>
+        out = oh.view(batch_size * seq_len, <span class="hljs-variable language_">self</span>.num_embeddings) @ <span class="hljs-variable language_">self</span>.weights.value
+        <span class="hljs-keyword">return</span> out.view(batch_size, seq_len, <span class="hljs-variable language_">self</span>.embedding_dim)
+</code></pre>
+<blockquote>
+<p><strong>核对提示</strong>：<code>Embedding</code> 权重初始化分布（均匀分布 <code>rand</code> 还是正态/缩放）以及 <code>Linear</code> 是否有 <code>bias=True</code> 默认值，请以 <code>minitorch/modules_basic.py</code> 起始代码中的类签名与注释为准；<code>tensor_from_numpy</code> 与 <code>tensor</code> 需确保传入 <code>backend=x.backend</code>。</p>
+</blockquote>
+</div></details>
+<p><strong>单元测试验证</strong>：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;test_linear_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_dropout_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_layernorm_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_embedding_student&quot;</span>
+</code></pre>
+<hr>
+<h2 id="4-problem-3gpt-2-decoder-only-transformer-构建40-分">4. Problem 3：GPT-2 Decoder-only Transformer 构建（40 分）</h2>
+<p>目标文件：<code>minitorch/transformer.py</code>（区间 <code>BEGIN ASSIGN3_3</code> ～ <code>END ASSIGN3_3</code>）。本部分复现论文 <em>Language Models are Unsupervised Multitask Learners</em>（GPT-2）的核心架构，由四个模块自底向上组装：<code>MultiHeadAttention</code>、<code>FeedForward</code>（官方已实现）、<code>TransformerLayer</code>（Pre-LN 变体）与 <code>DecoderLM</code>。</p>
+<h3 id="41-multiheadattention张量变形轨迹与缩放点积推导">4.1 <code>MultiHeadAttention</code>：张量变形轨迹与缩放点积推导</h3>
+<p>记输入张量为 $X \in \mathbb{R}^{B \times S \times D}$，其中 $B$ 为批大小（batch size）、$S$ 为序列长度（sequence length）、$D$ 为隐藏维度（hidden dimension）、$h$ 为注意力头数、$D_h = D / h$ 为单头维度。</p>
+<h4>阶段一：<code>project_to_query_key_value(x)</code> 形状流转</h4>
+<pre><code class="hljs language-text">输入 X: (B, S, D)
+   │
+   ├── q_projection(X) ──▶ (B, S, D) ──▶ view(B, S, h, D_h) ──▶ permute(0, 2, 1, 3) ──▶ Q:   (B, h, S, D_h)
+   ├── k_projection(X) ──▶ (B, S, D) ──▶ view(B, S, h, D_h) ──▶ permute(0, 2, 3, 1) ──▶ K^T: (B, h, D_h, S)
+   └── v_projection(X) ──▶ (B, S, D) ──▶ view(B, S, h, D_h) ──▶ permute(0, 2, 1, 3) ──▶ V:   (B, h, S, D_h)
+</code></pre>
+<blockquote>
+<p>注：概念上也可用单个 $D \to 3D$ 的融合线性层输出再切分为 $(Q, K, V)$（现代推理引擎常用此法减少一次输入读取与 Kernel 启动开销）；本作业按起始代码提供的独立 <code>q_projection</code> / <code>k_projection</code> / <code>v_projection</code> 实现即可。注意 $K$ 必须在最后两维执行转置，直接返回 $K^T \in \mathbb{R}^{B \times h \times D_h \times S}$。</p>
+</blockquote>
+<h4>阶段二：<code>self_attention(q, kT, v)</code> 数学原理与因果掩码</h4>
+<p>对每个批次、每个注意力头 $i \in \{1, \dots, h\}$，利用 MiniTorch 已提供的批量矩阵乘法（支持 4D <code>(B, h, *, *)</code> 广播矩阵乘）并行计算：</p>
+<p>\[\operatorname{Attn}(Q_i, K_i, V_i) = \operatorname{softmax}\left(\frac{Q_i K_i^T}{\sqrt{D_h}} + M\right) V_i\]</p>
+<div class="formula-card">
+<div class="box-label">核心数学推导 · 为什么点积必须除以 $\sqrt{D_h}$？</div>
+<p>假设查询向量 $q \in \mathbb{R}^{D_h}$ 与键向量 $k \in \mathbb{R}^{D_h}$ 的各分量独立同分布，满足零均值、单位方差：$\mathbb{E}[q_r] = \mathbb{E}[k_r] = 0$，$\operatorname{Var}(q_r) = \operatorname{Var}(k_r) = 1$。计算内积 $s = q^\top k = \sum_{r=1}^{D_h} q_r k_r$ 的一二阶矩：</p>
+<p>\[\mathbb{E}[s] = \sum_{r=1}^{D_h} \mathbb{E}[q_r]\,\mathbb{E}[k_r] = 0\]</p>
+<p>\[\operatorname{Var}(s) = \sum_{r=1}^{D_h} \operatorname{Var}(q_r k_r) = \sum_{r=1}^{D_h} \left(\mathbb{E}[q_r^2]\mathbb{E}[k_r^2] - (\mathbb{E}[q_r]\mathbb{E}[k_r])^2\right) = \sum_{r=1}^{D_h} 1 = D_h\]</p>
+<p>当 $D_h$ 较大（如 64 或 128）时，未缩放的内积标准差为 $\sqrt{D_h} \in [8, 11.3]$，导致 Softmax 输入出现极大/极小极端值，概率分布迅速坍缩为近乎 one-hot 脉冲。由 Softmax 雅可比矩阵 $\frac{\partial p_i}{\partial s_j} = p_i(\delta_{ij} - p_j)$ 可知，当 $p \to \{0, 1\}$ 时梯度趋近于 $0$（梯度消失）。除以 $\sqrt{D_h}$ 后：</p>
+<p>\[\operatorname{Var}\left(\frac{q^\top k}{\sqrt{D_h}}\right) = \frac{1}{D_h} \operatorname{Var}(q^\top k) = 1\]</p>
+<p>从而将注意力打分稳定在 Softmax 梯度响应最灵敏的线性区间内。</p>
+</div>
+<p><strong>因果掩码（Causal Mask）$M \in \mathbb{R}^{S \times S}$</strong>：</p>
+<p>为防止自回归语言模型在预测位置 $t$ 时偷看未来位置 $j > t$ 的信息，掩码矩阵定义为上三角屏蔽矩阵：</p>
+<p>\[M_{t, j} = \begin{cases} 0, & j \le t \quad (\text{允许关注当前及历史 token}) \\ -\infty \text{（工程实现常用极大负数，如 } -\texttt{np.finfo(np.float32).max} \text{ 或 } -10^9\text{）}, & j > t \quad (\text{屏蔽未来 token}) \end{cases}\]</p>
+<p>相加后经 Softmax 计算，$\exp(s_{t,j} + M_{t,j}) \to 0$（对 $j > t$），确保输出第 $t$ 行仅是 $V_{0 \dots t}$ 的凸组合。在维度对齐时，将 $M$ 广播为 <code>(1, 1, S, S)</code> 与打分张量 <code>(B, h, S, S)</code> 相加，并在 Softmax 维度 <strong><code>dim=3</code></strong>（沿 Key 序列轴归一化）执行计算。</p>
+<h4>阶段三：多头拼接与输出投影（警惕 <code>.contiguous()</code> 陷阱！）</h4>
+<p>拿到注意力输出 $A \in \mathbb{R}^{B \times h \times S \times D_h}$ 后：</p>
+<ol>
+<li>重排维度：<code>A = A.permute(0, 2, 1, 3)</code> $\to$ <code>(B, S, h, D_h)</code>；</li>
+<li><strong>强制内存连续化后再合并头维度</strong>：<code>A = A.contiguous().view(B, S, D)</code>；</li>
+<li>通过输出线性层：<code>out = self.out_projection(A)</code> $\to$ <code>(B, S, D)</code>。</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">高发内存步长陷阱：permute 后直接调用 view 必然出错</div>
+<p><code>permute(0, 2, 1, 3)</code> 仅交换了张量的 <code>shape</code> 与 <code>strides</code> 元数据，<strong>不会搬运底层 <code>_storage</code> 数据</strong>，返回的视图张量在物理内存上是非连续（non-contiguous）的。在 MiniTorch 中直接对非连续张量调用 <code>.view(B, S, D)</code> 会直接触发断言失败或产生错乱的步长映射。<strong>每次 <code>permute</code> 之后、下一次 <code>view</code> 之前，都必须调用 <code>.contiguous()</code></strong>，将多头数据重排为紧密连续布局。</p>
+</div>
+<h3 id="42-feedforward已提供与-transformerlayerpre-ln">4.2 <code>FeedForward</code>（已提供）与 <code>TransformerLayer</code>（Pre-LN）</h3>
+<p>起始代码已为你实现两层线性映射夹激活函数的 <code>FeedForward</code> 模块：</p>
+<p>\[\operatorname{FFN}(x) = W_2 \cdot \operatorname{Act}(W_1 x + b_1) + b_2\]</p>
+<p>在 <code>TransformerLayer</code> 中，GPT-2 采用 <strong>Pre-LN（前置层归一化）</strong> 架构（参考 Xiong et al., <em>On Layer Normalization in the Transformer Architecture</em>, ICML 2020），而非原始 2017 Transformer 论文的 Post-LN：</p>
+<pre><code class="hljs language-text">(a) Post-LN (原始 Transformer 2017)           (b) Pre-LN (GPT-2 / 本作业要求实现)
+
+        x ──────────────┐                             x ────────────────────────┐
+        │               │                             │                         │
+        ▼               │                             ▼                         │
+   [MultiHeadAttn]      │                        [LayerNorm 1]                  │
+        │               │                             │                         │
+        ▼               │                             ▼                         │
+      ( + ) ◀───────────┘                       [MultiHeadAttn]                 │
+        │                                             │                         │
+        ▼                                             ▼                         │
+   [LayerNorm 1]                                    ( + ) ◀─────────────────────┘
+        │                                             │  ◀── h（干净残差主干）
+        ├───────────────┐                             ├─────────────────────────┐
+        ▼               │                             ▼                         │
+   [FeedForward]        │                        [LayerNorm 2]                  │
+        │               │                             │                         │
+        ▼               │                             ▼                         │
+      ( + ) ◀───────────┘                        [FeedForward]                  │
+        │                                             │                         │
+        ▼                                             ▼                         │
+   [LayerNorm 2]                                    ( + ) ◀─────────────────────┘
+        │                                             │
+        ▼                                             ▼
+        y                                             y
+</code></pre>
+<div class="formula-card">
+<div class="box-label">系统级对比 · Pre-LN 为什么显著优于 Post-LN 的梯度流？</div>
+<p>写下 Pre-LN 单层的前向方程：</p>
+<p>\[h = x + \operatorname{MHA}(\operatorname{LN}_1(x)), \qquad y = h + \operatorname{FFN}(\operatorname{LN}_2(h))\]</p>
+<p>将 $L$ 层堆叠展开，从输入嵌入 $H^{(0)}$ 到顶层输出 $H^{(L)}$ 构成一条<strong>完全不经过任何 LayerNorm 雅可比缩放的恒等残差直通车</strong>：</p>
+<p>\[H^{(L)} = H^{(0)} + \sum_{\ell=1}^{L} \operatorname{MHA}_\ell\!\left(\operatorname{LN}_1^{(\ell)}(H^{(\ell-1)})\right) + \sum_{\ell=1}^{L} \operatorname{FFN}_\ell\!\left(\operatorname{LN}_2^{(\ell)}(h^{(\ell)})\right)\]</p>
+<p>反向传播时，顶层损失 $\mathcal{L}$ 对底层 $H^{(0)}$ 的梯度包含直达的单位矩阵项 $I$：</p>
+<p>\[\frac{\partial \mathcal{L}}{\partial H^{(0)}} = \frac{\partial \mathcal{L}}{\partial H^{(L)}} \left(I + \frac{\partial}{\partial H^{(0)}}\sum_{\ell=1}^{L}\big(\operatorname{MHA}_\ell + \operatorname{FFN}_\ell\big)\right)\]</p>
+<p>相反，Post-LN 在残差相加之后再过 LayerNorm，其反向梯度必须连乘 $L$ 个 LayerNorm 雅可比矩阵，在初始化阶段易引发顶层梯度爆炸、底层梯度不稳，高度依赖精细的 Learning Rate Warmup；Pre-LN 即使不做 Warmup 也能稳定收敛，因此成为 GPT-2 / LLaMA 等现代 LLM 的标准范式。</p>
+<p><strong>Pre-LN 的必然代价</strong>：由于残差主干本身未经归一化，在输出进入最终线性分类头 <code>lm_head</code> 之前，<strong>必须在 <code>DecoderLM</code> 顶部额外加一层最终 <code>LayerNorm</code></strong>（<code>ln_f</code>）来重新校准隐藏态方差。</p>
+</div>
+<p><strong><code>TransformerLayer</code> 中的 2D/3D 形状桥接</strong>：<code>LayerNorm1d</code> 接收的是 2D 张量 <code>(N, D)</code>，而层内隐状态为 3D <code>(B, S, D)</code>。调用 <code>ln_1</code> 与 <code>ln_2</code> 时，必须按如下模式包装：</p>
+<pre><code class="hljs language-python">x_norm = <span class="hljs-variable language_">self</span>.ln_1(x.view(B * S, D)).view(B, S, D)
+</code></pre>
+<h3 id="43-decoderlm完整-gpt-2-前向流水线">4.3 <code>DecoderLM</code>：完整 GPT-2 前向流水线</h3>
+<p>给定输入 token 索引张量 $X \in \mathbb{Z}^{B \times S}$，<code>DecoderLM</code> 严格执行以下 5 步前向数据流：</p>
+<ol>
+<li><strong>词嵌入查表</strong>：<code>tok_emb = self.token_embeddings(idx)</code> $\to$ <code>(B, S, D)</code>；</li>
+<li><strong>位置嵌入查表</strong>：构造位置索引张量 <code>pos = [0, 1, ..., S - 1]</code>（形状 <code>(1, S)</code>，绑定到 <code>idx.backend</code>），查表得 <code>pos_emb = self.position_embeddings(pos)</code> $\to$ <code>(1, S, D)</code>；</li>
+<li><strong>嵌入相加与 Dropout</strong>（Jurafsky &amp; Martin, Chapter 10.1.3）：<code>x = self.dropout(tok_emb + pos_emb)</code> $\to$ <code>(B, S, D)</code>（利用广播将 <code>(1, S, D)</code> 加至 batch 中所有样本）；</li>
+<li><strong>串行通过 $L$ 层 Pre-LN TransformerLayer</strong>：<code>for layer in self.t_layers: x = layer(x)</code> $\to$ <code>(B, S, D)</code>；</li>
+<li><strong>最终层归一化与词表投影</strong>：<code>x = self.ln(x.view(B * S, D)).view(B, S, D)</code>，再经 <code>logits = self.lm_head(x)</code> 映射至 <code>(B, S, V)</code>，用于后续交叉熵损失计算或自回归解码。</li>
+</ol>
+<details class="details-box"><summary>参考实现模式：Problem 3（minitorch/transformer.py）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">MultiHeadAttention</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-comment"># ... __init__ 与 create_causal_mask 以起始代码为准 ...</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">project_to_query_key_value</span>(<span class="hljs-params">self, x: Tensor</span>):
+        batch_size, seq_len, n_embd = x.shape
+        <span class="hljs-comment"># (B, S, D) -&gt; (B, S, h, D_h) -&gt; (B, h, S, D_h)</span>
+        q = <span class="hljs-variable language_">self</span>.q_projection(x).view(batch_size, seq_len, <span class="hljs-variable language_">self</span>.n_head, <span class="hljs-variable language_">self</span>.attn_hidden_dim).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>)
+        v = <span class="hljs-variable language_">self</span>.v_projection(x).view(batch_size, seq_len, <span class="hljs-variable language_">self</span>.n_head, <span class="hljs-variable language_">self</span>.attn_hidden_dim).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>)
+        <span class="hljs-comment"># K 需转置最后两维 -&gt; (B, h, D_h, S)</span>
+        kT = <span class="hljs-variable language_">self</span>.k_projection(x).view(batch_size, seq_len, <span class="hljs-variable language_">self</span>.n_head, <span class="hljs-variable language_">self</span>.attn_hidden_dim).permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> q, kT, v
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">self_attention</span>(<span class="hljs-params">self, q: Tensor, kT: Tensor, v: Tensor</span>) -&gt; Tensor:
+        batch_size, num_head, queries_len, q_dim = q.shape
+        _, _, k_dim, _ = kT.shape
+        _, _, _, v_dim = v.shape
+        <span class="hljs-keyword">assert</span> q_dim == k_dim == v_dim
+
+        <span class="hljs-comment"># 缩放点积：(B, h, S, D_h) @ (B, h, D_h, S) -&gt; (B, h, S, S)</span>
+        scores = (q @ kT) / (q_dim ** <span class="hljs-number">0.5</span>)
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.causal:
+            mask = <span class="hljs-variable language_">self</span>.create_causal_mask(queries_len)   <span class="hljs-comment"># (1, 1, S, S)</span>
+            scores = scores + mask
+
+        attn_probs = softmax(scores, dim=<span class="hljs-number">3</span>)
+        attn_probs = <span class="hljs-variable language_">self</span>.dropout(attn_probs)
+        <span class="hljs-comment"># (B, h, S, S) @ (B, h, S, D_h) -&gt; (B, h, S, D_h)</span>
+        out = attn_probs @ v
+        <span class="hljs-comment"># 合并多头：(B, h, S, D_h) -&gt; (B, S, h, D_h) -&gt; contiguous -&gt; (B, S, D)</span>
+        out = out.permute(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">3</span>).contiguous().view(batch_size, queries_len, <span class="hljs-variable language_">self</span>.n_embd)
+        <span class="hljs-keyword">return</span> out
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+        q, kT, v = <span class="hljs-variable language_">self</span>.project_to_query_key_value(x)
+        attn_out = <span class="hljs-variable language_">self</span>.self_attention(q, kT, v)
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.out_projection(attn_out)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">TransformerLayer</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+        batch_size, seq_len, n_embd = x.shape
+        <span class="hljs-comment"># Pre-LN + MultiHeadAttention + Residual</span>
+        x_ln1 = <span class="hljs-variable language_">self</span>.ln_1(x.view(batch_size * seq_len, n_embd)).view(batch_size, seq_len, n_embd)
+        x = x + <span class="hljs-variable language_">self</span>.attention(x_ln1)
+        <span class="hljs-comment"># Pre-LN + FeedForward + Residual</span>
+        x_ln2 = <span class="hljs-variable language_">self</span>.ln_2(x.view(batch_size * seq_len, n_embd)).view(batch_size, seq_len, n_embd)
+        x = x + <span class="hljs-variable language_">self</span>.ff(x_ln2)
+        <span class="hljs-keyword">return</span> x
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">DecoderLM</span>(<span class="hljs-title class_ inherited__">Module</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, idx: Tensor</span>) -&gt; Tensor:
+        batch_size, seq_len = idx.shape
+        tok_emb = <span class="hljs-variable language_">self</span>.token_embeddings(idx)                                    <span class="hljs-comment"># (B, S, D)</span>
+        pos_ids = tensor_from_numpy(
+            np.arange(seq_len, dtype=np.int64).reshape(<span class="hljs-number">1</span>, seq_len),
+            backend=idx.backend,
+        )
+        pos_emb = <span class="hljs-variable language_">self</span>.position_embeddings(pos_ids)                             <span class="hljs-comment"># (1, S, D)</span>
+        x = <span class="hljs-variable language_">self</span>.dropout(tok_emb + pos_emb)                                     <span class="hljs-comment"># (B, S, D)</span>
+
+        <span class="hljs-keyword">for</span> layer <span class="hljs-keyword">in</span> <span class="hljs-variable language_">self</span>.t_layers:
+            x = layer(x)
+
+        x = <span class="hljs-variable language_">self</span>.ln(x.view(batch_size * seq_len, <span class="hljs-variable language_">self</span>.n_embd)).view(batch_size, seq_len, <span class="hljs-variable language_">self</span>.n_embd)
+        logits = <span class="hljs-variable language_">self</span>.lm_head(x)                                                <span class="hljs-comment"># (B, S, V)</span>
+        <span class="hljs-keyword">return</span> logits
+</code></pre>
+<blockquote>
+<p><strong>实现核对清单</strong>：请核对起始代码中 <code>MultiHeadAttention.forward</code> 是否把 <code>out_projection</code> 放在 <code>self_attention</code> 内部还是 <code>forward</code> 内部、<code>TransformerLayer</code> 是否有子层后额外 <code>dropout</code>、<code>DecoderLM</code> 的层列表属性名是 <code>t_layers</code> 还是 <code>t_layer_1..4</code>（MiniTorch 的 <code>Module</code> 不会自动递归注册 Python <code>list</code> 中的子模块，除非起始代码显式将每层挂为 <code>self.t_layer_1</code> 等属性或封装了注册逻辑！如果强行改成普通 Python list 会导致优化器搜不到参数）。</p>
+</blockquote>
+</div></details>
+<p><strong>单元测试验证</strong>：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;test_multihead_attention_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_transformer_layer_1_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_transformer_layer_2_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_decoder_lm_student&quot;</span>
+</code></pre>
+<h3 id="44-从作业级-gpt-2-到生产级-llm参数量与显存账本缩放">4.4 从作业级 GPT-2 到生产级 LLM：参数量与显存账本缩放</h3>
+<p>你刚写完的 <code>DecoderLM</code> 的参数总量（不含偏置与 LayerNorm 的微小项）可精确写为：</p>
+<p>\[\Phi \approx \underbrace{V \cdot D}_{\text{Token Emb}} + \underbrace{S_{\max} \cdot D}_{\text{Pos Emb}} + \underbrace{L \cdot (4 D^2 + 8 D^2)}_{L \text{ 层 MHA } (4D^2) + \text{ FFN } (8D^2)} + \underbrace{V \cdot D}_{\text{LM Head（未共享权重时）}}\]</p>
+<ul>
+<li><strong>HW3 默认配置</strong>（$V=10{,}000, D=256, L=4, S_{\max} \approx 200$）：Transformer 主干 $12 L D^2 \approx 3.15\text{M}$，词嵌入与输出头共 $2 V D \approx 5.12\text{M}$，总计仅约 <strong>8.3M 参数</strong>（FP32 权重约 33 MB），单张 V100 即可轻松放下。</li>
+<li><strong>扩展到 7B–70B 现代 LLM</strong>：当隐藏维 $D$ 扩大到 4096～8192、层数 $L$ 增至 32～80 时，$12 L D^2$ 彻底主导参数量，混合精度训练的静态显存账本（$2\Phi$ 参数 + $2\Phi$ 梯度 + $12\Phi$ Adam 优化器状态 $= 16\Phi$ 字节）迅速突破单卡 80 GB 上限，这也是 <a href="../lec15-zero/">L15 · ZeRO 显存优化</a> 的出发点。</li>
+</ul>
+<p>拖动下方交互模拟器，对比模型参数量与 ZeRO 分片阶段如何改变单卡静态显存压力：</p>
+<div class="interactive-widget" data-widget="llmsys-zero-mem"></div>
+<ul>
+<li><strong>动手实验 1</strong>：将参数量从 <code>1B</code> 拖到 <code>7B</code>、<code>N_d = 8</code>、<code>ZeRO Stage = 0 (DDP)</code>，观察单卡静态显存如何从 <code>16.0 GB</code> 飙升至 <code>112.0 GB</code>（超出 80 GB H100）。</li>
+<li><strong>动手实验 2</strong>：保持 <code>70B</code> 与 <code>N_d = 16</code>，依次切换 <code>ZeRO Stage</code> 从 <code>1 → 2 → 3</code>，观察单卡静态显存何时回落至 80 GB 以内，同时注意 Stage 3 的通信代价从 <code>2.0Φ</code> 增至 <code>3.0Φ</code>。</li>
+</ul>
+<hr>
+<h2 id="5-problem-4iwslt14-机器翻译流水线与自回归解码20-分">5. Problem 4：IWSLT14 机器翻译流水线与自回归解码（20 分）</h2>
+<p>目标文件：<code>project/run_machine_translation.py</code>（区间 <code>BEGIN ASSIGN3_4</code> ～ <code>END ASSIGN3_4</code>）。本任务使用你实现的 GPT-2 Decoder-only 模型，在 <strong>IWSLT14 德英（De-En）</strong> 数据集上执行序列到序列机器翻译。</p>
+<h3 id="51-用-decoder-only-模型做机器翻译的数据拼接范式">5.1 用 Decoder-only 模型做机器翻译的数据拼接范式</h3>
+<p>传统机器翻译采用 Encoder-Decoder 架构，而在 GPT-2 这类纯解码器架构下，训练样本通过<strong>拼接源句与目标句</strong>转化为标准因果语言建模（Causal LM）：</p>
+<pre><code class="hljs language-text">输入序列:  [src_tok_1, src_tok_2, ..., src_tok_m, &lt;eos_src&gt;, tgt_tok_1, tgt_tok_2, ..., tgt_tok_n, &lt;eos_tgt&gt;, &lt;pad&gt;...]
+预测目标:  [src_tok_2, ...,            &lt;eos_src&gt;, tgt_tok_1, tgt_tok_2, ...,           &lt;eos_tgt&gt;, &lt;pad&gt;, ...]
+损失掩码:  [   0,      ...,               0,         1,         1,      ...,              1,         0,   ...]
+</code></pre>
+<blockquote>
+<p><strong>强烈建议</strong>：动手实现 <code>generate</code> 之前，务必先通读 <code>project/run_machine_translation.py</code> 中的 <strong><code>collate_batch</code></strong> 和 <strong><code>loss_fn</code></strong> 两个函数！你必须保证 <code>generate</code> 构造源句前缀时使用的<strong>特殊分隔符（BOS/EOS/语言标签）和截断逻辑</strong>与 <code>collate_batch</code> 训练时的格式<strong>逐 token 完全一致</strong>，否则模型看到的输入分布与训练分布脱节，生成结果全是乱码（BLEU 趋近于 0）。</p>
+</blockquote>
+<h3 id="52-generate-函数接口契约与贪心自回归循环">5.2 <code>generate</code> 函数接口契约与贪心自回归循环</h3>
+<p>函数签名如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">generate</span>(<span class="hljs-params">
+    model,
+    examples,
+    src_key,
+    tgt_key,
+    tokenizer,
+    model_max_length,
+    backend,
+    desc,
+</span>):
+    ...
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数</th>
+<th style="text-align:left">含义与工程要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>model</code></td>
+<td style="text-align:left">已构建或训练好的 <code>DecoderLM</code> 实例；生成前务必调用 <code>model.eval()</code> 关闭 Dropout</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>examples</code></td>
+<td style="text-align:left">包含源语言文本的数据集样本列表；<strong>本函数按逐样本（one-by-one，非 batched）方式执行解码</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>src_key</code></td>
+<td style="text-align:left">从 <code>example</code> 字典读取源句（德语）的键名</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tgt_key</code></td>
+<td style="text-align:left">从 <code>example</code> 字典读取目标句（英语）的键名（或用于构造对应语言提示符）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tokenizer</code></td>
+<td style="text-align:left">负责 <code>encode</code> / <code>decode</code> 文本与查询特殊 token ID（如 <code>eos_token_id</code>）的分词器</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>model_max_length</code></td>
+<td style="text-align:left">模型允许处理的最大总序列长度（源句 + 已生成目标句长度不得超过此上限，否则位置嵌入越界！）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>backend</code></td>
+<td style="text-align:left">MiniTorch 张量后端（如 <code>CudaKernelOps</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>desc</code></td>
+<td style="text-align:left">进度条（<code>tqdm</code>）显示用的描述字符串</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>返回值</strong></td>
+<td style="text-align:left"><code>list[str]</code>：与 <code>examples</code> 一一对应的生成目标语言译文字符串列表</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Argmax 贪心自回归解码步骤拆解</strong>：</p>
+<ol>
+<li>切换评估模式：<code>model.eval()</code>；初始化结果列表 <code>gen_sents = []</code>。</li>
+<li>遍历 <code>examples</code>（外层套 <code>tqdm(..., desc=desc)</code>）：
+<ul>
+<li>按 <code>collate_batch</code> 的格式编码源句前缀 <code>input_ids</code>（包含对应的起始/分隔特殊 token），并确保不超过 <code>model_max_length - 1</code>；记录目标句起始偏移 <code>prompt_len = len(input_ids)</code>。</li>
+<li>当 <code>len(input_ids) &lt; model_max_length</code> 时循环：
+<ol>
+<li>构造形状为 <code>(1, len(input_ids))</code> 的 MiniTorch 张量（指定 <code>backend=backend</code>）；</li>
+<li>前向传播 <code>logits = model(input_tensor)</code>，输出形状 <code>(1, cur_len, V)</code>；</li>
+<li>提取最后一个时间步 <code>cur_len - 1</code> 的词表分布 <code>last_logits</code>（形状 <code>(V,)</code>），用 <code>argmax</code> 选出得分最高的下一个 token ID <code>next_token_id</code>；</li>
+<li>若 <code>next_token_id</code> 等于终止符（<code>&lt;eos&gt;</code>），立即 <code>break</code>；否则将其追加到 <code>input_ids</code>。</li>
+</ol>
+</li>
+<li>仅截取新生成的目标段 <code>input_ids[prompt_len:]</code>，经 <code>tokenizer.decode(...)</code> 解码并去掉特殊符号后追加到 <code>gen_sents</code>。</li>
+</ul>
+</li>
+<li>返回 <code>gen_sents</code>。</li>
+</ol>
+<details class="details-box"><summary>参考实现模式：Problem 4（project/run_machine_translation.py）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">generate</span>(<span class="hljs-params">
+    model,
+    examples,
+    src_key,
+    tgt_key,
+    tokenizer,
+    model_max_length,
+    backend,
+    desc,
+</span>):
+    model.<span class="hljs-built_in">eval</span>()
+    gen_sents = []
+    eos_id = tokenizer.vocab[<span class="hljs-string">&quot;&lt;eos&gt;&quot;</span>]  <span class="hljs-comment"># 若 tokenizer 提供 eos_token_id 属性，以实际接口为准</span>
+
+    <span class="hljs-keyword">for</span> example <span class="hljs-keyword">in</span> tqdm.tqdm(examples, desc=desc):
+        <span class="hljs-comment"># 1. 按与 collate_batch 完全一致的格式构造源句前缀 token 序列</span>
+        token_ids = tokenizer(<span class="hljs-string">f&quot;<span class="hljs-subst">{example[src_key]}</span>&lt;eos_<span class="hljs-subst">{src_key}</span>&gt;&quot;</span>)[<span class="hljs-string">&quot;input_ids&quot;</span>]
+        <span class="hljs-comment"># 防止超长源句直接占满或超出 model_max_length</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(token_ids) &gt;= model_max_length:
+            token_ids = token_ids[: model_max_length - <span class="hljs-number">1</span>]
+        prompt_len = <span class="hljs-built_in">len</span>(token_ids)
+
+        <span class="hljs-comment"># 2. 逐 token 贪心自回归解码（无 KV Cache）</span>
+        <span class="hljs-keyword">while</span> <span class="hljs-built_in">len</span>(token_ids) &lt; model_max_length:
+            x = minitorch.tensor_from_numpy(
+                np.array([token_ids], dtype=np.int64),
+                backend=backend,
+            )
+            logits = model(x)  <span class="hljs-comment"># (1, cur_len, vocab_size)</span>
+            <span class="hljs-comment"># 取出最后一个时间步 logits 并求 argmax</span>
+            logits_np = logits.to_numpy()[<span class="hljs-number">0</span>, -<span class="hljs-number">1</span>, :]
+            next_token = <span class="hljs-built_in">int</span>(np.argmax(logits_np))
+
+            <span class="hljs-keyword">if</span> next_token == eos_id:
+                <span class="hljs-keyword">break</span>
+            token_ids.append(next_token)
+
+        <span class="hljs-comment"># 3. 仅解码目标句部分，剔除源句前缀与特殊标记</span>
+        gen_text = tokenizer.decode(token_ids[prompt_len:])
+        gen_sents.append(gen_text)
+
+    <span class="hljs-keyword">return</span> gen_sents
+</code></pre>
+<blockquote>
+<p><strong>务必对照起始代码检查两处细节</strong>：</p>
+<ol>
+<li>源句与目标句之间的分隔符标记名称（例如 <code>&lt;eos_de&gt;</code>、<code>&lt;/s&gt;</code> 或 <code>tokenizer.encode(src) + [sep_id]</code>）必须严格以 <code>run_machine_translation.py</code> 中 <code>collate_batch</code> 的实际拼接逻辑为准；</li>
+<li>结束条件可能是 <code>next_token == eos_tgt_id</code>（目标语言专属结束符），不要硬编码错误的 token ID，否则循环会一直跑到 <code>model_max_length</code> 才停，速度暴跌且 BLEU 大幅受损。</li>
+</ol>
+</blockquote>
+</div></details>
+<h3 id="53-系统性能透视为什么无-kv-cache-的自回归生成这么慢">5.3 系统性能透视：为什么无 KV Cache 的自回归生成这么慢？</h3>
+<p>观察上面 <code>generate</code> 中的 <code>while</code> 循环：当源句长度为 $S_p$、待生成译文长度为 $S_g$ 时，每生成第 $t$ 个新 token（$t = 1, \dots, S_g$），MiniTorch 都要把长度为 $S_p + t$ 的完整前缀重新送入全部 $L$ 层 Transformer 从头算一遍注意力。</p>
+<ul>
+<li><strong>无 KV Cache 总计算量</strong>（HW3 现状）：
+\[\text{FLOPs}_{\text{no-cache}} \propto \sum_{t=1}^{S_g} (S_p + t)^2 = O\!\left(S_g (S_p + S_g)^2\right)\]
+每步都要重复计算前 $S_p + t - 1$ 个历史 token 的 $K, V$ 投影与注意力矩阵！</li>
+<li><strong>引入 KV Cache 后</strong>（<a href="../lec07-decoding/">L07 · 生成与投机解码</a> 与 <a href="../lec20-pagedattention/">L20 · PagedAttention/vLLM</a>）：将每层历史 token 的 $K, V$ 缓存于 HBM，每步仅对新 token 做 $1 \times (S_p + t)$ 的向量-矩阵注意力，计算量降为 $O(S_g (S_p + S_g))$，但系统瓶颈随之从计算受限（Compute-bound）转化为 <strong>KV Cache 显存容量与带宽受限（Memory-bound）</strong>。</li>
+</ul>
+<p>在下方 PagedAttention 交互模拟器中体验 KV Cache 显存随序列长度和 KV Head 数量的缩放规律：</p>
+<div class="interactive-widget" data-widget="llmsys-kv-paged"></div>
+<ul>
+<li><strong>动手实验 1</strong>：将 <code>GQA KV Heads</code> 从 <code>32</code>（类似 GPT-2 的标准 MHA）拖到 <code>8</code>（Llama-8B 的 4:1 GQA），观察每 Token KV 开销如何直接缩减 <strong>4 倍</strong>、最大并发请求数翻 4 倍。</li>
+<li><strong>动手实验 2</strong>：将平均序列长度从 <code>4096</code> 拖至 <code>16384</code>，观察单个请求的 KV Cache 体积与最大并发批大小的反比关系，理解长上下文推理为何离不开分页显存管理。</li>
+</ul>
+<h3 id="54-运行训练基准性能与超参调优">5.4 运行训练、基准性能与超参调优</h3>
+<p>完成全部编码后，执行端到端训练与评测命令：</p>
+<pre><code class="hljs language-bash">python project/run_machine_translation.py
+</code></pre>
+<ul>
+<li><strong>默认输出路径</strong>：<code>./workdir_vocab10000_lr0.02_embd256</code>（自动保存生成译文与每个 Epoch 的 BLEU 分数）。</li>
+<li><strong>官方参考收敛曲线与耗时</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">训练进度</th>
+<th style="text-align:center">参考 BLEU 分数</th>
+<th style="text-align:center">参考硬件耗时（PSC V100）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Epoch 1</strong></td>
+<td style="text-align:center">$\approx 7$</td>
+<td style="text-align:center">约 1 小时</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Epoch 10</strong></td>
+<td style="text-align:center">$\approx 20$</td>
+<td style="text-align:center">约 10 小时</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>满分验收线</strong></td>
+<td style="text-align:center"><strong>$20 \pm 2$</strong></td>
+<td style="text-align:center">建议通过 <code>sbatch</code> 提交后台作业防断连</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">超参调优与 NaN 防护提示</div>
+<p>官方特别提醒：<strong>默认超参并不保证一定取得理想效果（例如可能出现梯度爆炸导致的 <code>NaN</code>）</strong>。若首个 Epoch 的 loss 发散或 BLEU 停滞，可在以下 6 个超参维度进行针对性调整：</p>
+<ul>
+<li><strong>Learning rate</strong>（学习率）：出现 <code>NaN</code> 时首选将 <code>lr</code> 降低（如从 <code>0.02</code> 降至 <code>0.01</code> 或 <code>0.005</code>）；</li>
+<li><strong>Vocabulary size</strong>（词表大小）：过大时 <code>Embedding</code> 的 <code>one_hot @ W</code> 显存与时间开销按 $O(V)$ 线性膨胀；</li>
+<li><strong>Embedding dimension</strong>（隐藏维度）：平衡表达力与单 Epoch 耗时；</li>
+<li><strong>Number of transformer layers</strong>（层数）与 <strong>Number of heads</strong>（注意力头数）（注意保持 $D \bmod h == 0$）；</li>
+<li><strong>Dropout rate</strong>（丢弃率）：防止在 IWSLT14 中小规模语料上过拟合。</li>
+</ul>
+</div>
+<hr>
+<h2 id="6-提交规范与官方-faq-深度排错手册">6. 提交规范与官方 FAQ 深度排错手册</h2>
+<h3 id="61-canvas-提交清单与打包建议">6.1 Canvas 提交清单与打包建议</h3>
+<p>将整个 <code>llmsys_hw3</code> 目录打包为 <code>.zip</code> 上传至 Canvas，必须包含以下三部分内容：</p>
+<ol>
+<li><strong>完整代码库</strong>：所有源码及编译后的 CUDA 核函数（确认 <code>minitorch/autodiff.py</code>、<code>src/combine.cu</code>、<code>minitorch/nn.py</code>、<code>minitorch/modules_basic.py</code>、<code>minitorch/transformer.py</code>、<code>project/run_machine_translation.py</code> 均为最终通过版本）。</li>
+<li><strong>最佳结果目录</strong>：格式为 <code>workdir_vocab10000_lr0.02_embd256</code>（若调整了超参，目录名会对应变化；只需保留成绩最好的<strong>一个</strong>结果目录）。</li>
+<li><strong>训练进度证明</strong>：
+<ul>
+<li>若交互式终端运行：附一张训练日志末尾几行的截图，需包含你的命令行提示符（例如 <code>[&lt;access-id&gt;@&lt;hostname&gt; llmsys_hw3] $</code>）；</li>
+<li>若使用 <code>sbatch</code> 提交集群任务：直接提交对应的 Slurm 输出日志文件（例如 <code>slurm-*.out</code>）即可，无需截图。</li>
+</ul>
+</li>
+</ol>
+<p><strong>评分构成</strong>：代码将由私有测试用例编译评测，综合以下两项给分：（i）MiniTorch 实现的私有单元测试通过情况；（ii）IWSLT14 评测结果。通过全部测试用例且 BLEU 达到 <strong>$20 \pm 2$</strong> 即可获满分。</p>
+<blockquote>
+<p><strong>减重技巧</strong>：打包前可以安全删除 <code>tests/data/</code> 目录下的测试数据文件，以显著减小 <code>.zip</code> 体积；同时建议剔除 <code>.venv/</code> 与 <code>__pycache__/</code>。</p>
+</blockquote>
+<h3 id="62-官方-faq-全量排错指南">6.2 官方 FAQ 全量排错指南</h3>
+<h4>Q1：<code>Aborted (core dumped)</code> —— <code>nvcc</code>、NVIDIA 驱动与 PyTorch 版本不兼容</h4>
+<p><strong>根因</strong>：运行 PyTorch（用于测试比对或训练依赖）时崩溃，通常由两类不匹配引起：（1）当前加载的 <code>nvcc</code> 版本高于节点 NVIDIA 驱动支持的最高 CUDA 版本；（2）安装的 PyTorch 轮子针对的 CUDA 版本与当前环境不一致。</p>
+<p><strong>官方四步解决方案（降级并对齐至 CUDA 12.1）</strong>：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 1. 卸载现有 PyTorch 全家桶</span>
+pip uninstall torch torchvision torchaudio -y
+
+<span class="hljs-comment"># 2. 清空模块并加载 CUDA 12.1，检查编译器与驱动版本</span>
+module purge
+module load cuda-12.1
+nvcc --version
+nvidia-smi
+
+<span class="hljs-comment"># 3. 安装对应 CUDA 12.1 的 PyTorch</span>
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+</code></pre>
+<p><strong>第 4 步：运行校验脚本确认 CUDA 可用</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PyTorch Version:&quot;</span>, torch.__version__)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;CUDA Available:&quot;</span>, torch.cuda.is_available())
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;CUDA Version:&quot;</span>, torch.version.cuda)
+</code></pre>
+<p>若 <code>torch.cuda.is_available()</code> 返回 <code>False</code>，需重新核对 <code>nvidia-smi</code> 显示的驱动支持最高 CUDA 版本并匹配相应 wheel。</p>
+<h4>Q2：<code>OSError: [Errno 122] Disk quota exceeded</code> —— PSC 主目录配额耗尽</h4>
+<p><strong>根因</strong>：PSC 的个人 <code>$HOME</code> 目录配额极小，克隆仓库、安装 Python 虚拟环境及下载数据集缓存很快就会撑爆配额。登录 PSC 时的 Resource Panel 会显示你专属的大容量 Ocean 存储路径（例如 <code>/ocean/projects/cis260009p/&lt;access-id&gt;/</code>）。</p>
+<p><strong>解决方案</strong>：将 Ocean 存储软链接到主目录下的 <code>~/workspace</code>，并将项目、虚拟环境与缓存全部迁入该目录：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">ln</span> -s /ocean/projects/cis260009p/&lt;access-id&gt;/ ~/workspace
+
+<span class="hljs-comment"># 推荐同时将 uv/pip/HuggingFace 缓存重定向到 Ocean 存储，彻底根治配额不足：</span>
+<span class="hljs-built_in">export</span> UV_CACHE_DIR=~/workspace/.cache/uv
+<span class="hljs-built_in">export</span> PIP_CACHE_DIR=~/workspace/.cache/pip
+<span class="hljs-built_in">export</span> HF_HOME=~/workspace/.cache/huggingface
+</code></pre>
+<h4>Q3：Problem 3 前向测试全过（如 <code>test_decoder_lm_student</code>），但注意力与 TransformerLayer 梯度断言失败！</h4>
+<p><strong>症状</strong>：<code>test_decoder_lm_student</code> 前向通过，但在 <code>test_multihead_attention_student</code>、<code>test_transformer_layer_1_student</code>、<code>test_transformer_layer_2_student</code> 中遭遇梯度校验失败。</p>
+<div class="intuition-box">
+<div class="box-label">深层根因定位：检查 HW2 复制过来的 minitorch/autodiff.py！</div>
+<p>官方文档指出：这类「前向全对、多分支反向全错」几乎总是因为 <code>minitorch/autodiff.py</code> 中 <code>backpropagate</code> 的梯度字典更新写法存在隐患——<strong>在用 <code>p_deriv</code> 更新 <code>deriv_dict</code> 时，需要显式地加上 <code>0.0</code></strong>。</p>
+<p><strong>为什么加 <code>0.0</code> 能救命？</strong></p>
+<p>在 Transformer 中，同一份隐藏状态 $X$ 会同时分叉流向多条路径（残差直连 + <code>q_projection</code> + <code>k_projection</code> + <code>v_projection</code>，构成密集的菱形计算图）。如果你的 <code>backpropagate</code> 写成：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 存在隐患的写法：首次写入直接绑定对象引用，或依赖原地修改</span>
+<span class="hljs-keyword">if</span> parent.unique_id <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> deriv_dict:
+    deriv_dict[parent.unique_id] = p_deriv
+<span class="hljs-keyword">else</span>:
+    deriv_dict[parent.unique_id] += p_deriv   <span class="hljs-comment"># 若 += 触发原地修改，会污染共享底层 buffer！</span>
+</code></pre>
+<p>当 <code>p_deriv</code> 是某个上游共享张量或视图时，后续分支的 <code>+=</code> 会直接污染原张量。改为显式非原地加法（初始化为 <code>0.0</code> 并使用 <code>deriv_dict[uid] = deriv_dict[uid] + p_deriv</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 安全写法：强制分配独立梯度张量，杜绝别名污染与标量/张量类型错位</span>
+deriv_dict[parent.unique_id] = deriv_dict.get(parent.unique_id, <span class="hljs-number">0.0</span>) + p_deriv
+</code></pre>
+<p>这会强制生成新张量执行累加，彻底消除多分支残差网络中的梯度串扰。</p>
+</div>
+<hr>
+<h2 id="7-工程自检-qampa">7. 工程自检 Q&amp;A</h2>
+<details class="details-box"><summary>自检 1：如果忘记在 MultiHeadAttention 中给未来位置加因果掩码 M，训练和推理分别会出现什么现象？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><strong>训练阶段（虚假完美收敛）</strong>：由于 <code>DecoderLM</code> 的训练目标是给定位置 $0 \dots t$ 预测位置 $t+1$，如果缺少因果掩码，第 $t$ 个位置的注意力头可以直接 attend 到第 $t+1$ 个位置的 token，模型只需学会「把右邻 token 恒等拷贝过来」就能让训练 loss 迅速暴跌至接近 <code>0</code>。</li>
+<li><strong>推理阶段（灾难性崩塌）</strong>：在 <code>generate</code> 自回归解码时，未来 token 根本还不存在，模型失去了「偷看右邻」的捷径，生成结果瞬间退化为无意义重复片段，验证集 BLEU 惨不忍睹（往往 $< 2$）。因此看到「训练 loss 极低但验证 BLEU 极差」时，第一检查项就是因果掩码的符号与广播维度是否正确。</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自检 2：为什么在 Pre-LN Transformer 架构的 DecoderLM 顶部必须多加一层最终 LayerNorm（ln_f），而 Post-LN 不需要？</summary><div class="details-body"><p><strong>解析</strong>：
+在 Post-LN 中，每一层输出前都经过 <code>LayerNorm</code>，因此第 $L$ 层的输出自然满足零均值、单位方差的归一化分布，可以直接送入 <code>lm_head</code>。但在 Pre-LN 中，<code>LayerNorm</code> 仅作用在进入子层（MHA / FFN）的分支上，<strong>残差主干 $H^{(L)} = H^{(0)} + \sum_\ell (\Delta_{\text{MHA}}^{(\ell)} + \Delta_{\text{FFN}}^{(\ell)})$ 从未经过归一化</strong>。随着层数 $L$ 增加，残差主干的激活方差会按 $O(L)$ 累积放大。若不经顶部 <code>ln_f</code> 重新归一化就直接乘以 <code>lm_head</code>，输出的 logits 幅度会随深度失控，触发 Softmax 饱和与训练不稳定。</p>
+</div></details>
+<details class="details-box"><summary>自检 3：为什么 HW3 将 Tensor 底层存储从 float64 切到 float32 后，仍需要 HW4 的 CUDA 融合核来进一步加速？</summary><div class="details-body"><p><strong>解析</strong>：
+HW3 虽然通过 FP32 将显存占用与访存量减半，但每个复合算子（如 <code>LayerNorm1d</code>、<code>softmax</code>、<code>logsumexp</code>）都是用多个细粒度 MiniTorch 原语（<code>mean</code>、<code>sub</code>、<code>mul</code>、<code>exp</code>、<code>sum</code>、<code>div</code>）拼装而成：</p>
+<ol>
+<li><strong>反复往返全局显存（HBM）</strong>：例如单次 <code>LayerNorm1d</code> 需要启动 6～8 个独立 CUDA Kernel，每个中间张量都要先写回 HBM 再被下一个 Kernel 读出，算术强度极低，完全卡死在 HBM 带宽墙上；</li>
+<li><strong>高昂的 Python/FFI 调度开销</strong>：每次小算子调用都要跨越 Python $\to$ <code>ctypes</code> $\to$ <code>cudaMalloc</code> / <code>cudaMemcpy</code> / <code>cudaFree</code> 链路。
+<a href="../hw4-transformer-cuda/">HW4 · Transformer 融合核</a> 与 <a href="../lec08-transformer-acc/">L08 · Transformer GPU 加速</a> 正是通过手写融合 Softmax 与融合 LayerNorm CUDA Kernel，将整条算子链压缩在单次片上寄存器 / Shared Memory 扫描内完成，从而带来数量级的端到端加速。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw2-minitorch/"><span class="pager-dir">← 上一节 (HW2)</span><span class="pager-title">HW2 · MiniTorch 框架</span></a>
+        <a class="pager-card next" href="../hw4-transformer-cuda/"><span class="pager-dir">下一节 (HW4) →</span><span class="pager-title">HW4 · Transformer 融合核</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-任务全景代码迁移与-fp32-后端变更">1. 任务全景、代码迁移与 FP32 后端变更</a></li><li class="toc-h3"><a href="#11-四大任务与评分权重">1.1 四大任务与评分权重</a></li><li class="toc-h3"><a href="#12-环境初始化与四步代码配置">1.2 环境初始化与四步代码配置</a></li><li class="toc-h3"><a href="#13-hw3-端到端系统调用栈">1.3 HW3 端到端系统调用栈</a></li><li class="toc-h2"><a href="#2-problem-1数值稳定张量函数20-分">2. Problem 1：数值稳定张量函数（20 分）</a></li><li class="toc-h3"><a href="#21-logsumexpfp32-数值溢出分析与平移推导">2.1 logsumexp：FP32 数值溢出分析与平移推导</a></li><li class="toc-h3"><a href="#22-softmaxloss交叉熵化简与形状契约">2.2 softmax_loss：交叉熵化简与形状契约</a></li><li class="toc-h2"><a href="#3-problem-2基础神经网络模块20-分">3. Problem 2：基础神经网络模块（20 分）</a></li><li class="toc-h3"><a href="#31-linear适配-backend-与高维张量展平">3.1 Linear：适配 backend 与高维张量展平</a></li><li class="toc-h3"><a href="#32-dropout反向缩放inverted-dropout与随机种子对齐">3.2 Dropout：反向缩放（Inverted Dropout）与随机种子对齐</a></li><li class="toc-h3"><a href="#33-layernorm1d特征维归一化与梯度稳定性">3.3 LayerNorm1d：特征维归一化与梯度稳定性</a></li><li class="toc-h3"><a href="#34-embedding从独热矩阵乘到工业级-gatherscatter-对比">3.4 Embedding：从独热矩阵乘到工业级 Gather/Scatter 对比</a></li><li class="toc-h2"><a href="#4-problem-3gpt-2-decoder-only-transformer-构建40-分">4. Problem 3：GPT-2 Decoder-only Transformer 构建（40 分）</a></li><li class="toc-h3"><a href="#41-multiheadattention张量变形轨迹与缩放点积推导">4.1 MultiHeadAttention：张量变形轨迹与缩放点积推导</a></li><li class="toc-h3"><a href="#42-feedforward已提供与-transformerlayerpre-ln">4.2 FeedForward（已提供）与 TransformerLayer（Pre-LN）</a></li><li class="toc-h3"><a href="#43-decoderlm完整-gpt-2-前向流水线">4.3 DecoderLM：完整 GPT-2 前向流水线</a></li><li class="toc-h3"><a href="#44-从作业级-gpt-2-到生产级-llm参数量与显存账本缩放">4.4 从作业级 GPT-2 到生产级 LLM：参数量与显存账本缩放</a></li><li class="toc-h2"><a href="#5-problem-4iwslt14-机器翻译流水线与自回归解码20-分">5. Problem 4：IWSLT14 机器翻译流水线与自回归解码（20 分）</a></li><li class="toc-h3"><a href="#51-用-decoder-only-模型做机器翻译的数据拼接范式">5.1 用 Decoder-only 模型做机器翻译的数据拼接范式</a></li><li class="toc-h3"><a href="#52-generate-函数接口契约与贪心自回归循环">5.2 generate 函数接口契约与贪心自回归循环</a></li><li class="toc-h3"><a href="#53-系统性能透视为什么无-kv-cache-的自回归生成这么慢">5.3 系统性能透视：为什么无 KV Cache 的自回归生成这么慢？</a></li><li class="toc-h3"><a href="#54-运行训练基准性能与超参调优">5.4 运行训练、基准性能与超参调优</a></li><li class="toc-h2"><a href="#6-提交规范与官方-faq-深度排错手册">6. 提交规范与官方 FAQ 深度排错手册</a></li><li class="toc-h3"><a href="#61-canvas-提交清单与打包建议">6.1 Canvas 提交清单与打包建议</a></li><li class="toc-h3"><a href="#62-官方-faq-全量排错指南">6.2 官方 FAQ 全量排错指南</a></li><li class="toc-h2"><a href="#7-工程自检-qampa">7. 工程自检 Q&amp;amp;A</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

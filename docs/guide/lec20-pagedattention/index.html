@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 20：LLM 推理服务与 PagedAttention（vLLM / ORCA） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="Continuous Batching、虚拟显存分页 KV Cache、写时复制与吞吐优化" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec20-pagedattention/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/" class="active"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L20 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 20：LLM 推理服务与 PagedAttention（vLLM / ORCA）</h1>
+        <p class="chapter-subtitle">Continuous Batching、虚拟显存分页 KV Cache、写时复制与吞吐优化</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec20-pagedattention/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 在线服务与迭代级调度</div>
+    <p>厘清离线推理与在线服务的本质分野，拆解 LLM Server 架构、重叠调度主循环，以及 ORCA 提出的 Continuous Batching 与 Selective Batching。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · KV Cache 显存墙与碎片根因</div>
+    <p>量化推演单 Token KV 显存占用与 MoE 稀疏模型 32×–48× 批大小放大效应，揭示连续预分配导致 60%–80% 显存浪费的物理根源。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · PagedAttention 与源码剖析</div>
+    <p>掌握非连续物理块表映射、引用计数驱动的写时复制（CoW）共享与整请求抢占恢复，并逐行精读 vLLM v0.1.7 的 Python 与 CUDA 核心源码。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · 现代 vLLM 四大工程支柱</div>
+    <p>深入异步调度与 Piecewise CUDA Graphs、DeepSeek V3.2 算子融合、DP/TP/EP/CP/PP 与 PD 分离混合部署（Kimi K2.5），以及混合架构动态内存池。</p>
+  </div>
+</div>
+<p>本讲改编自 vLLM 核心作者 <strong>Woosuk Kwon</strong> 的特邀课程，系统覆盖现代大语言模型推理引擎的理论基石与生产架构：前半程以 <strong>ORCA</strong>（OSDI 2022）与 <strong>PagedAttention / vLLM</strong>（SOSP 2023）为主线，解决迭代级动态批处理、KV Cache 虚拟分页显存管理、跨样本共享与抢占恢复问题，并深入 <code>vLLM v0.1.7</code> 源码；后半程切入现代生产级 vLLM 的四大性能支柱。前置注意力与架构压缩见 <a href="../lec05-llm-architecture/">Lecture 05 · 大语言模型架构</a>、<a href="../lec07-decoding/">Lecture 07 · 自回归生成与投机解码</a> 与 <a href="../lec19-flashattention/">Lecture 19 · FlashAttention 1–4</a>；后续跨请求前缀缓存与阶段解耦见 <a href="../lec21-sglang-serving/">Lecture 21 · SGLang 与 RadixAttention</a>、<a href="../lec24-disaggregated-pd/">Lecture 24 · Prefill-Decode 分离架构</a> 与 <a href="../lec29-distserve-hao-zhang/">Lecture 29 · DistServe</a>。</p>
+<hr>
+<h2 id="一llm-推理服务问题与调度引擎架构">一、LLM 推理服务问题与调度引擎架构</h2>
+<h3 id="1-离线-inference-与在线-serving-的本质差异">1. 离线 Inference 与在线 Serving 的本质差异</h3>
+<p>尽管现代大语言模型运行在 NVIDIA H100 等顶级数据中心 GPU 上，单张卡实际能承载的在线请求速率往往仅有寥寥数个 QPS；对于包含长思维链推理的查询，单次响应甚至需要数分钟。与此同时，头部在线服务的并发体量已达到极高量级（典型生产规模：<strong>2 亿 DAU</strong>、日均 <strong>25 亿条 Prompt</strong>、峰值约 <strong>30,000 reqs/s</strong>）。</p>
+<p>工程上必须严格区分<strong>离线推理</strong>（Inference）与<strong>在线服务</strong>（Serving）两类负载目标：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">离线推理（Inference）</th>
+<th style="text-align:left">在线服务（Serving）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>执行模式</strong></td>
+<td style="text-align:left">离线批量处理（Offline）</td>
+<td style="text-align:left">在线实时交互（Online）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>用户与状态</strong></td>
+<td style="text-align:left">单用户视角，无需维护跨请求会话状态</td>
+<td style="text-align:left">高并发多用户，必须维护 Session 数据与上下文</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>首要优化指标</strong></td>
+<td style="text-align:left">吞吐量（Batch Throughput）</td>
+<td style="text-align:left">延迟约束（TTFT / TPOT Latency）与吞吐联合帕累托最优</td>
+</tr>
+</tbody>
+</table></div>
+<p>真实生产流量进一步衍生出三类典型服务交互模式，直接决定了显存与计算复用的设计空间：</p>
+<ol>
+<li><strong>多用户单轮生成</strong>（Multi-user Single Round Generation）：不同用户并发发送独立请求，但不同用户的 Prompt 之间可能存在完全相同或高度重合的前缀（如系统指令、公共模板）。</li>
+<li><strong>多轮对话</strong>（Multi-round Chat）：同一用户在多轮问答间交替输入新 Prompt，服务器必须权衡——是否将用户历史 KV Cache 持续驻留在 GPU 显存中等待下一轮到达，还是卸载至 CPU 内存或在下一轮重新计算？</li>
+<li><strong>多路生成</strong>（Multi-Generation / Parallel Sampling）：单次请求对同一条 Prompt（尤其是携带长 In-Context Examples 的 Prompt）要求生成多个候选回答（Answer 1 / 2 / 3）。若朴素执行三次独立推理，不仅重复计算前缀 Prefill，还会将前缀状态冗余存储三份。</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">高效 LLM 推理服务器的五大系统目标</div>
+<ol>
+<li><strong>维护多用户会话</strong>（Maintain multi-user sessions）；</li>
+<li><strong>承载海量并发请求</strong>（Handle massive user requests at one time）；</li>
+<li><strong>支持超大参数模型与超长序列生成</strong>（Enable Large Model and Long sequence generation）；</li>
+<li><strong>联合优化吞吐与延迟</strong>（Optimizing for Throughput and Latency）；</li>
+<li><strong>协同利用 CPU/GPU 异构硬件</strong>（Utilize heterogeneous devices）。</li>
+</ol>
+</div>
+<h3 id="2-自回归生成的串行依赖与现代-llm-server-架构">2. 自回归生成的串行依赖与现代 LLM Server 架构</h3>
+<p>自回归大模型的单次生成分为两个计算特征迥异的阶段：</p>
+<ul>
+<li><strong>Prefill（预填充阶段）</strong>：一次性并行处理输入 Prompt 的全部 Token（例如 <code>&quot;A red fox&quot;</code> 通过 Embedding 与 $N$ 层 Transformer 并行前向），输出首个预测 Token（例如 <code>&quot;sits&quot;</code>）并生成初始上下文 KV 状态。</li>
+<li><strong>Decode（自回归解码阶段）</strong>：每次仅将最新生成的单个 Token 送入网络，逐一产出 <code>&quot;sits&quot;</code> → <code>&quot;on&quot;</code> → <code>&quot;a&quot;</code> …，循环执行直至触发停止条件（达到最大序列长度如 1M tokens，或生成 <code>[EOS]</code> / <code>[EOT]</code> 等终止符）。</li>
+</ul>
+<p>由于第 $t$ 步的输入严格依赖第 $t-1$ 步的采样输出，单条请求的 Decode 阶段存在不可消除的<strong>串行数据依赖</strong>（Sequential Dependency），无法在序列维度展开并行；单请求解码时 GPU 算术强度极低，必须通过<strong>跨请求批处理</strong>（Batching）把多条独立序列（如 <code>&quot;Artificial Intelligence is the future&quot;</code> 与 <code>&quot;Alan Turing is a computer&quot;</code>）合并执行，才能有效利用 GPU 的大规模并行算力。</p>
+<p>现代主流推理框架（<strong>vLLM</strong> 与 <strong>SGLang</strong> 共享高度一致的系统分层）将整个在线服务拆解为前后端解耦的流水线架构：</p>
+<pre><code class="hljs language-text">Client API (OpenAI-compatible API / Native generation API / Structured language frontend)
+        │
+        ▼
+┌───────────────────────────────── LLM Server ─────────────────────────────────┐
+│  FastAPI Server ──▶ Tokenizer ──▶ Request Queue ──▶ Scheduler               │
+│                                                         │                    │
+│                                                         ▼                    │
+│                                                   Model Worker               │
+│                                     [ Memory Pool │ KV Cache │ Attn Backend ]│
+│                                                         │                    │
+│  Client ◀───────── Streaming Response ◀────────── Detokenizer                │
+└──────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<h3 id="3-请求调度器循环与批处理范式演进">3. 请求调度器循环与批处理范式演进</h3>
+<p>调度器（Scheduler）在每次迭代中承担五项核心职责：① 接收新请求消息；② 流式返回模型输出；③ 检查停止条件；④ 重排请求并构建当前执行批次；⑤ 为运行批次与下一批次分配 KV Cache 显存。其基础逻辑可浓缩为一个五步主循环：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+    recv_reqs = recv_requests()
+    process_input_requests(recv_reqs)
+    batch = get_next_batch_to_run()
+    result = run_batch(batch)
+    process_batch_result(batch, result)
+</code></pre>
+<p>在真实生产调度器中（如 Slide 15 的 Overlap Schedule 实现），为隐藏 CPU 侧后处理与 GPU 侧前向计算之间的串行停顿，主循环采用<strong>单步滞后重叠流水线</strong>：在启动当前 <code>batch</code> 异步提交 GPU 计算的同时，CPU 立即取出上一轮 <code>result_queue.popleft()</code> 中的 <code>last_batch</code> 结果执行采样状态更新与输出流式回传（首轮通过 <code>ForwardMode.DUMMY_FIRST</code> 占位批次启动流水线，空闲时执行 <code>check_memory()</code> 自检并重置 <code>new_token_ratio</code>）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+    recv_reqs = <span class="hljs-variable language_">self</span>.recv_requests()
+    <span class="hljs-variable language_">self</span>.process_input_requests(recv_reqs)
+
+    batch = <span class="hljs-variable language_">self</span>.get_next_batch_to_run()
+    <span class="hljs-variable language_">self</span>.cur_batch = batch
+    <span class="hljs-keyword">if</span> batch:
+        result = <span class="hljs-variable language_">self</span>.run_batch(batch)
+        <span class="hljs-variable language_">self</span>.result_queue.append((batch.copy(), result))
+
+    <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.last_batch <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        <span class="hljs-comment"># 构造首步虚拟批次以启动重叠调度流水线，用于触发 sampling_info_done 事件</span>
+        tmp_batch = ScheduleBatch(
+            reqs=<span class="hljs-literal">None</span>,
+            forward_mode=ForwardMode.DUMMY_FIRST,
+            next_batch_sampling_info=<span class="hljs-variable language_">self</span>.tp_worker.cur_sampling_info,
+        )
+        <span class="hljs-variable language_">self</span>.process_batch_result(tmp_batch, <span class="hljs-literal">None</span>)
+
+    <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.last_batch:
+        <span class="hljs-comment"># 与当前 batch 的 GPU 计算并行，处理上一轮 batch 的计算结果</span>
+        tmp_batch, tmp_result = <span class="hljs-variable language_">self</span>.result_queue.popleft()
+        tmp_batch.next_batch_sampling_info = (
+            <span class="hljs-variable language_">self</span>.tp_worker.cur_sampling_info <span class="hljs-keyword">if</span> batch <span class="hljs-keyword">else</span> <span class="hljs-literal">None</span>
+        )
+        <span class="hljs-variable language_">self</span>.process_batch_result(tmp_batch, tmp_result)
+    <span class="hljs-keyword">elif</span> batch <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        <span class="hljs-comment"># 服务端空闲时执行显存自检与状态重置</span>
+        <span class="hljs-variable language_">self</span>.check_memory()
+        <span class="hljs-variable language_">self</span>.new_token_ratio = <span class="hljs-variable language_">self</span>.init_new_token_ratio
+
+    <span class="hljs-variable language_">self</span>.last_batch = batch
+</code></pre>
+<p>然而，仅有调度循环还不够——不同请求的输入 Prompt 长度与输出生成长度差异悬殊，直接引发了批处理范式的两次关键跃迁：</p>
+<ol>
+<li><strong>静态请求级批处理（Request-level Batching）的尾部气泡</strong>：以 4 条请求 $S_1\text{–}S_4$ 为例（见下图 Slide 17），$S_3$ 在 $T_5$ 即生成 <code>END</code>、$S_1$ 在 $T_6$ 结束、$S_4$ 在 $T_7$ 结束，但朴素批处理必须等到最长的 $S_2$ 在 $T_8$ 完成后才能整体释放并接入下一批请求，导致大量时间步槽位空转，且先结束的用户被迫忍受额外延迟。</li>
+<li><strong>连续批处理（Continuous Batching / Iteration-level Scheduling，ORCA, OSDI 2022）</strong>：将调度粒度从「整批请求」细化到「<strong>单次 Token 生成迭代</strong>」。一旦某条请求在当前迭代产出 <code>END</code>（例如 $S_3$ 在 $T_5$ 结束），下一迭代 $T_6$ 立刻回收其槽位并插入新请求 $S_5$ 的 Prefill；同理 $S_1$ 于 $T_6$ 结束后在 $T_7$ 接入 $S_6$，$S_4$ 于 $T_7$ 结束后在 $T_8$ 接入 $S_7$（见下图 Slide 18）。</li>
+<li><strong>选择性批处理（Selective Batching，ORCA, OSDI 2022）</strong>：连续批处理会让同一个 Batch 中同时混杂处于 Decode 阶段的请求（各输入 1 个 Token，如 $x_{14}, x_{22}$）与处于 Prefill 阶段的请求（各输入多个 Token，如 $[x_{31}, x_{32}]$、$[x_{41}, x_{42}, x_{43}]$），它们的序列长度各不相同，无法直接拼成规则三维张量送入标准注意力层。ORCA 观察到：<strong>除 Attention 外的所有算子（QKV 线性投影、Output 线性层、LayerNorm、GeLU、FFN）都是逐 Token 独立运算</strong>，因此可以将全部输入 Token 展平拼接为一个二维张量（例如 $1+1+2+3 = 7$ 个 Token，形状 <code>[7, H]</code>）统一做 Batched GEMM；仅在进入 Attention 前通过 <code>Split</code> 按请求切分，交由专用 Attention Engine（如后文的 PagedAttention）结合各自不同长度的 KV Cache 分别计算，算完再 <code>Merge</code> 回 <code>[7, H]</code> 继续批处理后续层（见下图 Slide 19）。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-17.jpg" alt="讲义 Slide 17：静态批处理必须等待批次内最长序列（S2）结束，产生严重空洞气泡" loading="lazy" /><figcaption>讲义 Slide 17：静态批处理必须等待批次内最长序列（S2）结束，产生严重空洞气泡</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-18.jpg" alt="讲义 Slide 18：ORCA 迭代级 Continuous Batching——任一请求结束即在下一迭代动态插入新请求" loading="lazy" /><figcaption>讲义 Slide 18：ORCA 迭代级 Continuous Batching——任一请求结束即在下一迭代动态插入新请求</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-19.jpg" alt="讲义 Slide 19：ORCA Selective Batching——非 Attention 算子展平批处理，Attention 阶段拆分调用专用引擎" loading="lazy" /><figcaption>讲义 Slide 19：ORCA Selective Batching——非 Attention 算子展平批处理，Attention 阶段拆分调用专用引擎</figcaption></figure>
+<hr>
+<h2 id="二kv-cache-显存墙moe-并发放大与碎片根因">二、KV Cache 显存墙、MoE 并发放大与碎片根因</h2>
+<h3 id="1-kv-cache-显存定量公式与吞吐瓶颈">1. KV Cache 显存定量公式与吞吐瓶颈</h3>
+<p>传统前馈网络或 RNN/LSTM 推理只需保存当前层输出或定长隐状态；但在自回归 Transformer 中，每生成一个新 Token，第 $\ell$ 层的自注意力都必须与所有历史 Token 的 Key 和 Value 向量交互：</p>
+<p>\[\text{Attn}(q_t, K_{1:t}, V_{1:t}) = \text{softmax}\!\left(\frac{q_t K_{1:t}^\top}{\sqrt{d_h}}\right) V_{1:t}\]</p>
+<p>若不缓存历史状态，生成第 $t$ 个 Token 时就要重算前 $t-1$ 个 Token 在所有层的 $K, V$，时间复杂度飙升至 $O(t^2)$。因此推理引擎必须将每层的历史 Key 与 Value 常驻于 GPU HBM 中，构成 <strong>KV Cache</strong>。</p>
+<div class="formula-card">
+<div class="box-label">核心方程 · 单 Token 与单请求 KV Cache 显存占用</div>
+<p>设模型有 $L$ 层 Transformer、每层 KV 注意力头数为 $n_{\text{kv}}$、单头维度为 $d_h$、每个数值元素占 $b$ 字节（FP16/BF16 取 $b=2$，FP32 取 $b=4$），因子 $2$ 对应 Key 与 Value 两份张量，则每新增 1 个 Token 消耗的 KV 显存为：</p>
+<p>\[M_{\text{KV/tok}} = 2 \cdot L \cdot n_{\text{kv}} \cdot d_h \cdot b\]</p>
+<p>当采用标准多头注意力（MHA）时，$n_{\text{kv}} \cdot d_h = d_{\text{model}}$；当采用分组查询注意力（GQA，见 <a href="../lec05-llm-architecture/">L05</a>）时，$n_{\text{kv}} < n_q$，显存按 $n_{\text{kv}}/n_q$ 比例缩减。对于总长度为 $S = S_{\text{prompt}} + S_{\text{gen}}$ 的单条请求，总 KV Cache 占用为：</p>
+<p>\[M_{\text{KV/req}}(S) = S \cdot M_{\text{KV/tok}} = 2 \cdot L \cdot n_{\text{kv}} \cdot d_h \cdot b \cdot S\]</p>
+</div>
+<details class="problem-details">
+<summary>展开核验：讲义 Slide 23 中 LLaMA3 70B（80 层、d=8192）的 2.5 MB/tok 与 20 GB/req 数值推导</summary>
+<div class="details-body">
+<p>讲义第 23 页以 <strong>LLaMA3 70B</strong> 的层数 $L = 80$ 与隐藏维度 $d_{\text{model}} = 8192$ 展示 KV Cache 的庞大体量：</p>
+<ol>
+<li><strong>按标准 MHA 全维度计算</strong>：
+<ul>
+<li>若以 <strong>FP16/BF16（$b = 2$ 字节）</strong> 存储：$M_{\text{KV/tok}} = 2 \times 80 \times 8192 \times 2 = 2{,}621{,}440\text{ bytes} = \mathbf{2.5\text{ MiB/tok}}$。</li>
+<li>若如幻灯片括号所写以 <strong>FP32（$b = 4$ 字节）</strong> 存储完整 MHA，则应为 $2 \times 80 \times 8192 \times 4 = 5.0\text{ MiB/tok}$（幻灯片中 <code>2.5 MB</code> 与 <code>FP32</code> 并列属于常见估算笔误：2.5 MiB 实际对应 <strong>FP16 下的 MHA</strong>，或单份 K/V 的 FP32 规模）。</li>
+<li>取 $M_{\text{KV/tok}} = 2.5\text{ MiB/tok}$，在上下文长度 $S = 8\text{K} = 8192$ tokens 下，<strong>单条用户请求</strong>即占用：
+\[M_{\text{KV/req}} = 2.5\text{ MiB} \times 8192 = 20{,}480\text{ MiB} = \mathbf{20\text{ GiB}}\]</li>
+</ul>
+</li>
+<li><strong>补充：真实 LLaMA 3 70B 启用 GQA 后的实际占用</strong>：生产版 Llama 3 70B 采用 $n_q = 64, n_{\text{kv}} = 8, d_h = 128$（即 $8\times$ GQA 压缩），在 BF16（$b=2$）下：
+\[M_{\text{KV/tok}}^{\text{GQA}} = 2 \times 80 \times 8 \times 128 \times 2 = 327{,}680\text{ bytes} = 320\text{ KiB/tok}\]
+此时 8K 上下文单请求占 $2.5\text{ GiB}$——但若上下文扩展至 128K，单请求仍高达 <strong>40 GiB</strong>，KV Cache 依然是决定并发上限的绝对瓶颈。</li>
+</ol>
+</div>
+</details>
+<p>在单卡推理中，显存的绝大部分被静态模型权重占据，<strong>剩余可用于 KV Cache 的显存容量直接框死了最大并发批大小，进而线性决定了系统吞吐上限</strong>。以 2023 年典型配置 <strong>13B LLM 部署在 NVIDIA A100-40GB</strong> 为例（见下图 Slide 25）：</p>
+<ul>
+<li><strong>模型参数（FP16）</strong>：占 <strong>26 GB</strong>（65%）；</li>
+<li><strong>KV Cache 可用空间</strong>：占 <strong>12 GB</strong>（30%）；</li>
+<li><strong>激活与临时开销（Others）</strong>：约 <strong>2 GB</strong>（5%）。</li>
+</ul>
+<p>当 KV Cache 显存管理低效（高碎片）时，12 GB 空间仅能容纳 <strong>Batch Size = 8</strong> 条请求，系统吞吐被锁死在 <strong>0.8 reqs/s</strong>；一旦消除 KV Cache 浪费，同等 12 GB 显存可同时承载 <strong>Batch Size = 40</strong> 条请求，吞吐直接跃升至 <strong>3.2 reqs/s</strong>（<strong>4×</strong> 提升）。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-25.jpg" alt="讲义 Slide 25：A100-40GB 部署 13B LLM 的显存分配与 KV 管理效率对并发批大小和吞吐的杠杆效应" loading="lazy" /><figcaption>讲义 Slide 25：A100-40GB 部署 13B LLM 的显存分配与 KV 管理效率对并发批大小和吞吐的杠杆效应</figcaption></figure>
+<h3 id="2-稀疏-moe-架构对-kv-cache-需求的极端放大">2. 稀疏 MoE 架构对 KV Cache 需求的极端放大</h3>
+<p>进入 2025–2026 年的超大规模稀疏混合专家（MoE，详见 <a href="../lec14-moe/">Lecture 14 · 混合专家模型系统</a>）时代，KV Cache 的容量矛盾进一步激化：</p>
+<ul>
+<li><strong>DeepSeek V3</strong>：总专家数 $E = 256$，每 Token 激活 top-$k = 8$ 个专家，稀疏度达 <strong>$E / k = 32\times$</strong>；</li>
+<li><strong>Kimi K2</strong>：总专家数 $E = 384$，每 Token 激活 top-$k = 8$ 个专家，稀疏度高达 <strong>$E / k = 48\times$</strong>。</li>
+</ul>
+<p>这意味着在负载均衡的理想情况下，一个大小为 $B$ 的 Decode 批次进入 MoE FFN 层后，<strong>每个专家实际仅分摊到 $B_{\text{expert}} = \frac{k}{E} B$ 个 Token</strong>（仅占全批次的 $1/32$ 到 $1/48$）。为了使单个专家的线性层矩阵乘达到硬件算术强度临界点 $I^*$（从而打满 GPU Tensor Core 算力），MoE 模型所需的全局并发批大小必须比同等活跃参数量的稠密模型放大 <strong>$E/k = 32\times\text{–}48\times$</strong>：</p>
+<p>\[B_{\text{MoE}}^* \approx \frac{E}{k} \cdot B_{\text{dense}}^* \implies M_{\text{KV, total}}^{\text{MoE}} = B_{\text{MoE}}^* \cdot S \cdot M_{\text{KV/tok}} \propto \frac{E}{k}\]</p>
+<p>批大小放大数十倍，直接导致并发驻留的 KV Cache 空间需求成比例暴涨——这使得高效 KV Cache 显存管理从「重要优化」升级为 MoE 在线服务能否跑通高吞吐工作区的先决条件。</p>
+<h3 id="3-连续预分配的三重显存浪费">3. 连续预分配的三重显存浪费</h3>
+<p>为什么在 PagedAttention 出现之前，已有推理系统（包括引入 Continuous Batching 的 ORCA）依然存在严重的显存浪费？根本原因在于它们沿用了传统深度学习静态张量习惯：<strong>为每条请求预先分配一块连续的显存空间，大小等于该请求可能达到的最大序列长度（<code>max_seq_len</code>）</strong>。</p>
+<p>这种连续预分配（Pre-allocated Contiguous KV）在自回归变长生成下必然导致两类结构性碎片：</p>
+<ol>
+<li><strong>内部碎片</strong>（Internal Fragmentation）：
+<ul>
+<li><strong>未知输出长度的过度预留</strong>（Over-reservation）：例如请求 A 的 Prompt 仅 3 个 Token（<code>&quot;Artificial Intelligence is&quot;</code>），系统却不得不按其 <code>max_length</code>（如 2048）预留一整段连续 <code>&lt;resv&gt;</code> 槽位；即便请求最终只生成了 50 个 Token 就输出 <code>[EOS]</code>，剩余近 2000 个槽位在整个请求生命周期内都被白白锁定，其他请求无法使用。</li>
+<li><strong>已预留但尚未生成的未来槽位</strong>（Reserved slots）：即便假设拥有「先知（Oracle）」能精准预知每条请求最终恰好生成 500 个 Token，在刚生成第 10 个 Token 的时刻，后面 490 个连续槽位也必须提前锁死，平均一半生命周期内处于闲置状态。</li>
+</ul>
+</li>
+<li><strong>外部碎片</strong>（External Fragmentation）：不同请求配置的最大长度各不相同，请求不断到达与完成释放后，连续地址空间被切得支离破碎，产生大量小于新请求所需连续长度的零散空洞，导致总体空闲显存充足却无法分配。</li>
+</ol>
+<p>Slide 28 的实测剖析数据定量揭示了这一浪费的惊人程度（见下图）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">连续分配基线方案</th>
+<th style="text-align:left">策略含义</th>
+<th style="text-align:center">有效 KV 状态占比</th>
+<th style="text-align:center">内部碎片占比</th>
+<th style="text-align:center">外部碎片及其他占比</th>
+<th style="text-align:center">总浪费率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Orca (Max)</strong></td>
+<td style="text-align:left">按模型全局最大长度（如 2048）预分配连续空间</td>
+<td style="text-align:center"><strong>20.4%</strong></td>
+<td style="text-align:center">70.6%</td>
+<td style="text-align:center">8.9%</td>
+<td style="text-align:center"><strong>79.6%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Orca (Pow2)</strong></td>
+<td style="text-align:left">按大于等于真实长度的最小 2 的幂次预分配</td>
+<td style="text-align:center"><strong>26.8%</strong></td>
+<td style="text-align:center">31.5%</td>
+<td style="text-align:center">41.6%</td>
+<td style="text-align:center"><strong>73.2%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Orca (Oracle)</strong></td>
+<td style="text-align:left">理想化先知：精确预知输出长度并提前连续分配</td>
+<td style="text-align:center"><strong>38.2%</strong></td>
+<td style="text-align:center">25.2%</td>
+<td style="text-align:center">36.6%</td>
+<td style="text-align:center"><strong>61.8%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-28.jpg" alt="讲义 Slide 28：传统连续分配方案下 KV Cache 显存利用率实测——仅有 20%–40% 用于存储真实 Token 状态" loading="lazy" /><figcaption>讲义 Slide 28：传统连续分配方案下 KV Cache 显存利用率实测——仅有 20%–40% 用于存储真实 Token 状态</figcaption></figure>
+<div class="takeaway">
+<p><strong>核心诊断</strong>：在传统连续 KV 显存管理下，哪怕具备无法在现实中实现的「输出长度先知（Oracle）」，也仅有 <strong>38.2%</strong> 的 KV 显存用于存放真实 Token 状态；实际工程方案（Max / Pow2）的真实利用率更是低至 <strong>20.4%–26.8%</strong>。消除碎片的关键在于彻底打破「逻辑连续的序列必须存储在物理连续的显存」这一假设。</p>
+</div>
+<hr>
+<h2 id="三pagedattentionkv-cache-分页虚拟化共享与抢占">三、PagedAttention：KV Cache 分页虚拟化、共享与抢占</h2>
+<p>受操作系统<strong>虚拟内存分页</strong>（OS Virtual Memory Paging）启发，Kwon et al.（SOSP 2023）提出 <strong>PagedAttention</strong>：在 GPU 应用层对注意力机制的 KV Cache 实施显存分页与虚拟化管理。</p>
+<h3 id="1-kv-block-抽象块表映射与按需分配流程">1. KV Block 抽象、块表映射与按需分配流程</h3>
+<p>PagedAttention 的核心数据结构极其简洁：</p>
+<ul>
+<li><strong>KV Block（KV 块）</strong>：将物理 KV 显存池预先划分为等大的固定尺寸内存块，每个块按从左到右的顺序存储连续 $B$ 个 Token 的 Key 和 Value 向量（$B$ 称为 <strong>Block Size</strong>，vLLM 默认 $B = 16$；下述演示图例取 $B = 4$）。</li>
+<li><strong>逻辑块与物理块分离</strong>：每条请求看到的是一组连续编号的<strong>逻辑 KV 块</strong>（Logical KV Blocks：block 0, block 1, …），而真实数据存放在显存池中任意位置的<strong>物理 KV 块</strong>（Physical KV Blocks）内，物理地址无需相邻。</li>
+<li><strong>块表（Block Table）</strong>：每个请求维护一张单级块表，记录「逻辑块号 → 物理块号（<code>Physical block number</code>）」的映射关系以及该块当前已填充槽位数（<code># Filled</code>）。</li>
+</ul>
+<p>沿讲义 Slides 31 &amp; 34–38 的经典示例（Block Size $B = 4$），逐拍追踪请求 A 的完整生命周期：</p>
+<pre><code class="hljs language-text">Step 0 — Prefill 输入 Prompt: &quot;Alan Turing is a computer scientist&quot; (6 tokens)
+  逻辑块视图:
+    Logical block 0: [Alan | Turing | is | a]           ──► Block Table[0] = (Phys 7, Filled=4)
+    Logical block 1: [computer | scientist | _ | _]     ──► Block Table[1] = (Phys 1, Filled=2)
+  ★ 此时仅分配 2 个物理块（Phys 7 与 Phys 1），不预留任何未来块！
+
+Step 1 — Decode 生成 &quot;and&quot; (第 7 个 token)
+  逻辑块 1 尚余 2 个空槽，直接原地写入 Phys 1 的第 3 个槽位:
+    Logical block 1: [computer | scientist | and | _]   ──► Block Table[1] = (Phys 1, Filled=3)
+
+Step 2 — Decode 生成 &quot;mathematician&quot; (第 8 个 token)
+  写入 Phys 1 最后一个槽位，逻辑块 1 填满:
+    Logical block 1: [computer | scientist | and | mathematician]
+                                                        ──► Block Table[1] = (Phys 1, Filled=4)
+
+Step 3 — Decode 生成 &quot;renowned&quot; (第 9 个 token)
+  逻辑块 1 已满，按需从空闲链表分配一个新物理块（例如 Phys 5）并追加块表项:
+    Logical block 2: [renowned | _ | _ | _]             ──► Block Table[2] = (Phys 5, Filled=1)
+</code></pre>
+<h3 id="2-碎片率定量推导与交互显存预算模拟">2. 碎片率定量推导与交互显存预算模拟</h3>
+<p>由于所有物理块尺寸严格一致且无需物理连续，PagedAttention 的显存浪费呈现出近乎最优的数学界：</p>
+<div class="formula-card">
+<div class="box-label">核心推导 · PagedAttention 碎片上界与有效容量倍率</div>
+<ol>
+<li><strong>外部碎片严格为零</strong>：任意物理块均可满足任意序列的新增块请求，分配粒度恒为 1 个 Block，彻底消除外部空洞。</li>
+<li><strong>内部碎片仅发生在每条序列的最后一个块</strong>：设序列最终长度为 $L$，块大小为 $B$，则该序列分配的物理块数为 $N_{\text{blk}} = \lceil L / B \rceil$，末块浪费槽位数为：
+\[W_{\text{int}}(L) = B \cdot \left\lceil \frac{L}{B} \right\rceil - L \in \{0, 1, \dots, B - 1\}\]</li>
+<li><strong>期望碎片率</strong>：当请求长度在模 $B$ 意义下近似均匀分布时，每条序列平均浪费 $\mathbb{E}[W_{\text{int}}] = \frac{B-1}{2} \approx \frac{B}{2}$ 个 Token 槽位。对于平均序列长度 $\bar{L}$，系统级显存浪费率仅为：
+\[\eta_{\text{waste}} \approx \frac{B / 2}{\bar{L}}\]
+代入讲义 Slide 39 典型规模（$\bar{L} \approx 1000$ tokens、$B \approx 10\text{–}16$ tokens），内部碎片率仅约 <strong>$0.5\%\text{–}0.8\%$</strong>（实际利用率超过 <strong>96%–99%</strong>），相对传统连续预分配的 20%–40% 利用率实现 <strong>2.5×–5×</strong> 的有效 KV 容量提升。</li>
+</ol>
+</div>
+<div class="interactive-widget"><div data-widget="llmsys-kv-paged"></div></div>
+<p><strong>动手观察建议（操作上方模拟器）</strong>：</p>
+<ul>
+<li><strong>实验 1（碎片率与序列长度的关系）</strong>：保持可用 KV 显存 <code>32 GB</code>、KV Heads <code>8</code>（对应 Llama-3-8B 32 层 GQA 结构），将平均序列长度从 <code>512</code> 逐步拉升到 <code>16384</code>。观察顶部徽章中的内部碎片率如何遵循 $\frac{B/2}{\bar{L}} = \frac{8}{\bar{L}}$ 从 <code>1.56%</code> 骤降至 <code>0.05%</code>，同时单请求 KV 从 <code>64.0 MB</code> 增至 <code>2048.0 MB</code>，最大并发请求数相应从 <code>512</code> 压缩至 <code>16</code>。</li>
+<li><strong>实验 2（MHA vs. GQA 的并发杠杆）</strong>：固定序列长度 <code>4096</code>、KV 显存 <code>32 GB</code>，将 <code>GQA KV Heads</code> 从 <code>32</code>（标准 MHA）拨回 <code>8</code>（4:1 GQA）乃至 <code>4</code>（8:1 GQA）。观察每 Token KV 开销与每 16-token Block 体积如何按比例缩减 4×–8×，从而将最大并发批大小从 <code>16</code> 直接解放到 <code>64</code> 甚至 <code>128</code>，直观感受架构级压缩（<a href="../lec05-llm-architecture/">L05</a>）与系统级分页（本讲）的乘性协同。</li>
+</ul>
+<h3 id="3-基于虚拟化块表的注意力计算与内核开销">3. 基于虚拟化块表的注意力计算与内核开销</h3>
+<p>在解码步计算自注意力时，PagedAttention 核函数执行两步操作：① 根据当前请求的 <code>block_table</code> 定位各个非连续物理块；② 将每个物理块读入寄存器/SRAM 后<strong>即时执行点积与加权求和</strong>（on the fly），避免先在 HBM 中把分散的 KV 块拷贝拼接成一块巨大的连续张量（即 <strong>avoid materializing gathered keys and values</strong>）。</p>
+<p>讲义 Slide 33 给出了标准连续注意力与分页注意力的语义对照伪代码（注意生产 CUDA 内核不会显式执行 <code>key_cache[block_table]</code> 物化拷贝，且可与 <a href="../lec19-flashattention/">FlashAttention</a> 的 Online Softmax 分块归约无缝结合）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 1. 标准连续 KV Cache 注意力（依赖静态预分配 max_kv_len）</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">normal_attn</span>(<span class="hljs-params">
+    query: torch.Tensor,        <span class="hljs-comment"># [batch, 1, head_size]</span>
+    key_cache: torch.Tensor,    <span class="hljs-comment"># [batch, max_kv_len, head_size]</span>
+    value_cache: torch.Tensor,  <span class="hljs-comment"># [batch, max_kv_len, head_size]</span>
+    kv_len: <span class="hljs-built_in">int</span>,
+</span>) -&gt; torch.Tensor:              <span class="hljs-comment"># [batch, 1, head_size]</span>
+    key = key_cache[:, :kv_len]
+    value = value_cache[:, :kv_len]
+    scores = torch.einsum(<span class="hljs-string">&quot;bqd,bkd-&gt;bqk&quot;</span>, query, key)
+    scores = scores.softmax(dim=-<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> scores @ value
+
+
+<span class="hljs-comment"># 2. PagedAttention 语义伪代码（通过 block_table 索引全局非连续物理块池）</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">paged_attn</span>(<span class="hljs-params">
+    query: torch.Tensor,        <span class="hljs-comment"># [batch, 1, head_size]</span>
+    key_cache: torch.Tensor,    <span class="hljs-comment"># [total_num_blocks, block_size, head_size]</span>
+    value_cache: torch.Tensor,  <span class="hljs-comment"># [total_num_blocks, block_size, head_size]</span>
+    kv_len: <span class="hljs-built_in">int</span>,
+    block_table: torch.Tensor,  <span class="hljs-comment"># [batch, num_blocks]</span>
+</span>) -&gt; torch.Tensor:              <span class="hljs-comment"># [batch, 1, head_size]</span>
+    batch, _, head_size = query.shape
+    key = key_cache[block_table]              <span class="hljs-comment"># [batch, num_blocks, block_size, head_size]</span>
+    key = key.view(batch, -<span class="hljs-number">1</span>, head_size)[:, :kv_len]
+    value = value_cache[block_table]          <span class="hljs-comment"># [batch, num_blocks, block_size, head_size]</span>
+    value = value.view(batch, -<span class="hljs-number">1</span>, head_size)[:, :kv_len]
+    scores = torch.einsum(<span class="hljs-string">&quot;bqd,bkd-&gt;bqk&quot;</span>, query, key)
+    scores = scores.softmax(dim=-<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> scores @ value
+</code></pre>
+<p><strong>间接寻址的代价与收益</strong>：由于核函数需要通过 <code>block_table</code> 做一次表查找（memory indirection），单次 PagedAttention CUDA 内核延迟相比连续 KV 核函数会增加约 <strong>5%–10%</strong>。但这一微小算子开销换来了 <strong>2.5×–5×</strong> 的并发批大小提升，从端到端系统吞吐角度看收益呈压倒性正值。</p>
+<h3 id="4-基于引用计数与写时复制copy-on-write的跨序列-kv-共享">4. 基于引用计数与写时复制（Copy-on-Write）的跨序列 KV 共享</h3>
+<p>虚拟分页带来的第二项重大红利是<strong>零拷贝块共享</strong>（KV Block Sharing）：不同序列只要逻辑块表指向同一个物理块编号，即可天然共享底层 KV 数据；每个物理块维护一个引用计数 <code>ref_count</code>，当某个序列试图修改共享块时，再按需触发<strong>写时复制</strong>（Copy-on-Write, CoW）。</p>
+<h4>（1）并行采样（Parallel Sampling）</h4>
+<p>设用户提交一条长 Prompt（例如 <code>&quot;The future of cloud computing is likely to be characterized by several key trends&quot;</code>）并要求同时采样 $K$ 条候选输出（Sample A / B / …）：</p>
+<ol>
+<li><strong>Prompt Prefill 阶段</strong>：所有 $K$ 条样本的逻辑块表均指向同一组 Prompt 物理块（例如 <code>&quot;The future of cloud&quot;</code>、<code>&quot;comput-ing is likely to&quot;</code>、<code>&quot;be charac-terized by several&quot;</code>、<code>&quot;key trends&quot;</code>），各物理块 <code>ref_count = K</code>，<strong>前缀 KV 仅存一份</strong>。</li>
+<li><strong>Decode 分叉触发 CoW</strong>：假设最后一个 Prompt 块 <code>[&quot;key&quot;, &quot;trends&quot;, _, _]</code> 尚未填满（<code>ref_count = 2</code>）。当 Sample A 生成 <code>&quot;that&quot;</code> 时，检测到末块 <code>ref_count &gt; 1</code>，于是分配一个新物理块、将原末块中的 <code>&quot;key trends&quot;</code> 拷贝过去并追加 <code>&quot;that&quot;</code>，同时将原块 <code>ref_count</code> 减为 1；随后 Sample B 生成 <code>&quot;each&quot;</code> 时，原块 <code>ref_count</code> 已降为 1，直接原地写入即可，无需再次拷贝！结果：<strong>除最后一个未满的 Prompt 块外，其余全部 Prompt 物理块在所有样本间永久共享</strong>。</li>
+</ol>
+<h4>（2）束搜索（Beam Search）</h4>
+<p>在 Beam Search（详见 <a href="../lec07-decoding/">Lecture 07</a>）中，候选路径在每一步动态派生（fork）与剪枝淘汰（kill），共享关系形如一棵动态演化的<strong>进程树</strong>（Process Tree）。例如对 Prompt <code>&quot;Alan Turing is a&quot;</code> 展开 3 条束（Beam 0 / 1 / 2）：</p>
+<ul>
+<li>早期块同时被 3 条束共享（<code>ref_count = 3</code>）；</li>
+<li>中期分支（如 <code>&quot;famous&quot;</code> → <code>&quot;British&quot;</code>）可能被 2 条存活束共享（<code>ref_count = 2</code>）；</li>
+<li>一旦某分支在 Top-$k$ 排序中被淘汰，仅需遍历其块表递减 <code>ref_count</code>，归零的物理块立刻回收到空闲池，存活分支不受任何影响——完全不需要像传统实现那样每步在 HBM 中搬移整段历史 KV 张量！</li>
+</ul>
+<h4>（3）共享节省率定量分析与实测数据</h4>
+<div class="formula-card">
+<div class="box-label">块共享显存节省率解析式（Parallel Sampling）</div>
+<p>设单条请求的 Prompt 长度为 $L_p$、每条样本平均输出长度为 $L_o$、并行采样数为 $K$（忽略末块常数项 $O(B)$）：</p>
+<ul>
+<li><strong>无共享</strong>所需总块数近似为 $K(L_p + L_o)/B$；</li>
+<li><strong>共享 Prompt</strong> 所需总块数近似为 $(L_p + K L_o)/B$；</li>
+<li>因此显存节省比例为：
+\[\text{Memory Saving} = \frac{\text{\#blocks saved}}{\text{\#total blocks without sharing}} \approx \frac{(K - 1) L_p}{K (L_p + L_o)} = \left(1 - \frac{1}{K}\right)\frac{L_p}{L_p + L_o}\]</li>
+</ul>
+<p>而在 Beam Search 中，不仅 Prompt 被共享，<strong>解码过程中存活束共享的公共生成前缀也会叠加复用</strong>，因此节省率远高于同等宽度下的 Parallel Sampling。</p>
+</div>
+<p>下表汇总 Slide 45 在 <strong>OPT-13B + 1×A100-40GB + ShareGPT 数据集</strong>上的实测显存节省比例（见下图）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">并行度 / 束宽（$K$）</th>
+<th style="text-align:center">Parallel Decoding 显存节省率</th>
+<th style="text-align:center">Beam Search 显存节省率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$K = 2$</strong></td>
+<td style="text-align:center"><strong>16.2%</strong></td>
+<td style="text-align:center"><strong>44.3%</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$K = 4$</strong></td>
+<td style="text-align:center"><strong>25.7%</strong></td>
+<td style="text-align:center"><strong>61.0%</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$K = 6$</strong></td>
+<td style="text-align:center"><strong>30.5%</strong></td>
+<td style="text-align:center"><strong>66.3%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-45.jpg" alt="讲义 Slide 45：OPT-13B 在 ShareGPT 上的块共享显存节省实测——Parallel Sampling 最高省 30.5%，Beam Search 最高省 66.3%" loading="lazy" /><figcaption>讲义 Slide 45：OPT-13B 在 ShareGPT 上的块共享显存节省实测——Parallel Sampling 最高省 30.5%，Beam Search 最高省 66.3%</figcaption></figure>
+<h3 id="5-显存耗尽与请求级抢占恢复preemption-amp-recovery">5. 显存耗尽与请求级抢占恢复（Preemption &amp; Recovery）</h3>
+<p>由于不再按最大长度预分配，当多条并发请求同时变长、物理块池全部占满时（例如 Request A 与 Request B 占满所有物理块，下一步 Request B 生成 <code>&quot;be&quot;</code> 需要分配新块时无可用块），调度器必须触发<strong>抢占</strong>（Preemption）：临时释放部分请求的 KV Cache，确保剩余请求顺利完成并释放显存，随后再恢复被抢占的请求。</p>
+<h4>两个核心设计原则</h4>
+<ol>
+<li><strong>整请求全有或全无（All-or-Nothing Request-level Preemption）</strong>：自回归解码每一步都需要读取该请求的<strong>全部历史 Token</strong>，因此不能像操作系统那样只换出部分冷页面——一旦决定抢占某请求，必须将其所有物理块整体释放或换出。</li>
+<li><strong>先来先服务防饥饿（FCFS Policy）</strong>：按到达时间排序，优先抢占<strong>最晚到达</strong>（最新加入运行队列）的请求，确保早到请求优先完成。</li>
+</ol>
+<h4>两种恢复机制：Swapping vs. Recomputation</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">恢复策略</th>
+<th style="text-align:left">工作机制</th>
+<th style="text-align:left">关键性能特征</th>
+<th style="text-align:left">适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Option 1：Swapping（换出至 CPU）</strong></td>
+<td style="text-align:left">将被抢占请求的物理 KV 块通过 PCIe 拷贝至主机 CPU 内存，待 GPU 有空闲块后再换回</td>
+<td style="text-align:left"><strong>强依赖 Block Size</strong>：块越小，零碎小包 PCIe 传输启动开销越高、有效带宽越低；总开销 = Swap out + Swap in</td>
+<td style="text-align:left">多序列共享复杂状态（如 Beam Search，重算多条分叉路径成本高）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Option 2：Recomputation（丢弃并重算）</strong></td>
+<td style="text-align:left">直接丢弃被抢占请求的 KV 块，将其已生成文本拼接回原 Prompt 重新排队，恢复时作为一次 Prefill 并行重算全部 KV</td>
+<td style="text-align:left"><strong>对 Block Size 不敏感且出人意料地快</strong>：Prefill 阶段所有历史 Token 可在 GPU Tensor Core 上并行计算（计算受限），延迟近乎恒定</td>
+<td style="text-align:left">单序列请求（vLLM 默认主力策略：<strong>FCFS + Recomputation</strong>）</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-49.jpg" alt="讲义 Slide 49：256 个 Token 的 Swap（换入+换出）与 Recomputation 延迟随 Block Size 的变化曲线" loading="lazy" /><figcaption>讲义 Slide 49：256 个 Token 的 Swap（换入+换出）与 Recomputation 延迟随 Block Size 的变化曲线</figcaption></figure>
+<details class="problem-details">
+<summary>展开推导：为什么 Slide 49 曲线中 Swapping 与 Recomputation 恰好在 Block Size ≈ 16 处交叉？</summary>
+<div class="details-body">
+<p>对总长度 $S = 256$ tokens 的请求建立两类恢复延迟的一阶物理模型：</p>
+<ol>
+<li><strong>Swapping 往返延迟（PCIe 带宽 + 单次传输固定延迟）</strong>：
+设单 Token KV 字节数为 $m = M_{\text{KV/tok}}$，块大小为 $B$，则共需发起 $N_{\text{blk}} = S / B$ 次独立块拷贝（往返合计 $2 S / B$ 次）。设 PCIe 有效持续带宽为 $\text{BW}_{\text{PCIe}}$，每次小块异步拷贝的固定驱动/启动开销为 $\alpha$，则：
+\[T_{\text{swap}}(B) \approx 2 \left( \frac{S \cdot m}{\text{BW}_{\text{PCIe}}} + \frac{S}{B} \cdot \alpha \right)\]
+<ul>
+<li>当 $B = 1, 2, 4$ 时，第二项 $\frac{2S\alpha}{B}$ 主导延迟（Slide 49 中 $B=1$ 时 Swap in+out 高达 <strong>~138 ms</strong>，$B=2$ 为 ~90 ms，$B=4$ 为 ~61 ms）；</li>
+<li>当 $B \ge 32$ 时，固定启动开销被充分摊薄，曲线趋近 PCIe 持续带宽下限（Swap out ~16 ms + Swap in ~17 ms ≈ <strong>33–35 ms</strong>）。</li>
+</ul>
+</li>
+<li><strong>Recomputation 延迟（Prefill 并行矩阵乘）</strong>：
+设模型每 Token 一次前向计算的 FLOPs 约为 $2\Phi$（$\Phi$ 为参数量），GPU 有效算力为 $P_{\text{eff}}$，则将 256 个历史 Token 并行重算一次的延迟几乎与 $B$ 无关：
+\[T_{\text{recomp}} \approx \frac{2 \Phi \cdot S}{P_{\text{eff}}}\]
+在 A100 跑 OPT-13B（$\Phi = 1.3\times 10^{10}$）下，$T_{\text{recomp}}$ 稳定在 <strong>~38–40 ms</strong> 水平线。</li>
+<li><strong>交叉点决策</strong>：两条曲线恰好在 <strong>$B = 16$</strong>（也正是 vLLM 默认 Block Size）附近相交（约 <strong>40 ms</strong>）。因此当 $B \le 16$ 时，Recomputation 既省去 CPU 内存占用与 PCIe 竞争，又比 Swapping 更快；当 $B \ge 32$ 且 PCIe 充裕时，Swapping 略具优势但需要额外维护主机端换出空间。</li>
+</ol>
+</div>
+</details>
+<h3 id="6-pagedattention-与操作系统虚拟内存的精确对比">6. PagedAttention 与操作系统虚拟内存的精确对比</h3>
+<p>尽管 PagedAttention 借鉴了 OS 分页思想，但 GPU 推理工作负载的确定性与可重计算性使其系统设计比通用 OS 更轻巧：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">操作系统虚拟内存（OS Virtual Memory）</th>
+<th style="text-align:left">PagedAttention（GPU KV Cache）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>分页目的</strong></td>
+<td style="text-align:left">固定大小 Page 映射物理页框，消除外部碎片</td>
+<td style="text-align:left">固定大小 KV Block 映射物理块，消除外部碎片并压低内部碎片</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>共享机制</strong></td>
+<td style="text-align:left">跨进程共享只读代码/数据页 + Copy-on-Write</td>
+<td style="text-align:left">跨样本/跨束共享 KV 块 + 引用计数与 Copy-on-Write</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>页表层级</strong></td>
+<td style="text-align:left">多级页表（如 x86-64 四级页表）+ 硬件 TLB 缓存</td>
+<td style="text-align:left"><strong>单级块表</strong>（Single-level Block Table）：块表相比实际 KV 向量微不足道</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>缺页/抢占恢复</strong></td>
+<td style="text-align:left">按单个冷页换出至磁盘 Swap 分区（无法凭空重算进程状态）</td>
+<td style="text-align:left"><strong>整请求级抢占</strong> + 支持<strong>无状态重计算恢复</strong>（Recomputation）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="7-端到端吞吐基准结果sosp-2023">7. 端到端吞吐基准结果（SOSP 2023）</h3>
+<p>在 <strong>OPT-13B + 1×A100-40GB</strong> 上对比 FasterTransformer（FT）、三种内存管理变体的 ORCA（Max / Pow2 / Oracle）与 vLLM，实验结果直观印证了「消除碎片 + 块共享 → 批大小倍增 → 吞吐跃升」的完整因果链：</p>
+<h4>（1）Greedy Decoding（ShareGPT 轨迹，Slide 51）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">系统</th>
+<th style="text-align:center">平均并发批大小（# Batched Requests）</th>
+<th style="text-align:center">端到端吞吐（req/s）</th>
+<th style="text-align:center">相对 Orca (Pow2) 加速比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FasterTransformer (FT)</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">0.2</td>
+<td style="text-align:center">0.25×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Orca (Max)</strong></td>
+<td style="text-align:center">7.00</td>
+<td style="text-align:center">0.5</td>
+<td style="text-align:center">0.63×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Orca (Pow2)</strong></td>
+<td style="text-align:center">9.81</td>
+<td style="text-align:center">0.8</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Orca (Oracle)</strong></td>
+<td style="text-align:center">13.62</td>
+<td style="text-align:center">1.1</td>
+<td style="text-align:center">1.38×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>vLLM (PagedAttention)</strong></td>
+<td style="text-align:center"><strong>30.42</strong></td>
+<td style="text-align:center"><strong>1.9</strong></td>
+<td style="text-align:center"><strong>2.4×</strong>（相对 FT 达 <strong>9.5×</strong>）</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-51.jpg" alt="讲义 Slide 51：OPT-13B 在 ShareGPT 轨迹上的贪心解码吞吐与平均并发批大小对比" loading="lazy" /><figcaption>讲义 Slide 51：OPT-13B 在 ShareGPT 轨迹上的贪心解码吞吐与平均并发批大小对比</figcaption></figure>
+<h4>（2）Beam Search（Alpaca 轨迹，Slide 52）</h4>
+<p>随着束宽增大，跨束共享的显存红利持续放大，vLLM 相对 Orca (Pow2) 的加速比从 <strong>1.8×</strong> 一路攀升至 <strong>3.5×</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">解码设置</th>
+<th style="text-align:center">Orca (Max)</th>
+<th style="text-align:center">Orca (Pow2)</th>
+<th style="text-align:center">Orca (Oracle)</th>
+<th style="text-align:center"><strong>vLLM</strong></th>
+<th style="text-align:center"><strong>vLLM vs. Orca (Pow2)</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>No beam search</strong></td>
+<td style="text-align:center">4.0 req/s</td>
+<td style="text-align:center">16.0 req/s</td>
+<td style="text-align:center">21.0 req/s</td>
+<td style="text-align:center"><strong>28.0 req/s</strong></td>
+<td style="text-align:center"><strong>1.8×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Beam width = 2</strong></td>
+<td style="text-align:center">1.2 req/s</td>
+<td style="text-align:center">7.0 req/s</td>
+<td style="text-align:center">9.0 req/s</td>
+<td style="text-align:center"><strong>17.0 req/s</strong></td>
+<td style="text-align:center"><strong>2.4×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Beam width = 4</strong></td>
+<td style="text-align:center">0.2 req/s</td>
+<td style="text-align:center">3.0 req/s</td>
+<td style="text-align:center">5.0 req/s</td>
+<td style="text-align:center"><strong>9.5 req/s</strong></td>
+<td style="text-align:center"><strong>3.2×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Beam width = 6</strong></td>
+<td style="text-align:center">0.2 req/s</td>
+<td style="text-align:center">2.0 req/s</td>
+<td style="text-align:center">3.0 req/s</td>
+<td style="text-align:center"><strong>7.0 req/s</strong></td>
+<td style="text-align:center"><strong>3.5×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-52.jpg" alt="讲义 Slide 52：OPT-13B 在 Alpaca 轨迹上不同束宽的吞吐对比——束宽越大，块共享带来的加速比越显著" loading="lazy" /><figcaption>讲义 Slide 52：OPT-13B 在 Alpaca 轨迹上不同束宽的吞吐对比——束宽越大，块共享带来的加速比越显著</figcaption></figure>
+<hr>
+<h2 id="四vllm-v017-源码级精读sosp23-对应实现">四、vLLM v0.1.7 源码级精读（SOSP'23 对应实现）</h2>
+<p>本节对照讲义 Slides 53–61，逐模块拆解 SOSP 2023 论文背后的固定源码版本 <strong>vLLM <code>v0.1.7</code></strong>（commit <code>90eb3f4</code>，Apache-2.0 协议）。全部核心机制分布在以下 5 个文件中：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">核心概念</th>
+<th style="text-align:left">源码路径（<code>v0.1.7</code>）</th>
+<th style="text-align:left">关键类 / 函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">KV 块、块表与引用计数</td>
+<td style="text-align:left"><code>vllm/block.py</code>、<code>vllm/core/block_manager.py</code></td>
+<td style="text-align:left"><code>LogicalTokenBlock</code>、<code>PhysicalTokenBlock</code>、<code>BlockAllocator</code>、<code>BlockSpaceManager</code>、<code>append_slot</code>、<code>fork</code>、<code>free</code></td>
+</tr>
+<tr>
+<td style="text-align:left">调度准入与抢占恢复</td>
+<td style="text-align:left"><code>vllm/core/scheduler.py</code></td>
+<td style="text-align:left"><code>Scheduler</code> 准入循环、尾部抢占、<code>_preempt</code></td>
+</tr>
+<tr>
+<td style="text-align:left">基于块表的注意力计算</td>
+<td style="text-align:left"><code>tests/kernels/test_attention.py</code>、<code>csrc/attention/attention_kernels.cu</code></td>
+<td style="text-align:left"><code>ref_single_query_cached_kv_attention</code>、CUDA 核函数块查找</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="1-逻辑块与物理块元数据vllmblockpyl963">1. 逻辑块与物理块元数据：<code>vllm/block.py</code>（L9–63）</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">LogicalTokenBlock</span>:
+    ...
+    <span class="hljs-variable language_">self</span>.token_ids = [_BLANK_TOKEN_ID] * block_size
+    <span class="hljs-variable language_">self</span>.num_tokens = <span class="hljs-number">0</span>
+    ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">is_full</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-built_in">bool</span>:
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.num_tokens == <span class="hljs-variable language_">self</span>.block_size
+    ...
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">PhysicalTokenBlock</span>:
+    <span class="hljs-string">&quot;&quot;&quot;Represents the state of a block in the KV cache.&quot;&quot;&quot;</span>
+    ...
+    <span class="hljs-variable language_">self</span>.device = device
+    <span class="hljs-variable language_">self</span>.block_number = block_number
+    <span class="hljs-variable language_">self</span>.block_size = block_size
+    <span class="hljs-variable language_">self</span>.ref_count = <span class="hljs-number">0</span>
+</code></pre>
+<ul>
+<li><code>LogicalTokenBlock</code> 是序列侧的纯逻辑视图：维护 <code>block_size</code>（默认 <strong>16 tokens</strong>）个 <code>token_ids</code> 槽位与已填充计数 <code>num_tokens</code>，<strong>本身不持有任何 KV 张量数据</strong>。</li>
+<li><code>PhysicalTokenBlock</code> 同样是轻量的 Python 元数据对象：仅记录所在设备 <code>device</code>（GPU 或 CPU）、对应到底层预分配 KV Cache 显存池的整型下标 <code>block_number</code>，以及驱动共享、释放与 CoW 的核心状态量 <strong><code>ref_count</code></strong>。</li>
+</ul>
+<h3 id="2-物理块空闲链表分配器blockallocatorvllmcoreblockmanagerpy-l947">2. 物理块空闲链表分配器：<code>BlockAllocator</code>（<code>vllm/core/block_manager.py</code> L9–47）</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">BlockAllocator</span>:
+    ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">allocate</span>(<span class="hljs-params">self</span>) -&gt; PhysicalTokenBlock:
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.free_blocks:
+            <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">&quot;Out of memory! No free blocks are available.&quot;</span>)
+        block = <span class="hljs-variable language_">self</span>.free_blocks.pop()
+        block.ref_count = <span class="hljs-number">1</span>
+        <span class="hljs-keyword">return</span> block
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">free</span>(<span class="hljs-params">self, block: PhysicalTokenBlock</span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">if</span> block.ref_count == <span class="hljs-number">0</span>:
+            <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">f&quot;Double free! <span class="hljs-subst">{block}</span> is already freed.&quot;</span>)
+        block.ref_count -= <span class="hljs-number">1</span>
+        <span class="hljs-keyword">if</span> block.ref_count == <span class="hljs-number">0</span>:
+            <span class="hljs-variable language_">self</span>.free_blocks.append(block)
+</code></pre>
+<ul>
+<li>引擎初始化时一次性测算剩余可用 GPU 显存，预创建全部物理块对象并压入普通列表 <code>free_blocks</code>（$O(1)$ 栈式弹出/归还）。</li>
+<li><code>allocate()</code> 弹出一个物理块并将 <code>ref_count</code> 置 1；调度器总会先调用 <code>can_allocate()</code> 校验，因此这里的 OOM 异常属于安全护栏。</li>
+<li><code>free()</code> 仅执行 <code>ref_count -= 1</code>（并检测 Double Free）；<strong>唯有当最后一个共享者释放使 <code>ref_count == 0</code> 时，物理块才真正回收到 <code>free_blocks</code></strong>。</li>
+</ul>
+<h3 id="3-块表管理水位线准入与-cowblockspacemanagervllmcoreblockmanagerpy-l57239">3. 块表管理、水位线准入与 CoW：<code>BlockSpaceManager</code>（<code>vllm/core/block_manager.py</code> L57–239）</h3>
+<h4>（1）准入校验与 Prompt 块表初始化（L57–106）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">BlockSpaceManager</span>:
+    ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">can_allocate</span>(<span class="hljs-params">self, seq_group: SequenceGroup</span>) -&gt; <span class="hljs-built_in">bool</span>:
+        ...
+        num_required_blocks = <span class="hljs-built_in">len</span>(seq.logical_token_blocks)
+        num_free_gpu_blocks = <span class="hljs-variable language_">self</span>.gpu_allocator.get_num_free_blocks()
+        <span class="hljs-keyword">return</span> (num_free_gpu_blocks - num_required_blocks &gt;=
+                <span class="hljs-variable language_">self</span>.watermark_blocks)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">allocate</span>(<span class="hljs-params">self, seq_group: SequenceGroup</span>) -&gt; <span class="hljs-literal">None</span>:
+        ...
+        block_table: BlockTable = []
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">len</span>(seq.logical_token_blocks)):
+            block = <span class="hljs-variable language_">self</span>.gpu_allocator.allocate()
+            block.ref_count = seq_group.num_seqs()
+            block_table.append(block)
+        <span class="hljs-keyword">for</span> seq <span class="hljs-keyword">in</span> seq_group.get_seqs():
+            <span class="hljs-variable language_">self</span>.block_tables[seq.seq_id] = block_table.copy()
+</code></pre>
+<ul>
+<li><strong>水位线保护（Watermark）</strong>：<code>can_allocate()</code> 要求分配完该 Prompt 后 GPU 仍至少保留 <code>watermark_blocks</code>（默认 <strong>$\ge 1\%$</strong> 的总物理块），为正在解码的序列预留缓冲，防止频繁触发抢占抖动。</li>
+<li><strong>序列组天然共享</strong>：对于同一 <code>SequenceGroup</code> 内的多条并行采样序列，只分配一套 Prompt 物理块，直接设 <code>block.ref_count = seq_group.num_seqs()</code>，再给每条序列浅拷贝一份块表列表 <code>block_table.copy()</code>。</li>
+</ul>
+<h4>（2）逐解码步槽位追加与写时复制（L115–139）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">append_slot</span>(<span class="hljs-params">self, seq: <span class="hljs-type">Sequence</span></span>) -&gt; <span class="hljs-type">Optional</span>[<span class="hljs-type">Tuple</span>[<span class="hljs-built_in">int</span>, <span class="hljs-built_in">int</span>]]:
+    ...
+    block_table = <span class="hljs-variable language_">self</span>.block_tables[seq.seq_id]
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(block_table) &lt; <span class="hljs-built_in">len</span>(logical_blocks):
+        block = <span class="hljs-variable language_">self</span>.gpu_allocator.allocate()
+        block_table.append(block)
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">None</span>
+    last_block = block_table[-<span class="hljs-number">1</span>]
+    <span class="hljs-keyword">assert</span> last_block.device == Device.GPU
+    <span class="hljs-keyword">if</span> last_block.ref_count == <span class="hljs-number">1</span>:
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">else</span>:
+        new_block = <span class="hljs-variable language_">self</span>.gpu_allocator.allocate()
+        block_table[-<span class="hljs-number">1</span>] = new_block
+        <span class="hljs-variable language_">self</span>.gpu_allocator.free(last_block)
+        <span class="hljs-keyword">return</span> last_block.block_number, new_block.block_number
+</code></pre>
+<p><code>append_slot()</code> 在每个 Decode 步为序列的最新 Token 预留 KV 槽位，逻辑清晰地覆盖了全部三种状态分支：</p>
+<ol>
+<li><strong>末块已满需要新块</strong>（<code>len(block_table) &lt; len(logical_blocks)</code>）：分配一个全新的物理块挂入块表，无需任何拷贝，返回 <code>None</code>。</li>
+<li><strong>末块未满且独占</strong>（<code>last_block.ref_count == 1</code>）：直接原地写入下一个空槽，返回 <code>None</code>。</li>
+<li><strong>末块未满且共享</strong>（<code>last_block.ref_count &gt; 1</code>）：<strong>触发 CoW</strong>——分配新块 <code>new_block</code>，更新本序列块表末项，调用 <code>free(last_block)</code> 递减原块引用计数，并将 <code>(src_block_id, dst_block_id)</code> 对返回给调度器，由 Worker 在模型前向计算前批量执行 GPU 物理块拷贝。注意：若最初有 $K$ 条序列共享该末块，前 $K-1$ 条序列依次触发 CoW 拷贝，第 $K$ 条序列观测到 <code>ref_count == 1</code> 时直接原地写入，省去 1 次无谓拷贝！</li>
+</ol>
+<h4>（3）<code>fork()</code> 与 <code>free()</code>：驱动 Beam Search 动态树共享（L141–239）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">fork</span>(<span class="hljs-params">self, parent_seq: <span class="hljs-type">Sequence</span>, child_seq: <span class="hljs-type">Sequence</span></span>) -&gt; <span class="hljs-literal">None</span>:
+    src_block_table = <span class="hljs-variable language_">self</span>.block_tables[parent_seq.seq_id]
+    <span class="hljs-variable language_">self</span>.block_tables[child_seq.seq_id] = src_block_table.copy()
+    <span class="hljs-keyword">for</span> block <span class="hljs-keyword">in</span> src_block_table:
+        block.ref_count += <span class="hljs-number">1</span>
+...
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_free_block_table</span>(<span class="hljs-params">self, block_table: BlockTable</span>) -&gt; <span class="hljs-literal">None</span>:
+    <span class="hljs-keyword">for</span> block <span class="hljs-keyword">in</span> block_table:
+        <span class="hljs-keyword">if</span> block.device == Device.GPU:
+            <span class="hljs-variable language_">self</span>.gpu_allocator.free(block)
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-variable language_">self</span>.cpu_allocator.free(block)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">free</span>(<span class="hljs-params">self, seq: <span class="hljs-type">Sequence</span></span>) -&gt; <span class="hljs-literal">None</span>:
+    ...
+    block_table = <span class="hljs-variable language_">self</span>.block_tables[seq.seq_id]
+    <span class="hljs-variable language_">self</span>._free_block_table(block_table)
+    <span class="hljs-keyword">del</span> <span class="hljs-variable language_">self</span>.block_tables[seq.seq_id]
+</code></pre>
+<p><code>fork()</code> 仅浅拷贝父序列块表并对每个物理块执行 <code>ref_count += 1</code>，<strong>零新显存分配</strong>；Parallel Sampling 在 Prompt 后执行一次 <code>fork</code>，Beam Search 则在每一步解码后按得分对存活路径动态 <code>fork</code> 与 <code>free</code>。</p>
+<h3 id="4-调度器准入与抢占vllmcoreschedulerpyl127340">4. 调度器准入与抢占：<code>vllm/core/scheduler.py</code>（L127–340）</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.swapped:
+    ...
+    <span class="hljs-keyword">while</span> <span class="hljs-variable language_">self</span>.waiting:
+        ...
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.block_manager.can_allocate(seq_group):
+            <span class="hljs-keyword">break</span>
+        ...
+
+<span class="hljs-keyword">while</span> <span class="hljs-variable language_">self</span>.running:
+    seq_group = <span class="hljs-variable language_">self</span>.running.pop(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">while</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.block_manager.can_append_slot(seq_group):
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.running:
+            victim_seq_group = <span class="hljs-variable language_">self</span>.running.pop(-<span class="hljs-number">1</span>)
+            <span class="hljs-variable language_">self</span>._preempt(victim_seq_group, blocks_to_swap_out)
+        ...
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">_preempt</span>(<span class="hljs-params">...</span>):
+    <span class="hljs-keyword">if</span> seq_group.get_max_num_running_seqs() == <span class="hljs-number">1</span>:
+        preemption_mode = PreemptionMode.RECOMPUTE
+    <span class="hljs-keyword">else</span>:
+        preemption_mode = PreemptionMode.SWAP
+</code></pre>
+<p>这段源码完整体现了 v0.1.7 调度器的四个设计决策：</p>
+<ol>
+<li><strong>优先恢复换出请求</strong>：仅当 <code>self.swapped</code> 队列为空时，才按 FCFS 从 <code>waiting</code> 队列准入新 Prompt（直至 <code>can_allocate()</code> 失败或触达单步 Token/序列预算上限）。</li>
+<li><strong>最晚到达优先被抢占</strong>：<code>self.running</code> 按到达时间从早到晚排列；为队首最老请求 <code>pop(0)</code> 追加槽位失败时，反复从队尾弹出最年轻的 <code>victim_seq_group = self.running.pop(-1)</code> 执行抢占，直至释放出足够物理块。</li>
+<li><strong>自动选择恢复模式</strong>：若被抢占请求组最多只有 1 条活跃序列，直接选用 <code>RECOMPUTE</code>（释放物理块并重新入队）；若包含多条共享块序列（如 Beam Search），则选用 <code>SWAP</code> 换出至 CPU 以避免丢弃复杂的分叉历史。</li>
+<li><strong>v0.1.7 的阶段约束</strong>：在此早期版本中，单次迭代要么执行全 Prefill（准入新请求），要么执行全 Decode；后续现代 vLLM 引入了 Chunked Prefill 以实现同批自由混排。</li>
+</ol>
+<h3 id="5-pytorch-参考实现与-cuda-核函数块查找">5. PyTorch 参考实现与 CUDA 核函数块查找</h3>
+<h4>（1）PyTorch 单元测试参考实现（<code>tests/kernels/test_attention.py</code> L39–74）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">ref_single_query_cached_kv_attention</span>(<span class="hljs-params">...</span>):
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_seqs):
+        q = query[i].unsqueeze(<span class="hljs-number">0</span>)
+        block_table = block_tables[i]
+        context_len = <span class="hljs-built_in">int</span>(context_lens[i])
+        ...
+        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(context_len):
+            block_number = <span class="hljs-built_in">int</span>(block_table[j // block_size])
+            block_offset = j % block_size
+            k = key_cache[block_number, :, :, block_offset, :]
+            k = k.reshape(num_kv_heads, head_size)
+            keys.append(k)
+            v = value_cache[block_number, :, :, block_offset]
+            values.append(v)
+</code></pre>
+<p>任意逻辑位置 $j \in [0, \text{context\_len})$ 对应的精确物理寻址公式一目了然：</p>
+<p>\[\text{physical\_block} = \text{block\_table}\!\left[\lfloor j / B \rfloor\right], \qquad \text{slot\_offset} = j \bmod B\]</p>
+<h4>（2）生产 CUDA 核函数核心寻址片段（<code>csrc/attention/attention_kernels.cu</code> L142–170）</h4>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">constexpr</span> <span class="hljs-type">int</span> x = <span class="hljs-number">16</span> / <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">scalar_t</span>);
+...
+<span class="hljs-type">const</span> <span class="hljs-type">int</span>* block_table = block_tables + seq_idx * max_num_blocks_per_seq;
+<span class="hljs-type">const</span> <span class="hljs-type">int</span> context_len = context_lens[seq_idx];
+<span class="hljs-type">const</span> <span class="hljs-type">int</span> num_blocks = (context_len + BLOCK_SIZE - <span class="hljs-number">1</span>) / BLOCK_SIZE;
+
+<span class="hljs-comment">// Iterate over the key blocks.</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> block_idx = warp_idx; block_idx &lt; num_blocks; block_idx += NUM_WARPS) {
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> physical_block_number = block_table[block_idx];
+    ...
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_TOKENS_PER_THREAD_GROUP; i++) {
+        <span class="hljs-type">const</span> <span class="hljs-type">int</span> physical_block_offset = (thread_group_idx + i * WARP_SIZE) % BLOCK_SIZE;
+        <span class="hljs-type">const</span> <span class="hljs-type">int</span> token_idx = block_idx * BLOCK_SIZE + physical_block_offset;
+        ...
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">0</span>; j &lt; NUM_VECS_PER_THREAD; j++) {
+            <span class="hljs-type">const</span> <span class="hljs-type">scalar_t</span>* k_ptr = k_cache + physical_block_number * kv_block_stride
+                                  + kv_head_idx * kv_head_stride
+                                  + physical_block_offset * x;
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">CUDA 核函数底层访存精妙之处</div>
+<ul>
+<li><strong>线程映射</strong>：每个 <code>(head, sequence)</code> 分配一个 CUDA Thread Block；Block 内各 Warp 以跨步方式（<code>block_idx += NUM_WARPS</code>）并行遍历该序列的所有逻辑块。</li>
+<li><strong>极简间接层</strong>：相比连续 KV 注意力内核，PagedAttention 仅多出 <code>physical_block_number = block_table[block_idx]</code> 这一条整型查表指令，物理块可离散存放在预分配显存池的任意位置。</li>
+<li><strong>16 字节向量化合并访存</strong>：<code>k_cache</code> 布局专门按 <code>x = 16 / sizeof(scalar_t)</code>（FP16 下 <code>x = 8</code> 个元素）交错打包，使每个线程组单条向量访存指令恰好读取 <strong>16 字节</strong>（128-bit <code>LDG.E.128</code> 满宽合并加载），最大化压榨 HBM 带宽（参见 <a href="../lec03-gpu-acceleration/">Lecture 03 · GPU 性能加速</a>）。</li>
+</ul>
+</div>
+<hr>
+<h2 id="五现代生产级-vllm-引擎的四大优化支柱">五、现代生产级 vLLM 引擎的四大优化支柱</h2>
+<p>经过数年演进，现代 vLLM 已从最初的 PagedAttention 原型成长为全栈高性能推理引擎。对外提供两种标准接口：</p>
+<ol>
+<li><strong>离线批量 Python 接口（<code>LLM</code> 类）</strong>：<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> vllm <span class="hljs-keyword">import</span> LLM
+
+prompts = [<span class="hljs-string">&quot;Hello, my name is&quot;</span>, <span class="hljs-string">&quot;The capital of France is&quot;</span>]
+llm = LLM(model=<span class="hljs-string">&quot;Qwen/Qwen3-VL-8B-Instruct&quot;</span>)
+outputs = llm.generate(prompts)
+</code></pre>
+</li>
+<li><strong>在线 OpenAI 兼容服务器（FastAPI + Rust Router）</strong>：<pre><code class="hljs language-bash"><span class="hljs-comment"># 启动服务端</span>
+vllm serve Qwen/Qwen3-VL-8B-Instruct
+
+<span class="hljs-comment"># 客户端调用</span>
+curl http://localhost:8000/v1/completions \
+  -H <span class="hljs-string">&quot;Content-Type: application/json&quot;</span> \
+  -d <span class="hljs-string">&#x27;{
+    &quot;model&quot;: &quot;Qwen/Qwen3-VL-8B-Instruct&quot;,
+    &quot;prompt&quot;: &quot;San Francisco is a&quot;,
+    &quot;max_tokens&quot;: 7,
+    &quot;temperature&quot;: 0
+  }&#x27;</span>
+</code></pre>
+</li>
+</ol>
+<p>在多实例集群架构上（见下图 Slide 65），最顶层由 <strong>vLLM Router (Rust)</strong> 负责高吞吐路由分发，下挂多个单进程 Python <strong>OpenAI API Server</strong>（内部含 <code>Renderer</code>：Tokenizer / Multimodal Input Processor / Chat Template / Tool Parser 与 <code>AsyncLLM</code> Engine Client），再通过独立进程 <strong>Engine Core</strong>（Scheduler + KV Cache Manager + Executor）驱动底层多张 GPU 上的 <strong>Worker</strong>（Model + Sampler）。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-65.jpg" alt="讲义 Slide 65：现代 vLLM 多层级系统总览——Rust Router、API Server、Engine Core 与 GPU Workers" loading="lazy" /><figcaption>讲义 Slide 65：现代 vLLM 多层级系统总览——Rust Router、API Server、Engine Core 与 GPU Workers</figcaption></figure>
+<p>整个引擎的性能工程围绕<strong>四大核心支柱</strong>展开：① 最小化 CPU 开销；② 高效 GPU 核函数；③ 模型并行与 PD 分离；④ 面向混合架构的动态内存管理。</p>
+<hr>
+<h3 id="支柱一最小化-cpu-开销async-schedulinggpu-native-prep-与-piecewise-cuda-gr">支柱一：最小化 CPU 开销（Async Scheduling、GPU-Native Prep 与 Piecewise CUDA Graphs）</h3>
+<h4>1. 为什么 1 ms 的 CPU 开销在推理中是灾难？</h4>
+<p>在分布式训练中，单次迭代耗时通常在 <strong>100 ms 至 1 s+</strong>，1 ms 的 Python 调度开销占比不足 1%；但在 LLM 在线推理中，单次 Decode 迭代极快，仅需 <strong>5–10 ms</strong>（对应 100–200 tok/s）。若单步引入 $t_{\text{cpu}}$ 的主机侧同步开销，相对有效算力损失为：</p>
+<p>\[\text{Perf Loss} = 1 - \frac{t_{\text{gpu}}}{t_{\text{gpu}} + t_{\text{cpu}}} = \frac{t_{\text{cpu}}}{t_{\text{gpu}} + t_{\text{cpu}}}\]</p>
+<p>当 $t_{\text{gpu}} = 4\text{–}5\text{ ms}$ 时，<strong>仅仅 1 ms 额外 CPU 开销就会直接砍掉约 17%–20% 的端到端吞吐</strong>——而在 Python 代码中随手写几个循环、字典操作或零碎 PyTorch 算子，极易突破 1 ms。</p>
+<p>vLLM 沿着请求全链路逐层削减 CPU 开销：</p>
+<ul>
+<li><strong>API Server / Router 层</strong>：将高并发路由与热点入口从 Python 重写为 <strong>Rust</strong>。</li>
+<li><strong>Scheduler &amp; KV Cache Manager 层</strong>：引入 <strong>异步调度</strong>（Async Scheduling）与 <strong>异步反分词</strong>（Async De-tokenization）。</li>
+<li><strong>Worker 层</strong>：引入 <strong>GPU 原生输入准备</strong>（GPU-Native Input Preparation）与 <strong>分段 CUDA 图</strong>（Piecewise CUDA Graphs）。</li>
+</ul>
+<h4>2. 异步调度与 GPU 原生输入准备</h4>
+<ul>
+<li><strong>同步调度 vs. 异步调度（Slides 70–71，参考 NanoFlow 思想）</strong>：在同步调度下，CPU 必须等 GPU 完成 Step $N$、拷回采样结果后，才在关键路径上执行 <code>Schedule step N+1</code> 与 <code>Prepare step N+1</code>，期间 GPU 完全空转。vLLM 异步调度的核心思想是 <strong>「提前一步调度并准备下一批次」</strong>（schedule &amp; prepare the next batch one step ahead）：当 GPU 正在执行 Step $N$ 时，CPU 并行完成 Step $N+1$ 的调度与元数据准备并直接入队，实现<strong>零主机-设备同步（zero synchronization）</strong>，确保 GPU 永不因等待 CPU 而停顿。</li>
+</ul>
+<pre><code class="hljs language-text">同步调度（CPU 在关键路径阻塞 GPU）:
+  CPU: [Sched N+1][Prep N+1]              [Sched N+2][Prep N+2]
+  GPU:                      [Exec N+1]                         [Exec N+2]
+       ◄──── GPU Idle ────►            ◄──── GPU Idle ────►
+
+异步调度（CPU 提前一步重叠隐藏开销，零同步气泡）:
+  CPU: [Sched N+1][Prep N+1][Sched N+2][Prep N+2][Sched N+3][Prep N+3]
+  GPU: [   Exec N    ][   Exec N+1   ][   Exec N+2   ][   Exec N+3   ]
+</code></pre>
+<ul>
+<li><strong>GPU-Native Input Preparation（Slide 72–73）</strong>：批处理元数据、PagedAttention 块表索引和采样参数的簿记（bookkeeping）非常繁琐。早期实现依赖大量运行在 CPU 上的细碎 PyTorch 小算子，既慢又难维护；新版模型执行器（MRV2）将这些簿记全部替换为<strong>自定义 Triton GPU 核函数</strong>。这一改造还顺带打通了一个棘手组合——<strong>Async Scheduling + Speculative Decoding（投机解码，见 <a href="../lec07-decoding/">L07</a>）</strong>：因为投机解码每步接受的草稿 Token 数量在 GPU 执行完<strong>拒绝采样</strong>（Rejection Sampling）后才知晓，把输入准备核函数下沉到 GPU 流中后，下轮 <code>prep</code> 核函数在 GPU 上紧接在 <code>Rejection sample</code> 之后直接读取采样结果，无需任何 CPU 同步即可在异步调度下满速运转。</li>
+</ul>
+<h4>3. Full CUDA Graph vs. Piecewise CUDA Graphs（Slides 74–81）</h4>
+<p>在 PyTorch Eager 模式下，CPU 需要逐个向 GPU 发射 <code>Linear</code>、<code>GELU</code>、<code>Linear</code> 等大量微内核，Python/PyTorch 发射开销最高可占总延迟的 <strong>50%</strong>，在 GPU 时间线上留下密密麻麻的 Idle 缝隙。</p>
+<ul>
+<li><strong>Full CUDA Graph（全图捕获）</strong>：将整层乃至整模型的全部算子捕获为一张静态 CUDA Graph，运行时 CPU 只需一次 Launch 即可触发整张图，几乎彻底消除 CPU 发射开销。但它的限制极为苛刻：<strong>① 强迫输入/中间张量形状完全静态；② 执行期间严禁插入任何 CPU 操作</strong>。</li>
+<li><strong>LLM 推理中的三类固有动态性</strong>（Slide 76）直接撞碎了 Full CUDA Graph 的前提：
+<ol>
+<li><strong>动态调度</strong>：同一批次内可能任意混杂不同长度的 Prefill 与 Decode 请求；</li>
+<li><strong>运行时启发式内核</strong>：例如 <strong>Cascade Attention</strong>（Ye et al.）需在运行时依据前缀共享树结构动态规划计算切分，无法在捕获期预先写死；</li>
+<li><strong>CPU Offloading</strong>：推理过程可能需要 CPU 协同发起数据调度。</li>
+</ol>
+</li>
+</ul>
+<p>面对「退回 Eager 牺牲性能」还是「手写特化 GPU 内核牺牲工程简洁性」的两难，vLLM 提出了 <strong>Piecewise CUDA Graphs（分段 CUDA 图）</strong>：</p>
+<div class="intuition-box">
+<div class="box-label">Piecewise CUDA Graphs 核心切分原则</div>
+<p>观察 Transformer 层的计算图结构，可以清晰地划分为两类算子：</p>
+<ul>
+<li><strong>逐 Token 无状态算子</strong>（QKV 投影、O 投影、MLP0、MLP1 等）：规则、无状态、极易静态化；</li>
+<li><strong>动态有状态算子</strong>（Attention）：形状随序列长度与前缀共享动态变化、依赖运行时启发式。</li>
+</ul>
+<p>vLLM 借助 <strong><code>torch.compile</code> 自动切图</strong>，在每个 Attention 算子前后断开计算图：将两端无状态算子分别捕获为 <code>CUDA Graph N-1</code>、<code>CUDA Graph N</code> 等静态图段高速执行，仅将中间的 Attention 算子保留在 <strong>PyTorch Eager</strong> 模式运行，从而在几乎零性能损失的前提下保留了对任意形状、现成高性能 Attention 核函数与运行时 CPU 操作的完全灵活性。</p>
+</div>
+<p>下表汇总 Slide 81 在 <strong>NVIDIA H100 GPU（输入 4K、输出 50、Batch Size = 1）</strong> 上的端到端实测延迟（见下图）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型配置</th>
+<th style="text-align:center">Full CUDA Graph</th>
+<th style="text-align:center"><strong>Piecewise CUDA Graphs</strong></th>
+<th style="text-align:center">PyTorch Eager</th>
+<th style="text-align:center">Piecewise vs. Eager 提速</th>
+<th style="text-align:center">Piecewise vs. Full 差距</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Llama 3.2 1B</strong></td>
+<td style="text-align:center">130 ms</td>
+<td style="text-align:center"><strong>139 ms</strong></td>
+<td style="text-align:center">193 ms</td>
+<td style="text-align:center"><strong>+38.8% 更快</strong>（延迟 −28.0%）</td>
+<td style="text-align:center">+6.9% 延迟</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama 3.1 8B</strong></td>
+<td style="text-align:center">459 ms</td>
+<td style="text-align:center"><strong>468 ms</strong></td>
+<td style="text-align:center">498 ms</td>
+<td style="text-align:center"><strong>+6.4% 更快</strong>（延迟 −6.0%）</td>
+<td style="text-align:center">+2.0% 延迟</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama 3.1 70B (TP=4)</strong></td>
+<td style="text-align:center">1162 ms</td>
+<td style="text-align:center"><strong>1199 ms</strong></td>
+<td style="text-align:center">1382 ms</td>
+<td style="text-align:center"><strong>+15.3% 更快</strong>（延迟 −13.2%）</td>
+<td style="text-align:center">+3.2% 延迟</td>
+</tr>
+</tbody>
+</table></div>
+<p>总体规律：Piecewise CUDA Graphs 相比 Eager 提速 <strong>6%–39%</strong>；在 Batch=1 最坏情况下仅比 Full CUDA Graph 慢 <strong>2%–7%</strong>；当 <strong>Batch Size $\ge 8$</strong> 时，GPU 计算时间盖过 Attention 发射开销，两者差距进一步收敛至 <strong>0%–2%</strong>。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-81.jpg" alt="讲义 Slide 81：H100 上 Full CUDA Graph、Piecewise CUDA Graphs 与 PyTorch Eager 的端到端延迟对比" loading="lazy" /><figcaption>讲义 Slide 81：H100 上 Full CUDA Graph、Piecewise CUDA Graphs 与 PyTorch Eager 的端到端延迟对比</figcaption></figure>
+<hr>
+<h3 id="支柱二高效-gpu-核函数与-deepseek-v32-算子融合实战">支柱二：高效 GPU 核函数与 DeepSeek V3.2 算子融合实战</h3>
+<p>vLLM 对底层 GPU 算子采取分层解耦与激进融合并举的策略（Slides 82–86）：</p>
+<ul>
+<li><strong>插件化关键核函数抽象</strong>：通过统一的 <strong><code>AttentionBackend</code></strong> 与 <strong><code>FusedMoE</code></strong> 抽象层，灵活接入 <strong>FlashInfer</strong>、DeepGeMM 等针对不同硬件与注意力变体极致调优的第三方算子库。</li>
+<li><strong>访存受限算子融合</strong>：对 RMSNorm、RoPE、残差相加、量化打包等低算术强度算子，采用 <code>torch.compile</code> 自动融合代码生成或手写融合 CUDA/Triton 内核，大幅削减 HBM 中间结果读写次数与核函数发射次数。</li>
+</ul>
+<p>以结构高度复杂的 <strong>DeepSeek V3.2</strong>（包含多头潜在注意力 <strong>MLA</strong> + 稀疏页面检索 <strong>Indexer</strong> + FP8/FP4 混合低比特量化）为例，其原始前向图包含超过 20 个碎片化算子（Slide 84），vLLM 将其系统性地折叠为 <strong>5 组 Fused Kernels + 专用矩阵/注意力后端</strong>（见下图 Slide 86）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">融合阶段</th>
+<th style="text-align:left">合并前的原始分散算子</th>
+<th style="text-align:left">融合后的执行单元</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>前置归一</strong></td>
+<td style="text-align:left"><code>AR + Add + RMS</code></td>
+<td style="text-align:left">保持融合 <code>AR + Add + RMS</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fused Kernel 1</strong></td>
+<td style="text-align:left"><code>Indexer W</code> + <code>QKV A Proj</code> + <code>Indexer K</code>（共享同一输入激活的三个投影）</td>
+<td style="text-align:left"><strong><code>Fused Linear 1</code></strong>（单次大 GEMM 复用输入加载）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fused Kernel 2</strong></td>
+<td style="text-align:left"><code>Q RMS</code> + <code>KV C RMS</code> + <code>KV RoPE</code> + <code>KV Quant FP8</code> + <code>MLA Cache</code> + <code>LayerNorm</code> + <code>RoPE</code> + <code>Quantize FP8</code> + <code>Indexer Cache</code></td>
+<td style="text-align:left"><strong><code>Q RMS + KV RMS + RoPE + Quant + Index K LayerNorm</code></strong>（一次片上遍历完成全部逐元素变换与双缓存写入）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fused Kernel 3</strong></td>
+<td style="text-align:left"><code>Indexer Q Proj</code> + <code>Q B Proj</code> + <code>W_UK_T</code></td>
+<td style="text-align:left"><strong><code>Fused Linear 2</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fused Kernel 4</strong></td>
+<td style="text-align:left"><code>Indexer Q RoPE</code> + <code>Indexer Q FP8</code> + <code>Indexer W scale</code> + <code>Q RoPE</code> + <code>Cat</code> + <code>Q Quantize FP8</code></td>
+<td style="text-align:left"><strong><code>Q RoPE + Index Q RoPE + Quant</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>稀疏索引检索</strong></td>
+<td style="text-align:left"><code>Indexer MQA</code></td>
+<td style="text-align:left"><strong><code>Indexer MQA (DeepGeMM)</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fused Kernel 5</strong></td>
+<td style="text-align:left"><code>Logits Top K</code> + <code>Top K Page Indices</code></td>
+<td style="text-align:left"><strong><code>Top K Selection + Gather Page Indices</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>稀疏主注意力与输出</strong></td>
+<td style="text-align:left"><code>MLA</code> → <code>W_UV</code> → <code>Quantize FP4</code> → <code>O Proj</code></td>
+<td style="text-align:left"><strong><code>Sparse MLA (FlashInfer)</code></strong> → <code>W_UV</code> → <code>FP4 Quantize</code> → <code>O Proj</code></td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-86.jpg" alt="讲义 Slide 86：DeepSeek V3.2 注意力与稀疏索引路径的 5 组核心 Fused Kernel 折叠对照" loading="lazy" /><figcaption>讲义 Slide 86：DeepSeek V3.2 注意力与稀疏索引路径的 5 组核心 Fused Kernel 折叠对照</figcaption></figure>
+<hr>
+<h3 id="支柱三推理模型并行上下文并行与-prefill-decode-混合部署">支柱三：推理模型并行、上下文并行与 Prefill-Decode 混合部署</h3>
+<h4>1. 为什么单卡无法承载前沿大模型？</h4>
+<p>模型参数规模已远超单张最新 GPU 的 HBM 物理极限：例如 <strong>Kimi K2.5</strong> 拥有 <strong>1T+ 参数</strong>，即便量化后权重仍占 <strong>600+ GB</strong>，而单张 NVIDIA B200 的 HBM 容量为 <strong>285 GB</strong>，且显存还必须同时容纳前向激活与大规模 KV Cache。此外，多卡并行不仅是为了「装得下」，更是为了乘性扩展总 FLOPS 与总 HBM 带宽，同时降低单请求延迟并抬高集群吞吐。</p>
+<h4>2. 五大推理并行范式全景对比</h4>
+<p>多卡推理的核心优化目标是<strong>最小化通信开销</strong>（注意节点内 <strong>NVLink 1.8 TB/s</strong> 与跨节点 <strong>InfiniBand 50 GB/s</strong> 之间存在 <strong>36×</strong> 的巨大带宽鸿沟）并<strong>消除负载不均衡</strong>。下表完整梳理讲义 Slides 89–90 的五类并行策略：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">并行策略</th>
+<th style="text-align:left">切分对象与路由机制</th>
+<th style="text-align:left">对推理服务的优势（+）</th>
+<th style="text-align:left">对推理服务的局限（−）</th>
+<th style="text-align:center">关联讲义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>DP（数据并行）</strong></td>
+<td style="text-align:left">整套引擎完整复制；前置负载均衡器按当前负载、KV 占用与前缀缓存命中率路由请求</td>
+<td style="text-align:left">实例间<strong>零通信</strong>，横向线性扩吞吐</td>
+<td style="text-align:left">不节省单卡参数显存；不降低单请求延迟</td>
+<td style="text-align:center"><a href="../lec12-data-parallel/">L12</a> / <a href="../lec15-zero/">L15</a></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TP（张量并行）</strong></td>
+<td style="text-align:left">线性层权重按行列切分，KV Cache 按注意力头切分</td>
+<td style="text-align:left">在高速互联下<strong>显著降低单请求延迟</strong></td>
+<td style="text-align:left">通信沉重（每层两次 AllReduce），强依赖节点内 NVLink；并行度受限于 KV 头数 $n_{\text{kv}}$</td>
+<td style="text-align:center"><a href="../lec13-model-parallel/">L13</a></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>EP（专家并行）</strong></td>
+<td style="text-align:left">将 MoE 层不同专家分散至不同 GPU（Attention 层需另配并行方案，如 DP）</td>
+<td style="text-align:left">核函数友好；通信量低于全层 TP</td>
+<td style="text-align:left">仅适用于 MoE 层；易受热门专家路由倾斜导致负载不均</td>
+<td style="text-align:center"><a href="../lec14-moe/">L14</a></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>CP（上下文并行）</strong></td>
+<td style="text-align:left">将 DP 延伸至单条超长序列的子序列维（如 Ring Attention），各卡分片间交换 $Q$ 或 $KV$</td>
+<td style="text-align:left">专为<strong>超长上下文</strong>设计；在多卡间均衡分摊庞大的 KV Cache</td>
+<td style="text-align:left">不节省参数显存；在单请求采样阶段仅单卡活跃，需精心做多请求负载均衡</td>
+<td style="text-align:center">本讲（Slide 90）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>PP（流水线并行）</strong></td>
+<td style="text-align:left">按 Transformer 层切分至多卡，流水线式接力执行</td>
+<td style="text-align:left">跨卡<strong>通信量最低</strong>（仅传层间激活）</td>
+<td style="text-align:left">串行微批依赖导致<strong>单请求延迟偏高</strong>；阶段间易负载失衡</td>
+<td style="text-align:center"><a href="../lec13-model-parallel/">L13</a></td>
+</tr>
+</tbody>
+</table></div>
+<h4>3. Prefill Disaggregation（PD 分离）与混合并行拓扑</h4>
+<p>由于 Prefill（计算受限）与 Decode（访存受限）对算力、带宽和最优并行度的要求截然不同，现代集群普遍引入 <strong>Prefill-Decode 分离架构（PD Disaggregation，Slide 91）</strong>：由路由层（<strong>vLLM Router</strong>、<strong>NVIDIA Dynamo</strong>、<strong>llm-d</strong>、<strong>Ray Serve LLM</strong>）将新请求先发往专门的 <strong>Prefill Workers</strong> 完成首轮计算，再通过 <strong>NIXL</strong> 高速网络库将生成的 KV Cache 零拷贝传输至 <strong>Decode Workers</strong> 持续自回归解码。PD 分离使 <strong>TTFT</strong> 与 <strong>TPOT</strong> 得以解耦独立管控，避免长 Prefill 插入干扰正在进行的 Decode 产生延迟毛刺（深度建模见 <a href="../lec24-disaggregated-pd/">L24</a> 与 <a href="../lec29-distserve-hao-zhang/">L29</a>）。</p>
+<p>在生产集群中，五种基础并行与 PD 分离通常按模型架构组合为<strong>混合并行（Mixed Parallelism，Slide 92）</strong>：</p>
+<ul>
+<li><strong>超大规模稠密模型（如 Llama 3 405B）→ TP + PP</strong>：节点内 8 张 GPU 借 NVLink 跑 <code>TP = 8</code>，跨主机借低通信量的 <code>PP</code> 接力（例如 Host 0 跑 <code>PP 0, TP 0..7</code>，Host 1 跑 <code>PP 1, TP 0..7</code>）。</li>
+<li><strong>超大规模 MoE 模型（如 DeepSeek V3）→ DP Attention + EP</strong>：每张 GPU 维护独立的 <code>Attn Replica</code>（避免 TP 通信并避免复制多份 KV Cache），进入 MoE 层时跨全部主机与设备通过 All-to-All 路由执行 <code>EP</code>（如 16 张卡分布 <code>Expert 0..15</code>）。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-92.jpg" alt="讲义 Slide 92：混合并行典型拓扑——左为稠密模型 TP+PP（Llama 3 405B），右为稀疏 MoE 的 DP Attention + EP（DeepSeek V3）" loading="lazy" /><figcaption>讲义 Slide 92：混合并行典型拓扑——左为稠密模型 TP+PP（Llama 3 405B），右为稀疏 MoE 的 DP Attention + EP（DeepSeek V3）</figcaption></figure>
+<h4>4. 实战案例：Kimi K2.5（NVFP4）在 GB200 上的延迟-吞吐帕累托前沿（Slide 93）</h4>
+<p>以 <strong>8K 输入 + 1K 输出</strong> 负载在 NVIDIA <strong>GB200</strong> 集群上部署万亿级 MoE 模型 <strong>Kimi K2.5（NVFP4 量化）</strong> 为例，横轴为单用户交互速率 <code>Interactivity = 1 / P50 TPOT (tok/s/user)</code>，纵轴为单卡吞吐 <code>TPGS (tok/s/GPU)</code>，不同部署拓扑勾勒出清晰的帕累托前沿（见下图 Slide 93）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">优化目标工作点</th>
+<th style="text-align:left">部署并行与 PD 配置</th>
+<th style="text-align:center">集群卡数</th>
+<th style="text-align:left">典型指标落点</th>
+<th style="text-align:left">架构原理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>极致低延迟（Low Latency）</strong></td>
+<td style="text-align:left"><strong><code>Non-PD, TEP 4</code></strong>（不分离 PD，4 卡张量+专家并行）</td>
+<td style="text-align:center"><strong>4 GPUs</strong></td>
+<td style="text-align:left">交互速率 <strong>~108 tok/s/user</strong>，单卡吞吐 ~1k tok/s/GPU</td>
+<td style="text-align:left">消除跨节点 KV 传输与大集群 All-to-All 同步延迟，以小批大小优先压低 TPOT</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>极致高吞吐（High Throughput）</strong></td>
+<td style="text-align:left"><strong>PD 分离：<code>P: 10×DEP 4 GPUs</code> + <code>D: 1×DEP 24 GPUs</code></strong></td>
+<td style="text-align:center"><strong>64 GPUs</strong>（40P + 24D）</td>
+<td style="text-align:left">单卡吞吐 <strong>~14k tok/s/GPU</strong>，交互速率 ~17 tok/s/user</td>
+<td style="text-align:left">Prefill 拆成 10 个独立 4 卡小集群并行消化 8K 长输入；Decode 聚合成 24 卡超大 DEP 域以承载极大并发批大小、充分摊薄 384 专家权重读取开销</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-93.jpg" alt="讲义 Slide 93：Kimi K2.5 (NVFP4) 在 GB200 上（8K 输入 / 1K 输出）的 TPGS vs. 1/P50 TPOT 帕累托权衡" loading="lazy" /><figcaption>讲义 Slide 93：Kimi K2.5 (NVFP4) 在 GB200 上（8K 输入 / 1K 输出）的 TPGS vs. 1/P50 TPOT 帕累托权衡</figcaption></figure>
+<hr>
+<h3 id="支柱四面向混合架构的动态内存分配器hybrid-memory-allocator">支柱四：面向混合架构的动态内存分配器（Hybrid Memory Allocator）</h3>
+<p>为高效支持超长上下文，2025–2026 年的新一代开源大模型广泛转向<strong>混合层架构</strong>（Hybrid Architecture = Full Attention + X，见下图 Slide 95）：</p>
+<ul>
+<li><strong>GPT-OSS</strong>：交替堆叠 <strong>Full Attention</strong>（全注意力）与 <strong>Sliding Window Attention</strong>（滑动窗口注意力）；</li>
+<li><strong>Qwen 3.5</strong>：大量堆叠线性复杂度状态空间/递归层 <strong>Gated DeltaNet</strong>，仅间隔插入少量 <strong>Full Attention</strong> 层。</li>
+</ul>
+<p>混合架构给 KV Cache 显存管理带来了全新的挑战：<strong>不同类型层的状态分配语义与增长模式截然不同</strong>——Full Attention 层的缓存随序列长度线性增长（需要按 Token 增量申请，如 <code>&quot;Allocate 1024 tokens&quot;</code>），而 Gated DeltaNet 层的循环隐藏状态体积恒定、不随序列变长（需要按请求一次性申请，如 <code>&quot;Allocate a sequence&quot;</code>）。</p>
+<ul>
+<li><strong>静态划分（Static Partitioning）的弊端</strong>：若预先把 GPU 显存死板地切分为「给 Full Attention 的固定区」和「给 Gated DeltaNet / SWA 的固定区」，面对短 Prompt 高并发（定长状态层先爆）或超长上下文低并发（全注意力层先爆）等负载波动时，必然出现一侧 OOM 而另一侧大量闲置的严重显存碎片。</li>
+<li><strong>vLLM 混合内存分配器（Slide 96）</strong>：
+<ol>
+<li><strong>共享显存池 + 动态分区（Dynamic Partitioning）</strong>：Full Attention Allocator 与 Gated DeltaNet Allocator 共同面向底层同一个 <strong>Shared Memory Pool for KV Cache</strong> 动态按需申领与归还物理页，随实时请求分布弹性伸缩两类状态所占比例。</li>
+<li><strong>自适应块大小对齐（Block Size Adjustment）</strong>：vLLM 自动调节不同层组的分配粒度（Block Sizes），使各层组单页字节数精确对齐并最小化跨层取整浪费，最终在<strong>所有开源混合架构模型上将总显存浪费压低至 0%–12%</strong>。</li>
+</ol>
+</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/slides/lec20-pagedattention/slide-95.jpg" alt="讲义 Slide 95：GPT-OSS（SWA + Full Attn）与 Qwen 3.5（Gated DeltaNet + Full Attn）混合架构示意" loading="lazy" /><figcaption>讲义 Slide 95：GPT-OSS（SWA + Full Attn）与 Qwen 3.5（Gated DeltaNet + Full Attn）混合架构示意</figcaption></figure>
+<hr>
+<h2 id="六全讲总结与工程自测">六、全讲总结与工程自测</h2>
+<div class="takeaway">
+<p><strong>核心知识闭环（Slide 97）</strong>：</p>
+<ol>
+<li><strong>Continuous Batching + Selective Batching（ORCA）</strong>：将调度粒度细化至单次迭代，非注意力算子按 Token 展平批处理，彻底消除静态批处理的尾部等待气泡。</li>
+<li><strong>PagedAttention（vLLM）</strong>：以固定大小的非连续物理块 + 单级块表虚拟化 KV Cache，将浪费压缩到每条序列末块（$< B$ tokens），使并发批大小与吞吐提升 <strong>2–4×</strong>；结合 <code>ref_count</code> + <strong>Copy-on-Write</strong> 实现并行采样与 Beam Search 零拷贝共享（最高省 <strong>66.3%</strong> 显存）；显存满时通过<strong>整请求抢占 + 重计算/换出</strong>安全恢复。</li>
+<li><strong>现代 vLLM 引擎四支柱</strong>：通过 Rust Router、异步调度、GPU 原生准备与 Piecewise CUDA Graphs 隐藏 CPU 瓶颈；借 FlashInfer/DeepGeMM 与激进算子融合压榨 GPU 带宽；以 DP/TP/EP/CP/PP + PD 分离驾驭万亿参数 MoE 集群；用动态混合内存分配器统一管理 Full Attention + SWA / Gated DeltaNet。</li>
+<li><strong>下一讲预告</strong>：本讲中的共享主要发生在单请求的多个采样/束之间；跨不同用户请求的公共前缀（系统提示词、多轮历史、Agent 工具模板）如何自动复用？参见 <a href="../lec21-sglang-serving/">Lecture 21 · SGLang 与 RadixAttention</a>。</li>
+</ol>
+</div>
+<h3 id="工程自测题">工程自测题</h3>
+<details class="problem-details">
+<summary>自测题 1：为什么在 vLLM 的 `append_slot()` 中，当 $K$ 条并行采样序列共享同一个未满的末块时，只需要触发 $K-1$ 次 Copy-on-Write 物理拷贝，而不是 $K$ 次？</summary>
+<div class="details-body">
+<p>对照 <code>vllm/core/block_manager.py</code> 的 <code>append_slot()</code> 源码逐条追踪：</p>
+<ol>
+<li>初始时该末块 <code>last_block</code> 的 <code>ref_count = K</code>。</li>
+<li>第 $1$ 条序列追加新 Token 时，观测到 <code>ref_count = K &gt; 1</code> → 分配新块、替换块表末项、<code>free(last_block)</code> 使原块 <code>ref_count</code> 降至 $K-1$，返回 <code>(src, dst)</code> 执行第 1 次拷贝。</li>
+<li>同理，第 $2, \dots, K-1$ 条序列依次触发 CoW 拷贝，原块 <code>ref_count</code> 逐步递减至 $1$。</li>
+<li>轮到最后第 $K$ 条序列调用 <code>append_slot()</code> 时，它进入 <code>if last_block.ref_count == 1: return None</code> 分支——此时原物理块已变为它的独占块，直接原地追加写入即可，省去 1 次物理拷贝与 1 个物理块分配。</li>
+</ol>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测题 2：既然 Full CUDA Graph 的延迟比 Piecewise CUDA Graphs 低 2%–7%，为什么现代生产级 vLLM 仍以 Piecewise CUDA Graphs 作为核心机制？</summary>
+<div class="details-body">
+<p>根源在于<strong>动态推理负载与静态图捕获之间的结构性冲突</strong>，且高并发下性能差距近乎消失：</p>
+<ol>
+<li><strong>三类无法静态化的运行时行为</strong>：Continuous Batching + Chunked Prefill 导致单批次内 Prefill 与 Decode 任意混排；诸如 Cascade Attention 的高级内核依赖运行时前缀共享树做动态启发式调度；CPU Offloading 需要在前向过程中穿插 CPU 控制流。Full CUDA Graph 强制要求形状静态且禁止 CPU 操作，迫使工程团队要么放弃 CUDA Graph 退回慢 6%–39% 的 Eager 模式，要么为每种变体手写极复杂的特化 GPU 内核。</li>
+<li><strong>高并发区间差距收敛至 0%–2%</strong>：Slide 81 显示的 2%–7% 差距仅出现在 <code>Batch Size = 1</code> 的最坏工况；生产在线服务的典型批大小远大于 8，此时 GPU 核函数执行时间远长于单层 Attention 的 Eager 发射开销，Piecewise CUDA Graphs 仅慢 <strong>0%–2%</strong>，却换来了完整的框架灵活性与可维护性。</li>
+</ol>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测题 3：在 Kimi K2.5（NVFP4，GB200）案例中，为什么追求「极致吞吐」时要把 64 张卡拆成 `P: 10×DEP 4` + `D: 1×DEP 24`，而追求「极致低延迟」时却选择 `Non-PD, TEP 4`？</summary>
+<div class="details-body">
+<p>这直接由 <strong>Prefill/Decode 的算术强度差异</strong> 与 <strong>MoE 稀疏度（48×）的专家批大小需求</strong>共同决定：</p>
+<ol>
+<li><strong>高吞吐点（64 GPUs，PD 分离）</strong>：
+<ul>
+<li><strong>Prefill 实例（<code>10×DEP 4</code> = 40 卡）</strong>：单条 8K 输入自带 8192 个 Token，本身就足以打满小规模集群的算力；拆分为 10 个独立的 4 卡小集群并行处理请求，可以最小化跨卡通信半径，同时获得极高 Prefill 吞吐。</li>
+<li><strong>Decode 实例（<code>1×DEP 24</code> = 24 卡）</strong>：Kimi 架构拥有数百个细粒度专家（稀疏度高达数十倍），每步 Decode 单条请求仅贡献 1 个 Token；聚合 24 张卡构成大 DEP 域，既能横向汇聚海量 KV Cache 容纳极大并发批大小，又能把每个专家分配到足够多的 Token 推高矩阵乘算术强度，将单卡吞吐推至 <strong>~14k tok/s/GPU</strong>。</li>
+</ul>
+</li>
+<li><strong>极低延迟点（4 GPUs，<code>Non-PD, TEP 4</code>）</strong>：若首要目标是把单用户交互速度推高到 <strong>&gt;100 tok/s/user</strong>（最小化 P50 TPOT），则必须使用小并发批大小并消除跨集群 PD KV 传输与大范围跨节点 All-to-All 通信；将模型浓缩在单个高速 NVLink 4 卡域内用 TEP 4 协同读取权重，能够将单步解码延迟压至物理下限。</li>
+</ol>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测题 4：为什么对于 Qwen 3.5（Gated DeltaNet + Full Attention）这类混合架构，简单静态切分两类显存池必然导致碎片？vLLM 如何化解？</summary>
+<div class="details-body">
+<p>Full Attention 的显存需求与「并发请求数 $B \times$ 平均序列长度 $\bar{L}$」成正比，而 Gated DeltaNet 层的循环状态仅与「并发请求数 $B$」成正比、与 $\bar{L}$ 无关。两类层的显存占用比随实时工作负载的 $\bar{L}$ 剧烈漂移：</p>
+<p>\[\frac{M_{\text{FullAttn}}}{M_{\text{DeltaNet}}} \propto \frac{B \cdot \bar{L}}{B} = \bar{L}\]</p>
+<p>因此任何固定的静态比例切分都只对某一个特定序列长度 $\bar{L}_0$ 刚好填满；当线上请求变短时 DeltaNet 池先满而 Full Attention 池空置，请求变长时则反之。vLLM 的 <strong>Hybrid Memory Allocator</strong> 将所有层统一接入同一个共享物理内存池做<strong>动态分区</strong>，并通过自适应调整各层分配器的 Block Size 对齐物理页粒度，使两类状态随实时 $\bar{L}$ 自动此消彼长，将所有开源混合架构模型的显存浪费控制在 <strong>0%–12%</strong>。</p>
+</div>
+</details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec19-flashattention/"><span class="pager-dir">← 上一节 (L19)</span><span class="pager-title">L19 · FlashAttention 1–4</span></a>
+        <a class="pager-card next" href="../lec21-sglang-serving/"><span class="pager-dir">下一节 (L21) →</span><span class="pager-title">L21 · SGLang 推理系统</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一llm-推理服务问题与调度引擎架构">一、LLM 推理服务问题与调度引擎架构</a></li><li class="toc-h3"><a href="#1-离线-inference-与在线-serving-的本质差异">1. 离线 Inference 与在线 Serving 的本质差异</a></li><li class="toc-h3"><a href="#2-自回归生成的串行依赖与现代-llm-server-架构">2. 自回归生成的串行依赖与现代 LLM Server 架构</a></li><li class="toc-h3"><a href="#3-请求调度器循环与批处理范式演进">3. 请求调度器循环与批处理范式演进</a></li><li class="toc-h2"><a href="#二kv-cache-显存墙moe-并发放大与碎片根因">二、KV Cache 显存墙、MoE 并发放大与碎片根因</a></li><li class="toc-h3"><a href="#1-kv-cache-显存定量公式与吞吐瓶颈">1. KV Cache 显存定量公式与吞吐瓶颈</a></li><li class="toc-h3"><a href="#2-稀疏-moe-架构对-kv-cache-需求的极端放大">2. 稀疏 MoE 架构对 KV Cache 需求的极端放大</a></li><li class="toc-h3"><a href="#3-连续预分配的三重显存浪费">3. 连续预分配的三重显存浪费</a></li><li class="toc-h2"><a href="#三pagedattentionkv-cache-分页虚拟化共享与抢占">三、PagedAttention：KV Cache 分页虚拟化、共享与抢占</a></li><li class="toc-h3"><a href="#1-kv-block-抽象块表映射与按需分配流程">1. KV Block 抽象、块表映射与按需分配流程</a></li><li class="toc-h3"><a href="#2-碎片率定量推导与交互显存预算模拟">2. 碎片率定量推导与交互显存预算模拟</a></li><li class="toc-h3"><a href="#3-基于虚拟化块表的注意力计算与内核开销">3. 基于虚拟化块表的注意力计算与内核开销</a></li><li class="toc-h3"><a href="#4-基于引用计数与写时复制copy-on-write的跨序列-kv-共享">4. 基于引用计数与写时复制（Copy-on-Write）的跨序列 KV 共享</a></li><li class="toc-h3"><a href="#5-显存耗尽与请求级抢占恢复preemption-amp-recovery">5. 显存耗尽与请求级抢占恢复（Preemption &amp;amp; Recovery）</a></li><li class="toc-h3"><a href="#6-pagedattention-与操作系统虚拟内存的精确对比">6. PagedAttention 与操作系统虚拟内存的精确对比</a></li><li class="toc-h3"><a href="#7-端到端吞吐基准结果sosp-2023">7. 端到端吞吐基准结果（SOSP 2023）</a></li><li class="toc-h2"><a href="#四vllm-v017-源码级精读sosp23-对应实现">四、vLLM v0.1.7 源码级精读（SOSP'23 对应实现）</a></li><li class="toc-h3"><a href="#1-逻辑块与物理块元数据vllmblockpyl963">1. 逻辑块与物理块元数据：vllm/block.py（L9–63）</a></li><li class="toc-h3"><a href="#2-物理块空闲链表分配器blockallocatorvllmcoreblockmanagerpy-l947">2. 物理块空闲链表分配器：BlockAllocator（vllm/core/block_manager.py L9–47）</a></li><li class="toc-h3"><a href="#3-块表管理水位线准入与-cowblockspacemanagervllmcoreblockmanagerpy-l57239">3. 块表管理、水位线准入与 CoW：BlockSpaceManager（vllm/core/block_manager.py L57–239）</a></li><li class="toc-h3"><a href="#4-调度器准入与抢占vllmcoreschedulerpyl127340">4. 调度器准入与抢占：vllm/core/scheduler.py（L127–340）</a></li><li class="toc-h3"><a href="#5-pytorch-参考实现与-cuda-核函数块查找">5. PyTorch 参考实现与 CUDA 核函数块查找</a></li><li class="toc-h2"><a href="#五现代生产级-vllm-引擎的四大优化支柱">五、现代生产级 vLLM 引擎的四大优化支柱</a></li><li class="toc-h3"><a href="#支柱一最小化-cpu-开销async-schedulinggpu-native-prep-与-piecewise-cuda-gr">支柱一：最小化 CPU 开销（Async Scheduling、GPU-Native Prep 与 Piecewise CUDA Graphs）</a></li><li class="toc-h3"><a href="#支柱二高效-gpu-核函数与-deepseek-v32-算子融合实战">支柱二：高效 GPU 核函数与 DeepSeek V3.2 算子融合实战</a></li><li class="toc-h3"><a href="#支柱三推理模型并行上下文并行与-prefill-decode-混合部署">支柱三：推理模型并行、上下文并行与 Prefill-Decode 混合部署</a></li><li class="toc-h3"><a href="#支柱四面向混合架构的动态内存分配器hybrid-memory-allocator">支柱四：面向混合架构的动态内存分配器（Hybrid Memory Allocator）</a></li><li class="toc-h2"><a href="#六全讲总结与工程自测">六、全讲总结与工程自测</a></li><li class="toc-h3"><a href="#工程自测题">工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

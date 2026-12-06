@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 01：大语言模型系统导论（Introduction to LLM） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="LLM 发展演进、算力/显存瓶颈与全栈系统架构全景" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec01-intro/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/" class="active"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L01 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 01：大语言模型系统导论（Introduction to LLM）</h1>
+        <p class="chapter-subtitle">LLM 发展演进、算力/显存瓶颈与全栈系统架构全景</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec01-intro/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为卡内基梅隆大学（CMU）11-868 / 11-968 <strong>Large Language Model Systems</strong>（Fall 2026）课程导论，由语言技术研究所（LTI）李磊（Prof. Lei Li）主讲。内容涵盖课程组织与考核要求、大语言模型的能力边界与规模演进、自回归语言建模的数学基础与训练范式，以及面向超大规模模型训练与推理的系统设计核心挑战。</p>
+<h2 id="课程概况教学团队与考核要求">课程概况、教学团队与考核要求</h2>
+<h3 id="slide-01-课程封面1186811968-大语言模型系统">Slide 01 · 课程封面：11868/11968 大语言模型系统</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-01.jpg" alt="Slide 01：11868/11968 大语言模型系统封面" loading="lazy" /><figcaption>Slide 01：11868/11968 大语言模型系统封面</figcaption></figure>
+<ul>
+<li><strong>课程编号</strong>：11868 / 11968</li>
+<li><strong>课程名称</strong>：Large Language Model Systems（大语言模型系统）</li>
+<li><strong>授课教师</strong>：Lei Li（李磊）</li>
+<li><strong>开课单位</strong>：卡内基梅隆大学计算机科学学院 · 语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+<li><strong>视觉标识</strong>：页顶为课程徽标 <code>LLM SYSTEMS</code>，将神经网络大脑意象与底层系统构件（包含 <code>CUDA</code> 核函数与 <code>K / V</code> 缓存模块）结合，直观体现本课程「算法与底层系统贯通」的定位。</li>
+</ul>
+<h3 id="slide-02-本讲大纲">Slide 02 · 本讲大纲</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-02.jpg" alt="Slide 02：本讲大纲" loading="lazy" /><figcaption>Slide 02：本讲大纲</figcaption></figure>
+<p>本讲分为三个核心部分：</p>
+<ul>
+<li><strong>大语言模型的能力</strong>（Capabilities of LLMs）</li>
+<li><strong>数学基础</strong>（Mathematical Foundations）</li>
+<li><strong>大语言模型系统中的挑战</strong>（Challenges in LLM Systems）</li>
+</ul>
+<h3 id="slide-03-授课教师李磊prof-lei-li">Slide 03 · 授课教师：李磊（Prof. Lei Li）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-03.jpg" alt="Slide 03：授课教师 Prof. Lei Li 履历与研究方向" loading="lazy" /><figcaption>Slide 03：授课教师 Prof. Lei Li 履历与研究方向</figcaption></figure>
+<p><strong>所属机构</strong>：卡内基梅隆大学语言技术研究所（Carnegie Mellon University, Language Technologies Institute）</p>
+<p><strong>核心研究方向</strong>：</p>
+<ul>
+<li><strong>大语言模型</strong>（Large Language Models）：安全（Safety）、智能体（Agents）、对齐（Alignment）</li>
+<li><strong>机器翻译</strong>（Machine Translation）</li>
+<li><strong>AI 药物发现</strong>（AI Drug Discovery）</li>
+</ul>
+<p><strong>学术与工业界履历时间线</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">时间节点</th>
+<th style="text-align:left">机构</th>
+<th style="text-align:left">职位 / 学位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">2011</td>
+<td style="text-align:left">卡内基梅隆大学（CMU）计算机科学学院计算机科学系（SCS, CSD）</td>
+<td style="text-align:left">博士（PhD）</td>
+</tr>
+<tr>
+<td style="text-align:left">2011–2014</td>
+<td style="text-align:left">加州大学伯克利分校（UC Berkeley）电子工程与计算机科学系（EECS）</td>
+<td style="text-align:left">博士后（PostDoc）</td>
+</tr>
+<tr>
+<td style="text-align:left">2014–2016</td>
+<td style="text-align:left">百度深度学习研究院（Baidu, Institute of Deep Learning）</td>
+<td style="text-align:left">首席科学家（Principal Scientist）</td>
+</tr>
+<tr>
+<td style="text-align:left">2016–2021</td>
+<td style="text-align:left">字节跳动人工智能实验室（ByteDance, AI Lab）</td>
+<td style="text-align:left">创始主任（Founding Director）</td>
+</tr>
+<tr>
+<td style="text-align:left">2021–2023</td>
+<td style="text-align:left">加州大学圣塔芭芭拉分校（UC Santa Barbara）计算机科学系（CS）</td>
+<td style="text-align:left">助理教授（Assist. Prof.）</td>
+</tr>
+<tr>
+<td style="text-align:left">2023 至今</td>
+<td style="text-align:left">卡内基梅隆大学（Carnegie Mellon University）语言技术研究所（LTI）</td>
+<td style="text-align:left">教职研究员 / 教授</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="slide-04-过往代表性工作亮点">Slide 04 · 过往代表性工作亮点</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-04.jpg" alt="Slide 04：过往代表性工作亮点" loading="lazy" /><figcaption>Slide 04：过往代表性工作亮点</figcaption></figure>
+<ul>
+<li>领导并研发了字节跳动机器翻译系统 <strong>VolcTrans</strong> 与智能写作系统 <strong>Xiaomingbot</strong>（小明），已大规模部署于今日头条（Toutiao）、抖音（Douyin）、TikTok、飞书（Lark）等产品，服务超过十亿用户。</li>
+<li><strong>深度学习系统研究</strong>：
+<ul>
+<li><strong>LightSeq</strong>：面向 Transformer 模型的高性能 GPU 加速库（课程后续 <a href="../lec08-transformer-acc/">Lecture 08</a> 将专题剖析）。</li>
+</ul>
+</li>
+<li><strong>机器翻译</strong>：LegoMT、VOLT（ACL 2021 最佳论文）、mRASP、GLAT、WACO、InstructScore。</li>
+<li><strong>大语言模型</strong>：SALAM、LLaMAX、OSCA、Ginsew。</li>
+<li><strong>AI 智能体（AI Agents）</strong>：TreeDebator、SusVibes、HardTests、ALGO、ToolDec、TusoAI、spatiAlytica。</li>
+<li><strong>AI for Science</strong>：药物发现（MARS）、蛋白质设计（EnzyGen、PPDiff）。</li>
+</ul>
+<h3 id="slide-05-助教团队ta">Slide 05 · 助教团队（TA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-05.jpg" alt="Slide 05：课程助教团队" loading="lazy" /><figcaption>Slide 05：课程助教团队</figcaption></figure>
+<p>本学期助教团队（从左至右）共六位成员：</p>
+<ul>
+<li><strong>Yuheng Ding</strong></li>
+<li><strong>Rishiraj Nagarajan</strong></li>
+<li><strong>Jie Ren</strong></li>
+<li><strong>Aditya Tummala</strong></li>
+<li><strong>Sreeram Vennam</strong></li>
+<li><strong>Tianqi Xu</strong></li>
+</ul>
+<p>答疑时间（Office Hour）详见课程官网页面。</p>
+<h3 id="slide-06-不建议选修本课程的情形">Slide 06 · 不建议选修本课程的情形</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-06.jpg" alt="Slide 06：不建议选修本课程的情形" loading="lazy" /><figcaption>Slide 06：不建议选修本课程的情形</figcaption></figure>
+<ul>
+<li>如果你的目标是学习如何搭建深度学习模型以及使用 TensorFlow、PyTorch 等高层框架：
+<ul>
+<li>建议改选 <strong>11685 / 11785</strong>（深度学习导论）。</li>
+</ul>
+</li>
+<li>如果你只想学习如何调用和使用大语言模型，对底层系统实现不感兴趣：
+<ul>
+<li>建议改选 <strong>11667</strong>。</li>
+</ul>
+</li>
+<li>如果你无法按时出勤听课、按时完成编程作业与课程项目：
+<ul>
+<li><strong>警告</strong>：本课程要求扎实的底层系统编码实现（requires system implementation）。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>退课提示</strong>：如果你计划退选本课程，请尽早退课，以便其他等待名单中的同学能够顺利选入。</p>
+</blockquote>
+<h3 id="slide-07-先修要求prerequisites">Slide 07 · 先修要求（Prerequisites）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-07.jpg" alt="Slide 07：课程先修要求" loading="lazy" /><figcaption>Slide 07：课程先修要求</figcaption></figure>
+<p>选修本课程需要熟练掌握以下基础知识与技能：</p>
+<ul>
+<li><strong>数学基础</strong>：线性代数、微积分、概率论与数理统计。</li>
+<li><strong>编程能力</strong>：熟练掌握 Python，并具备 C、C++ 或 Java 编程经验（相当于 CMU 15-122 或同等水平）。</li>
+<li><strong>机器学习背景</strong>：具备机器学习先验知识者优先，但并非强制要求。</li>
+</ul>
+<h3 id="slide-08-编程作业assignments">Slide 08 · 编程作业（Assignments）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-08.jpg" alt="Slide 08：编程作业说明" loading="lazy" /><figcaption>Slide 08：编程作业说明</figcaption></figure>
+<ul>
+<li>课程包含一系列以编程实现为核心的课后作业。</li>
+<li>所有课后作业必须<strong>独立完成</strong>（严禁使用 AI 辅助写代码，NO AI coding!!）。</li>
+<li>通过这些作业，学生将从零开发 <strong>miniTorch</strong> 的核心组件，并基于自己实现的系统训练一个基于 Transformer 架构的大语言模型。</li>
+<li>作业要求编写 <strong>Python</strong> 与 <strong>C++ / CUDA</strong> 代码：
+<ul>
+<li>具备 CUDA 编程先验知识会有所帮助，但并非必需（课程将系统讲授）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-09-课程项目project">Slide 09 · 课程项目（Project）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-09.jpg" alt="Slide 09：课程项目要求" loading="lazy" /><figcaption>Slide 09：课程项目要求</figcaption></figure>
+<ul>
+<li><strong>组队规模</strong>：每组 2 至 3 人。</li>
+<li><strong>两类可选项目方向</strong>：
+<ul>
+<li><strong>系统实现类</strong>：在 miniTorch 中实现一篇 LLM 系统领域的代表性论文作为新增核心模块（不得直接调用外部 PyTorch / TensorFlow 现成代码）。</li>
+<li><strong>前沿研究类</strong>：针对 LLM 系统中的关键挑战开展研究导向型课题（以投稿顶级学术会议为目标）。</li>
+</ul>
+</li>
+<li><strong>阶段性提交材料</strong>：需依次提交开题报告（Project Proposal）、中期报告（Mid-term Report）与最终报告（Final Report）。
+<ul>
+<li>报告需包含：项目描述、拟采用的方法、数据集、评估流程与指标、算力及其他资源需求、初步实验结果。</li>
+</ul>
+</li>
+<li><strong>结课展示</strong>：课内海报展示（Poster presentation），建议附带现场系统演示（Demo）。</li>
+</ul>
+<h3 id="slide-10-计算资源computing-resources">Slide 10 · 计算资源（Computing Resources）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-10.jpg" alt="Slide 10：课程计算资源" loading="lazy" /><figcaption>Slide 10：课程计算资源</figcaption></figure>
+<ul>
+<li><strong>GPU 资源</strong>：由匹兹堡超级计算中心提供免费的 <strong>PSC Bridges-2</strong> 算力额度。
+<ul>
+<li>由于集群由 PSC 统一运维，不保证随时零排队可用。</li>
+<li>请务必尽早开始作业与项目开发；在截止时间前提交任务并获得运行结果是学生本人的责任。若因排队等原因导致任务未执行完毕，不予延期（除非 PSC 出现超过 24 小时的系统宕机）。</li>
+<li>严禁滥用或超额占用算力资源。</li>
+<li>请提前预留余量，11 月至 12 月期间预计存在集群维护停机（downtime）。</li>
+</ul>
+</li>
+<li><strong>TPU 资源</strong>：由 Google 提供（用于后续 JAX / XLA 与 Cloud TPU 推理作业）。</li>
+</ul>
+<h3 id="slide-11-迟交政策late-policy">Slide 11 · 迟交政策（Late Policy）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-11.jpg" alt="Slide 11：作业与项目迟交政策" loading="lazy" /><figcaption>Slide 11：作业与项目迟交政策</figcaption></figure>
+<ul>
+<li>如果无法满足作业与项目的既定截止日期，不应选修本课程。</li>
+<li>每迟交一天，成绩扣除 <strong>30%</strong>（30% grade discount per late day）。</li>
+<li>最终课程项目报告（Final Project Report）<strong>不允许任何迟交</strong>。</li>
+</ul>
+<hr>
+<h2 id="大语言模型的能力与演进">大语言模型的能力与演进</h2>
+<h3 id="slide-12-大纲进度大语言模型的能力">Slide 12 · 大纲进度：大语言模型的能力</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-12.jpg" alt="Slide 12：大纲进度——大语言模型的能力" loading="lazy" /><figcaption>Slide 12：大纲进度——大语言模型的能力</figcaption></figure>
+<p>当前进入本讲第一部分：<strong>大语言模型的能力</strong>（Capabilities of LLMs）；其余两部分为数学基础、大语言模型系统中的挑战。</p>
+<h3 id="slide-13-语言模型发展时间线20002024">Slide 13 · 语言模型发展时间线（2000–2024）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-13.jpg" alt="Slide 13：语言模型发展时间线" loading="lazy" /><figcaption>Slide 13：语言模型发展时间线</figcaption></figure>
+<p>本页以双层时间轴勾勒了现代神经语言模型从萌芽到爆发的关键里程碑：</p>
+<ul>
+<li><strong>上层基础演进轴（2000–2018）</strong>：
+<ul>
+<li><strong>2000</strong>：<strong>NN LM</strong>（神经网络语言模型，Bengio 等人奠定连续词向量与神经网络预测下一词的范式）。</li>
+<li><strong>2018</strong>：<strong>BERT</strong>（基于 Transformer 编码器的双向掩码预训练语言模型，开启「预训练—微调」时代）。</li>
+</ul>
+</li>
+<li><strong>下层大模型爆发轴（2020–2024）</strong>：
+<ul>
+<li><strong>2020</strong>：OpenAI 发布 <strong>GPT-3</strong>，展示大规模自回归模型的上下文学习能力。</li>
+<li><strong>2022</strong>：OpenAI 发布 <strong>ChatGPT</strong>，基于指令微调与人类反馈强化学习引发全球 AI 浪潮。</li>
+<li><strong>2023</strong>：Meta AI 开源 <strong>LLaMA</strong> 系列，引爆开源大模型生态；Anthropic 推出 <strong>Claude</strong>（Meet Claude）。</li>
+<li><strong>2024</strong>：Google 发布多模态大模型 <strong>Gemini</strong>；<strong>DeepSeek</strong> 推出 <strong>R1</strong> 推理模型，开启开源强推理模型新阶段。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-14-大语言模型的参数规模演进scale-of-llms">Slide 14 · 大语言模型的参数规模演进（Scale of LLMs）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-14.jpg" alt="Slide 14：大语言模型参数规模演进对数散点图" loading="lazy" /><figcaption>Slide 14：大语言模型参数规模演进对数散点图</figcaption></figure>
+<p>本页展示了 2016 至 2026 年间代表性语言模型参数规模（纵轴为对数坐标 <code>size(B)</code>，单位为十亿参数，横跨 $10^{-2}\text{B}$ 至 $10{,}000\text{B}$ 共 6 个数量级；注：原图纵轴刻度因取整显示将 $0.01$ 与 $0.1$ 均标为 <code>0</code>）的指数级增长趋势：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">年份</th>
+<th style="text-align:left">代表模型</th>
+<th style="text-align:left">图中所示大致参数量级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">2017</td>
+<td style="text-align:left">Transformer</td>
+<td style="text-align:left">约 0.065B（65M）</td>
+</tr>
+<tr>
+<td style="text-align:center">2018</td>
+<td style="text-align:left">GPT-1</td>
+<td style="text-align:left">约 0.117B（117M）</td>
+</tr>
+<tr>
+<td style="text-align:center">2019</td>
+<td style="text-align:left">GPT-2</td>
+<td style="text-align:left">约 1.5B</td>
+</tr>
+<tr>
+<td style="text-align:center">2020</td>
+<td style="text-align:left">GPT-3</td>
+<td style="text-align:left">175B</td>
+</tr>
+<tr>
+<td style="text-align:center">2021</td>
+<td style="text-align:left">Gopher</td>
+<td style="text-align:left">280B</td>
+</tr>
+<tr>
+<td style="text-align:center">2022</td>
+<td style="text-align:left">PaLM</td>
+<td style="text-align:left">540B</td>
+</tr>
+<tr>
+<td style="text-align:center">2023</td>
+<td style="text-align:left">GPT-4</td>
+<td style="text-align:left">约 1,800B（1.8T 级 MoE 估计）</td>
+</tr>
+<tr>
+<td style="text-align:center">2024</td>
+<td style="text-align:left">LLaMA 3.1 / DeepSeek-V3</td>
+<td style="text-align:left">405B（稠密）/ 671B（MoE）</td>
+</tr>
+<tr>
+<td style="text-align:center">2025</td>
+<td style="text-align:left">Qwen3 / Kimi K2</td>
+<td style="text-align:left">235B（MoE）/ 约 1,000B（1T MoE）</td>
+</tr>
+<tr>
+<td style="text-align:center">2026</td>
+<td style="text-align:left">DeepSeek-V4-Pro / Kimi K3</td>
+<td style="text-align:left">约 1,600B / 约 3,000B 级超大规模前沿模型</td>
+</tr>
+</tbody>
+</table></div>
+<p>从 2017 年数千万参数到 2026 年数万亿参数，模型规模在不到十年间增长了四个以上数量级，直接倒逼底层算力、显存、互联与系统软件架构的全面革新。</p>
+<h3 id="slide-15-本课程的学习目标">Slide 15 · 本课程的学习目标</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-15.jpg" alt="Slide 15：本课程的学习目标" loading="lazy" /><figcaption>Slide 15：本课程的学习目标</figcaption></figure>
+<ul>
+<li><strong>理解现代 LLM 系统的核心技术</strong>
+<ul>
+<li>例如：训练一个 100B 到 1T 参数规模的模型，究竟需要多少计算、显存与通信资源？</li>
+</ul>
+</li>
+<li><strong>掌握实现 LLM 系统关键组件的工程能力</strong>
+<ul>
+<li>面向 LLM 的高性能 CUDA 核函数（Fast CUDA kernel for LLM）</li>
+<li>可扩展的分布式训练系统（Scalable training system）</li>
+<li>高效推理引擎（Efficient inference）</li>
+<li>面向在线服务的显存管理机制（Memory management for serving）</li>
+</ul>
+</li>
+<li><strong>前沿创新能力</strong>：发掘新机会，并在 LLM 系统研究中解决新的关键工程与科学挑战。</li>
+</ul>
+<h3 id="slide-16-应用示例营销文案与推文生成">Slide 16 · 应用示例：营销文案与推文生成</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-16.jpg" alt="Slide 16：应用示例——生成课程推广推文" loading="lazy" /><figcaption>Slide 16：应用示例——生成课程推广推文</figcaption></figure>
+<p><strong>用户输入（Prompt）</strong>：</p>
+<blockquote>
+<p>为我在卡内基梅隆大学（CMU，位于匹兹堡）开设的《大语言模型系统》课程撰写一条具有传播力的推文，请参考课程简介页面：<code>https://llmsystem.github.io/llmsystem2026fall/</code></p>
+</blockquote>
+<p><strong>ChatGPT 输出</strong>：</p>
+<blockquote>
+<p>Ready to build the future of AI?（准备好构建 AI 的未来了吗？）</p>
+<p>今年秋季 CMU 开设：《Large Language Model Systems》</p>
+<ul>
+<li>深入探索 LLM 系统设计、底层实现与大规模扩展。</li>
+<li>攻克智能体（Agents）、微调与系统效率等前沿课题。</li>
+<li>在 AI 创新中心匹兹堡开启学习之旅。</li>
+<li>详情链接（Details Here）</li>
+</ul>
+<p><code>#AI #LLM #CMU #TechInnovation</code></p>
+</blockquote>
+<h3 id="slide-17-大语言模型的核心能力图谱">Slide 17 · 大语言模型的核心能力图谱</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-17.jpg" alt="Slide 17：大语言模型的核心能力图谱" loading="lazy" /><figcaption>Slide 17：大语言模型的核心能力图谱</figcaption></figure>
+<p>中心节点 <strong>LLM</strong> 作为统一通用引擎，向外辐射六类高频日常与专业能力：</p>
+<ol>
+<li><strong>翻译</strong>（Translate）</li>
+<li><strong>解答日常生活问题</strong>（Answer daily life questions）</li>
+<li><strong>数学计算</strong>（Math Calculation）</li>
+<li><strong>编写代码</strong>（Write Code）</li>
+<li><strong>润色邮件</strong>（Polish Email）</li>
+<li><strong>文本摘要</strong>（Summarize）</li>
+</ol>
+<h3 id="slide-18-能力展示机器翻译google-mt-vs-chatgptgpt-4">Slide 18 · 能力展示：机器翻译（Google MT vs. ChatGPT/GPT-4）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-18.jpg" alt="Slide 18：机器翻译对比——Google MT 与 ChatGPT/GPT-4" loading="lazy" /><figcaption>Slide 18：机器翻译对比——Google MT 与 ChatGPT/GPT-4</figcaption></figure>
+<p>本页以中文网络俚语「<strong>他上班天天摸鱼</strong>」的英译为例，对比传统机器翻译系统与大语言模型的语境理解能力：</p>
+<ul>
+<li><strong>Google MT（左侧）</strong>：
+<ul>
+<li>输入：<code>他上班天天摸鱼</code>（拼音：<code>Tā shàngbān tiāntiān mō yú</code>）</li>
+<li>译文：<code>He fishes every day at work</code>（直译为「他每天在公司钓鱼」，未能识别俚语引申义）。</li>
+</ul>
+</li>
+<li><strong>ChatGPT / GPT-4（右侧）</strong>：
+<ul>
+<li>用户指令：<code>Please translate &quot;他上班天天摸鱼&quot;</code></li>
+<li>模型回复：短语「他上班天天摸鱼」译为英文是 <code>&quot;He slacks off at work every day&quot;</code>。其中「摸鱼」（mō yú）是中文俚语，字面意思是「touching fish」，但在日常语境中通常指偷懒、消极怠工，尤指在工作时间不务正业。</li>
+</ul>
+</li>
+</ul>
+<p>这一对比说明，大模型凭借海量语料习得的语用知识，能够准确把握跨文化隐喻与语境含义。</p>
+<h3 id="slide-19-能力展示模仿用户风格的聊天机器人whatsapp-llama">Slide 19 · 能力展示：模仿用户风格的聊天机器人（WhatsApp-Llama）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-19.jpg" alt="Slide 19：模仿用户风格的聊天机器人" loading="lazy" /><figcaption>Slide 19：模仿用户风格的聊天机器人</figcaption></figure>
+<ul>
+<li>开源项目地址：<code>https://github.com/Ads-cmu/WhatsApp-Llama</code></li>
+<li>使用个人 WhatsApp 聊天记录进行微调（大约 10 段聊天记录即可满足训练需求），仅需数小时即可完成训练。</li>
+<li>微调后的模型能够生成高度模仿特定用户说话语气与表达习惯的回复。</li>
+</ul>
+<h3 id="slide-20-能力展示按指定风格改写文本yoda-风格">Slide 20 · 能力展示：按指定风格改写文本（Yoda 风格）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-20.jpg" alt="Slide 20：少样本风格改写——尤达大师语序" loading="lazy" /><figcaption>Slide 20：少样本风格改写——尤达大师语序</figcaption></figure>
+<p>展示大语言模型的<strong>少样本上下文学习</strong>（Few-shot In-context Learning）能力：</p>
+<ul>
+<li><strong>用户输入</strong>：
+<blockquote>
+<p>请按尤达（Yoda）的说话风格改写下面这句话。这里有几个示例：</p>
+<ul>
+<li><code>You have much to learn.</code> → <code>Much to learn, you still have.</code></li>
+<li><code>I would say you have found someone, hmmm?</code> → <code>Found someone, you have, I would say, hmmm?</code></li>
+<li><code>You should not drive that fast.</code> →</li>
+</ul>
+</blockquote>
+</li>
+<li><strong>ChatGPT 输出</strong>：
+<blockquote>
+<p><code>Drive that fast, you should not.</code></p>
+</blockquote>
+</li>
+</ul>
+<p>无需更新模型权重，仅凭两个提示示例即可归纳出宾语前置的句法变换规律。</p>
+<h3 id="slide-21-能力展示常识推理commonsense-reasoning">Slide 21 · 能力展示：常识推理（Commonsense Reasoning）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-21.jpg" alt="Slide 21：常识推理——Winograd 模式消歧" loading="lazy" /><figcaption>Slide 21：常识推理——Winograd 模式消歧</figcaption></figure>
+<p>展示类似 Winograd Schema 的指代消解与常识推理任务：</p>
+<ul>
+<li><strong>用户输入</strong>：
+<blockquote>
+<p>填空：<code>Steven was disgusted that Robert chose to cook pork for dinner, because _ was a vegetarian.</code>（史蒂文对罗伯特晚餐选择做猪肉感到厌恶，因为 ___ 是素食主义者。）</p>
+<ul>
+<li><code>&quot;option1&quot;: &quot;Steven&quot;</code>，<code>&quot;option2&quot;: &quot;Robert&quot;</code></li>
+</ul>
+</blockquote>
+</li>
+<li><strong>ChatGPT 输出</strong>：
+<blockquote>
+<p>正确答案是 <code>&quot;Steven&quot;</code>（<code>The correct answer is &quot;Steven&quot;</code>）。</p>
+</blockquote>
+</li>
+</ul>
+<h3 id="slide-22-能力展示数学推理math-reasoning">Slide 22 · 能力展示：数学推理（Math Reasoning）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-22.jpg" alt="Slide 22：数学应用题分步推理" loading="lazy" /><figcaption>Slide 22：数学应用题分步推理</figcaption></figure>
+<p>展示小学算术应用题的<strong>思维链</strong>（Chain-of-Thought）分步推导能力：</p>
+<ul>
+<li><strong>用户输入</strong>：
+<blockquote>
+<p>Roger 原先有 4 个网球。他又买了 2 筒网球，每筒有 3 个网球。他现在一共有多少个网球？</p>
+</blockquote>
+</li>
+<li><strong>ChatGPT 输出</strong>：
+<blockquote>
+<p>Roger 最初有 4 个网球。他又买了 2 筒网球，每筒 3 个，因此新增了 $2\text{ 筒} \times 3\text{ 个/筒} = 6\text{ 个}$ 网球。
+因此，Roger 现在总计有 $4 + 6 = 10$ 个网球。</p>
+</blockquote>
+</li>
+</ul>
+<h3 id="slide-23-能力展示通过沃顿商学院-mba-考试">Slide 23 · 能力展示：通过沃顿商学院 MBA 考试</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-23.jpg" alt="Slide 23：NBC News 报道 ChatGPT 通过沃顿商学院 MBA 考试" loading="lazy" /><figcaption>Slide 23：NBC News 报道 ChatGPT 通过沃顿商学院 MBA 考试</figcaption></figure>
+<p>本页引用 2023 年 1 月 23 日 <strong>NBC News</strong>（记者 Kalhan Rosenblatt）的专题报道截图：</p>
+<ul>
+<li><strong>新闻标题</strong>：<em>ChatGPT passes MBA exam given by a Wharton professor</em>（ChatGPT 通过了沃顿商学院教授出题的 MBA 考试）。</li>
+<li><strong>导语</strong>：宾夕法尼亚大学沃顿商学院教授 Christian Terwiesch 撰文指出，该聊天机器人在测试中的表现「对商学院教育具有深远影响」。</li>
+<li><strong>核心结论</strong>：ChatGPT 在该门 MBA 运营管理考试中取得了 <strong>B- 至 B</strong> 的成绩。</li>
+</ul>
+<h3 id="slide-24-mba-考试案例circored-工艺瓶颈分析题目">Slide 24 · MBA 考试案例：Circored 工艺瓶颈分析题目</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-24.jpg" alt="Slide 24：沃顿 MBA 运营管理考试原题——Circored 工艺流程" loading="lazy" /><figcaption>Slide 24：沃顿 MBA 运营管理考试原题——Circored 工艺流程</figcaption></figure>
+<p>本页展示了上述沃顿商学院 MBA 考试中的一道真实运筹与流程管理考题（源自论文 <em>Christian Terwiesch. Would Chat GPT3 Get a Wharton MBA? 2023</em>）：</p>
+<p><strong>题目内容</strong>：
+拉丁美洲的 Circored 工艺用于生产直接还原铁（Direct Reduced Iron）。生产流程从铁矿粉料堆开始，矿石需依次经过以下七道工序，最终产出直接还原铁压块。各工序及其产能如下：</p>
+<ul>
+<li><strong>预热器（Pre-Heater）</strong>：每小时 60 吨</li>
+<li><strong>锁气料斗（Lock Hoppers）</strong>：每小时 55 吨</li>
+<li><strong>第一反应器（First reactor）</strong>：最多容纳 14 吨铁矿，且物料需在反应器内停留 15 分钟</li>
+<li><strong>第二反应器（Second reactor）</strong>：最多容纳 200 吨铁矿，且物料需在反应器内停留 4 小时</li>
+<li><strong>闪速加热器（Flash heater）</strong>：每小时 62.5 吨</li>
+<li><strong>出料装置（Discharge）</strong>：每小时 59 吨</li>
+<li><strong>压块成型（Briquetting）</strong>：共 3 台机器，每台每小时 27.5 吨</li>
+</ul>
+<p><strong>问题</strong>：该工艺流程的瓶颈位于何处？整个流程的总体产能是多少？请说明理由。</p>
+<h3 id="slide-25-mba-考试案例chatgpt-的分步推理作答">Slide 25 · MBA 考试案例：ChatGPT 的分步推理作答</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-25.jpg" alt="Slide 25：ChatGPT 对 Circored 工艺瓶颈题的分步解答" loading="lazy" /><figcaption>Slide 25：ChatGPT 对 Circored 工艺瓶颈题的分步解答</figcaption></figure>
+<p><strong>ChatGPT 解答内容</strong>：</p>
+<p>为了找出 Circored 工艺中的瓶颈以及整体流程产能，我们需要逐一核算每道工序的产能。在任何生产流程中，瓶颈都是吞吐率最低的那道工序，因为它限制了整个系统的运行速率。</p>
+<p>给定各工序产能计算如下：</p>
+<ol>
+<li><strong>预热器（Pre-Heater）</strong>：$60\text{ 吨/小时}$</li>
+<li><strong>锁气料斗（Lock Hoppers）</strong>：$55\text{ 吨/小时}$</li>
+<li><strong>第一反应器（First Reactor）</strong>：总容量 14 吨，每批耗时 15 分钟（0.25 小时），因此吞吐率为：
+\[\frac{14\text{ tons}}{0.25\text{ hours}} = 56\text{ tons per hour}\]</li>
+<li><strong>第二反应器（Second Reactor）</strong>：总容量 200 吨，每批耗时 4 小时，因此吞吐率为：
+\[\frac{200\text{ tons}}{4\text{ hours}} = 50\text{ tons per hour}\]</li>
+<li><strong>闪速加热器（Flash Heater）</strong>：$62.5\text{ 吨/小时}$</li>
+<li><strong>出料装置（Discharge）</strong>：$59\text{ 吨/小时}$</li>
+<li><strong>压块成型（Briquetting）</strong>：3 台机器，每台每小时 27.5 吨，总吞吐率为：
+\[3 \times 27.5\text{ tons per hour} = 82.5\text{ tons per hour}\]</li>
+</ol>
+<p>将各工序产能逐一比较后得出结论：Circored 工艺的瓶颈是<strong>第二反应器（Second Reactor）</strong>，整体流程产能为每小时 50 吨……</p>
+<h3 id="slide-26-mba-考试案例自动生成并执行-python-代码验证">Slide 26 · MBA 考试案例：自动生成并执行 Python 代码验证</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-26.jpg" alt="Slide 26：ChatGPT 生成并执行 Python 代码验证答案" loading="lazy" /><figcaption>Slide 26：ChatGPT 生成并执行 Python 代码验证答案</figcaption></figure>
+<p>ChatGPT 不仅能以自然语言推导，甚至能够<strong>自动编写代码来验证计算结果</strong>——它连接到外部 Python 执行引擎，运行程序并获取确定性输出：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Capacities of each step in tons per hour</span>
+pre_heater = <span class="hljs-number">60</span>
+lock_hoppers = <span class="hljs-number">55</span>
+first_reactor = <span class="hljs-number">14</span> / <span class="hljs-number">0.25</span>
+second_reactor = <span class="hljs-number">200</span> / <span class="hljs-number">4</span>
+flash_heater = <span class="hljs-number">62.5</span>
+discharge = <span class="hljs-number">59</span>
+briquetting = <span class="hljs-number">3</span> * <span class="hljs-number">27.5</span>
+
+<span class="hljs-comment"># Identifying the bottleneck (the smallest capacity) and overall process capacity</span>
+capacities = {
+    <span class="hljs-string">&quot;Pre-Heater&quot;</span>: pre_heater,
+    <span class="hljs-string">&quot;Lock Hoppers&quot;</span>: lock_hoppers,
+    <span class="hljs-string">&quot;First Reactor&quot;</span>: first_reactor,
+    <span class="hljs-string">&quot;Second Reactor&quot;</span>: second_reactor,
+    <span class="hljs-string">&quot;Flash Heater&quot;</span>: flash_heater,
+    <span class="hljs-string">&quot;Discharge&quot;</span>: discharge,
+    <span class="hljs-string">&quot;Briquetting&quot;</span>: briquetting,
+}
+bottleneck_step = <span class="hljs-built_in">min</span>(capacities, key=capacities.get)
+bottleneck_capacity = capacities[bottleneck_step]
+
+(bottleneck_step, bottleneck_capacity)
+</code></pre>
+<p><strong>Python 引擎执行结果</strong>：</p>
+<pre><code class="hljs language-text">(&#x27;Second Reactor&#x27;, 50.0)
+</code></pre>
+<p>这标志着大语言模型从纯文本生成迈向了<strong>工具调用</strong>（Tool Use）与可执行推理。</p>
+<h3 id="slide-27-能力展示编程与代码生成寻找山峰元素">Slide 27 · 能力展示：编程与代码生成（寻找山峰元素）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-27.jpg" alt="Slide 27：代码生成案例——寻找数组中的所有峰值" loading="lazy" /><figcaption>Slide 27：代码生成案例——寻找数组中的所有峰值</figcaption></figure>
+<ul>
+<li><strong>用户输入</strong>：
+<blockquote>
+<p>给定一个下标从 0 开始的数组 <code>mountain</code>，你的任务是找出数组中的所有峰值（peaks），请编写一段 Python 程序。</p>
+</blockquote>
+</li>
+<li><strong>ChatGPT 输出</strong>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">find_peaks</span>(<span class="hljs-params">mountain</span>):
+    peaks = []
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">1</span>, <span class="hljs-built_in">len</span>(mountain) - <span class="hljs-number">1</span>):
+        <span class="hljs-keyword">if</span> mountain[i] &gt; mountain[i - <span class="hljs-number">1</span>] <span class="hljs-keyword">and</span> mountain[i] &gt; mountain[i + <span class="hljs-number">1</span>]:
+            peaks.append(i)
+    <span class="hljs-keyword">return</span> peaks
+</code></pre>
+<h3 id="slide-28-能力展示多模态文生图案例">Slide 28 · 能力展示：多模态文生图案例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-28.jpg" alt="Slide 28：大语言模型驱动的多模态图像生成案例" loading="lazy" /><figcaption>Slide 28：大语言模型驱动的多模态图像生成案例</figcaption></figure>
+<p>本页并列展示了两个结合大模型理解与图像生成的创意案例：</p>
+<ul>
+<li><strong>左图提示词</strong>：<code>please draw a llama climbing along the &quot;walking into the sky&quot; on the campus of CMU</code>（请画一只羊驼沿着 CMU 校园内的标志性雕塑《走向天空》向上攀登）。生成图像准确还原了 CMU 校园内斜向升空的《Walking to the Sky》人物雕塑，并在顶端叠加了一只向前迈步的羊驼（暗喻 LLaMA 模型）。</li>
+<li><strong>右图提示词</strong>：<code>please draw an image for my slides about &quot;The power of Large Language Models&quot;</code>（请为我关于「大语言模型的力量」的幻灯片绘制一张配图）。生成图像呈现了一个科幻风格的发光神经网络大脑与数字矩阵人物，象征大语言模型的知识与算力潜能。</li>
+</ul>
+<hr>
+<h2 id="大语言模型的数学基础与训练框架">大语言模型的数学基础与训练框架</h2>
+<h3 id="slide-29-大纲进度数学基础">Slide 29 · 大纲进度：数学基础</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-29.jpg" alt="Slide 29：大纲进度——数学基础" loading="lazy" /><figcaption>Slide 29：大纲进度——数学基础</figcaption></figure>
+<p>当前进入本讲第二部分：<strong>数学基础</strong>（Mathematical Foundations），从概率建模、架构谱系、训练范式与评测体系四个维度形式化剖析大语言模型。</p>
+<h3 id="slide-30-下一词元预测的概率模型">Slide 30 · 下一词元预测的概率模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-30.jpg" alt="Slide 30：下一词元预测的概率模型示意图" loading="lazy" /><figcaption>Slide 30：下一词元预测的概率模型示意图</figcaption></figure>
+<p>语言模型的核心本质是对下一个词元（Token）的条件概率分布进行建模：</p>
+<p>\[P(\text{next word } y_t \mid \text{Prompt } x,\ \text{previous words } y_{1:t-1})\]</p>
+<p>图中通过一个神经网络将输入上文映射到词表上的概率分布，给出了两个直观示例：</p>
+<ul>
+<li>输入：<code>Santa Barbara has very nice ____</code>（圣塔芭芭拉有非常棒的 ____）
+<ul>
+<li>候选词概率：<code>beach</code>（海滩）$0.5$、<code>weather</code>（天气）$0.4$、<code>snow</code>（雪）$0.01$。</li>
+</ul>
+</li>
+<li>输入：<code>Pittsburgh is a city of ____</code>（匹兹堡是一座 ____ 之城）
+<ul>
+<li>候选词概率：<code>bridges</code>（桥梁）$0.6$、<code>corn</code>（玉米）$0.02$。</li>
+</ul>
+</li>
+</ul>
+<p>模型通过在海量语料中学习世界知识与统计规律，将高概率赋予语义与事实均合理的后继词元。</p>
+<h3 id="slide-31-语言模型的数学形式化">Slide 31 · 语言模型的数学形式化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-31.jpg" alt="Slide 31：语言模型的数学形式化——链式法则分解" loading="lazy" /><figcaption>Slide 31：语言模型的数学形式化——链式法则分解</figcaption></figure>
+<p>利用概率论的<strong>链式法则</strong>（Chain Rule），任意完整句子的联合概率可以分解为一系列逐词条件概率的连乘。以句子 <code>&quot;Pittsburgh is a city of bridges&quot;</code> 为例：</p>
+<p>\[\begin{aligned}
+P(\text{"Pittsburgh is a city of bridges"}) &= P(\text{"Pittsburgh"}) \cdot P(\text{"is"} \mid \text{"Pittsburgh"}) \\
+&\quad \cdot P(\text{"a"} \mid \text{"Pittsburgh is"}) \cdot P(\text{"city"} \mid \dots) \\
+&\quad \cdot P(\text{"of"} \mid \dots) \cdot P(\text{"bridges"} \mid \dots)
+\end{aligned}\]</p>
+<p>对长度为 $T$ 的一般词元序列 $x_{1..T}$，其概率建模公式写作（沿用本页幻灯片记法）：</p>
+<p>\[\text{Prob.}(x_{1..T}) = \prod_{t=1}^{T} P(x_{t+1} \mid x_{1..t})\]</p>
+<p>其中每一步的条件概率分布 $P(x_{t+1} \mid x_{1..t})$ 均由神经网络进行预测——典型网络结构包括 <strong>Transformer 网络</strong>、<strong>卷积神经网络（CNN）</strong> 以及 <strong>循环神经网络（RNN）</strong>。</p>
+<h3 id="slide-32-为何-chatgpt-正在重塑-ai-格局">Slide 32 · 为何 ChatGPT 正在重塑 AI 格局</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-32.jpg" alt="Slide 32：为何 ChatGPT 正在重塑 AI 格局" loading="lazy" /><figcaption>Slide 32：为何 ChatGPT 正在重塑 AI 格局</figcaption></figure>
+<ul>
+<li><strong>海量原始数据预训练 + 少量人类反馈对齐</strong>：在超大规模原始语料（例如早期 300B 级词元，如今已达数十万亿词元）上进行预训练，并结合小规模高质量人类反馈数据对齐。</li>
+<li><strong>指令遵循（Instruction Following）</strong>：用户可直接通过自然语言指令驱动模型，大幅降低交互与使用门槛。</li>
+<li><strong>上下文学习（In-context Learning）</strong>：无需重新训练参数，仅在推理使用时提供少量示例，即可良好泛化到多样化的下游任务。</li>
+</ul>
+<h3 id="slide-33-语言模型的三种架构类型">Slide 33 · 语言模型的三种架构类型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-33.jpg" alt="Slide 33：语言模型的三种架构类型对比" loading="lazy" /><figcaption>Slide 33：语言模型的三种架构类型对比</figcaption></figure>
+<p>根据编码器（Encoder）与解码器（Decoder）的组合方式，现代神经语言模型分为三大架构家族：</p>
+<ol>
+<li><strong>仅编码器（Encoder-only）</strong>
+<ul>
+<li>典型范式：掩码语言模型（Masked LM）、非自回归模型（Non-autoregressive）。</li>
+<li>结构图示：仅包含单一 <code>Encoder</code> 模块，采用双向注意力机制。</li>
+</ul>
+</li>
+<li><strong>编码器—解码器（Encoder-Decoder）</strong>
+<ul>
+<li>结构图示：<code>Encoder</code> 对输入序列进行编码后，通过跨注意力连接（Cross-Attention）将隐状态传递至 <code>Decoder</code> 生成目标序列。</li>
+</ul>
+</li>
+<li><strong>仅解码器（Decoder-only）</strong>
+<ul>
+<li>典型范式：自回归语言模型（Autoregressive）。</li>
+<li>结构图示：仅包含单一 <code>Decoder</code> 模块，采用因果掩码（Causal Mask）逐词元自左向右生成。</li>
+</ul>
+</li>
+</ol>
+<h3 id="slide-34-仅编码器语言模型encoder-only-lm">Slide 34 · 仅编码器语言模型（Encoder-only LM）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-34.jpg" alt="Slide 34：仅编码器语言模型——BERT 掩码预测示意图" loading="lazy" /><figcaption>Slide 34：仅编码器语言模型——BERT 掩码预测示意图</figcaption></figure>
+<ul>
+<li><strong>掩码预测（Masked Prediction）</strong>：以 <strong>BERT</strong> 为代表，建模被掩码词元在完整双向语境下的条件概率 $P(x_{\text{mask}} \mid x)$。</li>
+<li><strong>也可用于语言生成</strong>：例如非自回归翻译（NAT）以及可逆双工模型 <strong>REDER</strong>（Reversible Duplex Model）。</li>
+<li><strong>图示解析（BERT 预训练示例）</strong>：
+<ul>
+<li>输入序列经过 <code>Transformer layer</code> 双向编码：<code>[CLS] John visited [MASK] yesterday and really [MASK] all it [SEP] I like Madonna.</code></li>
+<li>模型在对应输出位置同时完成两项任务：
+<ul>
+<li><code>[CLS]</code> 位置预测下一句关系分类标签 <code>NotNext</code>；</li>
+<li>两个 <code>[MASK]</code> 位置分别还原被遮蔽的词元 <code>Pittsburgh</code> 与 <code>like</code>。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-35-编码器解码器语言模型encoder-decoder-lm">Slide 35 · 编码器—解码器语言模型（Encoder-Decoder LM）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-35.jpg" alt="Slide 35：编码器—解码器语言模型架构示意图" loading="lazy" /><figcaption>Slide 35：编码器—解码器语言模型架构示意图</figcaption></figure>
+<ul>
+<li>直接对条件序列概率 $P(Y \mid X)$ 建模（典型场景为序列到序列翻译与摘要）。</li>
+<li><strong>编码器（Encoder）</strong> 可选结构：双向 LSTM（Bi-LSTM）、Transformer、CNN。</li>
+<li><strong>解码器（Decoder）</strong> 可选结构：LSTM、自回归 Transformer、非自回归 Transformer（Non-auto Transformer）、CNN。</li>
+<li><strong>图示解析（中译英示例）</strong>：
+<ul>
+<li>源语言输入进入 <code>Encoder</code>：<code>Zh: 我喜欢唱歌和跳舞。</code></li>
+<li><code>Encoder</code> 输出上下文表示并馈入 <code>Decoder</code>；<code>Decoder</code> 结合已生成的目标前缀（训练时为移位目标序列 <code>En: I like singing and dancing.</code>）逐步预测目标英语句子 <code>En: I like singing and dancing.</code>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-36-仅解码器语言模型decoder-only-lm">Slide 36 · 仅解码器语言模型（Decoder-only LM）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-36.jpg" alt="Slide 36：仅解码器语言模型——因果自回归示意图" loading="lazy" /><figcaption>Slide 36：仅解码器语言模型——因果自回归示意图</figcaption></figure>
+<ul>
+<li><strong>因果语言模型（Causal Language Model）</strong>：按从左到右的严格因果顺序分解联合概率：
+\[P(X) = \prod_{n=1}^{N} P(x_n \mid x_{1..n-1})\]</li>
+<li><strong>模型结构选择</strong>：Transformer 或单向（uni-directional）LSTM。</li>
+<li><strong>工程地位</strong>：当今大语言模型（GPT、LLaMA、DeepSeek、Qwen、Claude 等）<strong>最主流的架构选择</strong>。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li>底部输入序列依次为 <code>[BOS]</code>、<code>Pgh</code>、<code>is</code>、<code>a</code>、<code>city</code>、<code>of</code>；</li>
+<li>经 <code>Decoder</code> 模块的因果注意力处理后，每个位置向右偏移一步预测下一个词元，顶部输出依次为 <code>Pgh</code>、<code>is</code>、<code>a</code>、<code>city</code>、<code>of</code>、<code>bridges</code>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-37-大语言模型学习框架pre-training-sft-rl">Slide 37 · 大语言模型学习框架（Pre-training → SFT → RL）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-37.jpg" alt="Slide 37：大语言模型三阶段学习框架流程图" loading="lazy" /><figcaption>Slide 37：大语言模型三阶段学习框架流程图</figcaption></figure>
+<p>本页以流程图展示了现代大语言模型从原始语料到可用对话助手的<strong>三阶段训练流水线</strong>：</p>
+<ol>
+<li><strong>第一阶段：预训练（Pre-training）</strong>
+<ul>
+<li><strong>输入数据</strong>：海量无标注原始文本语料（Raw text corpus），来源包括维基百科（wiki）、书籍（books）、Reddit 论坛等。</li>
+<li><strong>产出</strong>：掌握语言规律与海量世界知识的基座模型（图示中捧书阅读的机器人）。</li>
+</ul>
+</li>
+<li><strong>第二阶段：监督微调（Supervised Fine-tuning, SFT）</strong>
+<ul>
+<li>在高质量指令—回答对数据上微调基座模型，使其学会遵循用户问题并组织对话（图示中带耳麦的对话机器人）。</li>
+</ul>
+</li>
+<li><strong>第三阶段：强化学习对齐（RL）</strong>
+<ul>
+<li><strong>输入数据</strong>：针对同一问题（例如 <code>Question: Why is the sky blue?</code>）采样的多条候选回答构成的<strong>偏好数据（Preference data）</strong>（例如优质回答 <code>&quot;The sky appears blue because ...&quot;</code> 对比次优回答 <code>&quot;The sky is not always blue ...&quot;</code>）。</li>
+<li><strong>产出</strong>：与人类价值观、有用性及安全性高度对齐的最终对话助手模型。</li>
+</ul>
+</li>
+</ol>
+<h3 id="slide-38-语言模型的预训练pre-training">Slide 38 · 语言模型的预训练（Pre-training）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-38.jpg" alt="Slide 38：语言模型预训练的三要素" loading="lazy" /><figcaption>Slide 38：语言模型预训练的三要素</figcaption></figure>
+<p>预训练阶段围绕数据、架构与损失函数三大支柱展开：</p>
+<ul>
+<li><strong>数据（Raw Text Corpus）</strong>：
+<ul>
+<li>规模越大越好，通常从互联网大规模抓取（例如现代前沿模型已达到 <strong>33T tokens</strong> 级别）。</li>
+<li>数据质量同样至关重要：维基百科、出版书籍、经过严格过滤的 Reddit 帖子等高质量语料对模型能力起决定性作用。</li>
+</ul>
+</li>
+<li><strong>模型架构设计（Design of Model Architecture）</strong>：
+<ul>
+<li>稀疏注意力（Sparse Attention）、混合专家架构（Mixture of Experts, MoE）、旋转位置编码（RoPE）等（将在 <a href="../lec05-llm-architecture/">Lecture 05</a> 与 <a href="../lec14-moe/">Lecture 14</a> 深入讨论）。</li>
+</ul>
+</li>
+<li><strong>训练损失（Training Loss）</strong>：
+<ul>
+<li>针对下一词元预测的<strong>交叉熵损失</strong>（Cross-entropy loss）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-39-训练目标自回归交叉熵损失">Slide 39 · 训练目标：自回归交叉熵损失</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-39.jpg" alt="Slide 39：训练目标——自回归交叉熵损失" loading="lazy" /><figcaption>Slide 39：训练目标——自回归交叉熵损失</figcaption></figure>
+<p>给定参数为 $\theta$ 的语言模型以及长度为 $N$ 的词元序列 $(x_1, \dots, x_N)$，预训练最小化序列上的平均负对数似然，即<strong>交叉熵损失（Cross Entropy Loss）</strong>：</p>
+<p>\[CE = -\frac{1}{N} \sum_{n=1}^{N} \log P_\theta(x_n \mid x_{<n})\]</p>
+<p>图示再次呈现解码器的并行前向对齐计算：训练期间，所有位置 <code>[BOS] → Pgh</code>、<code>Pgh → is</code>、<code>is → a</code>、<code>a → city</code>、<code>city → of</code>、<code>of → bridges</code> 的交叉熵损失可利用因果注意力掩码在单次前向传播中并行计算，大幅提升 GPU 矩阵计算利用率。</p>
+<h3 id="slide-40-语言模型性能评估困惑度与参考指标">Slide 40 · 语言模型性能评估：困惑度与参考指标</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-40.jpg" alt="Slide 40：语言模型性能评估——困惑度与参考指标" loading="lazy" /><figcaption>Slide 40：语言模型性能评估——困惑度与参考指标</figcaption></figure>
+<ul>
+<li><strong>困惑度（Perplexity, PPL）</strong>：用于衡量开放式生成场景下的语言建模质量，定义为交叉熵损失的指数形式（越低越好）：
+\[PPL = \exp\left( -\frac{1}{N} \sum_{n=1}^{N} \log P_{LM}(x_n \mid x_{<n}) \right)\]</li>
+<li><strong>基于参考答案的评估指标（Reference-based Metrics）</strong>：
+<ul>
+<li><strong>SEScore2 / COMET / BLEURT</strong>：基于神经网络模型的语义级评分指标。</li>
+<li><strong>BLEU（或 ROUGE）</strong>：基于 $n$-gram 词面匹配的传统经典指标。</li>
+<li><strong>InstructScore</strong>：具备错误定位与归因能力的可解释评估指标（Xu et al., 2023）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-41-语言模型性能评估下游任务指标">Slide 41 · 语言模型性能评估：下游任务指标</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-41.jpg" alt="Slide 41：语言模型性能评估——下游任务指标汇总" loading="lazy" /><figcaption>Slide 41：语言模型性能评估——下游任务指标汇总</figcaption></figure>
+<p>在实际应用中，需结合具体下游任务选择对应的端到端评价指标：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">下游任务</th>
+<th style="text-align:left">常用评价指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">命名实体识别（Named Entity Recognition）</td>
+<td style="text-align:left">F1 分数</td>
+</tr>
+<tr>
+<td style="text-align:left">问答任务（Question Answering）</td>
+<td style="text-align:left">准确率（Accuracy）、精确匹配率（Matching Rate）</td>
+</tr>
+<tr>
+<td style="text-align:left">代码生成（Code Generation）</td>
+<td style="text-align:left">通过率 <code>pass@k</code>（pass-rate @k）</td>
+</tr>
+<tr>
+<td style="text-align:left">信息检索（Retrieval）</td>
+<td style="text-align:left">NDCG（归一化折损累计增益）</td>
+</tr>
+<tr>
+<td style="text-align:left">文本摘要（Summarization）</td>
+<td style="text-align:left">ROUGE</td>
+</tr>
+<tr>
+<td style="text-align:left">机器翻译（Translation）</td>
+<td style="text-align:left">COMET / SEScore2 / BLEU</td>
+</tr>
+<tr>
+<td style="text-align:left">智能体任务（Agent Task）</td>
+<td style="text-align:left">仿真环境中的任务成功率（Success Rate in Simulated Env）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="slide-42-大语言模型性能与-gpt-3-系列规格对比">Slide 42 · 大语言模型性能与 GPT-3 系列规格对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-42.jpg" alt="Slide 42：GPT-3 系列模型规格与零样本困惑度表现" loading="lazy" /><figcaption>Slide 42：GPT-3 系列模型规格与零样本困惑度表现</figcaption></figure>
+<ul>
+<li>GPT-3 在 <strong>300B 词元</strong>上完成预训练。</li>
+<li><strong>模型参数规模</strong>与<strong>训练数据规模</strong>两者对于最终性能都至关重要。</li>
+</ul>
+<p><strong>Penn Treebank（PTB）零样本困惑度对比（Perplexity，越低越好）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">设定（Setting）</th>
+<th style="text-align:center">PTB 困惑度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">SOTA (Zero-Shot)</td>
+<td style="text-align:center">$35.8^a$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 Zero-Shot</td>
+<td style="text-align:center"><strong>20.5</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>GPT-3 全系列 8 个规模档位的架构与训练超参数表</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型名称（Model Name）</th>
+<th style="text-align:center">参数量 $n_{\text{params}}$</th>
+<th style="text-align:center">层数 $n_{\text{layers}}$</th>
+<th style="text-align:center">隐层维度 $d_{\text{model}}$</th>
+<th style="text-align:center">注意力头数 $n_{\text{heads}}$</th>
+<th style="text-align:center">单头维度 $d_{\text{head}}$</th>
+<th style="text-align:center">批大小（Batch Size）</th>
+<th style="text-align:center">学习率（Learning Rate）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">GPT-3 Small</td>
+<td style="text-align:center">125M</td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">768</td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">0.5M</td>
+<td style="text-align:center">$6.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 Medium</td>
+<td style="text-align:center">350M</td>
+<td style="text-align:center">24</td>
+<td style="text-align:center">1024</td>
+<td style="text-align:center">16</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">0.5M</td>
+<td style="text-align:center">$3.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 Large</td>
+<td style="text-align:center">760M</td>
+<td style="text-align:center">24</td>
+<td style="text-align:center">1536</td>
+<td style="text-align:center">16</td>
+<td style="text-align:center">96</td>
+<td style="text-align:center">0.5M</td>
+<td style="text-align:center">$2.5 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 XL</td>
+<td style="text-align:center">1.3B</td>
+<td style="text-align:center">24</td>
+<td style="text-align:center">2048</td>
+<td style="text-align:center">24</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">1M</td>
+<td style="text-align:center">$2.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 2.7B</td>
+<td style="text-align:center">2.7B</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">2560</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">80</td>
+<td style="text-align:center">1M</td>
+<td style="text-align:center">$1.6 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 6.7B</td>
+<td style="text-align:center">6.7B</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">4096</td>
+<td style="text-align:center">32</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">2M</td>
+<td style="text-align:center">$1.2 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 13B</td>
+<td style="text-align:center">13.0B</td>
+<td style="text-align:center">40</td>
+<td style="text-align:center">5140</td>
+<td style="text-align:center">40</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">2M</td>
+<td style="text-align:center">$1.0 \times 10^{-4}$</td>
+</tr>
+<tr>
+<td style="text-align:left">GPT-3 175B or &quot;GPT-3&quot;</td>
+<td style="text-align:center">175.0B</td>
+<td style="text-align:center">96</td>
+<td style="text-align:center">12288</td>
+<td style="text-align:center">96</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">3.2M</td>
+<td style="text-align:center">$0.6 \times 10^{-4}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>从表可见，当模型从 125M 扩展至 175B（超千倍增长）时，隐藏维度升至 12288、层数达 96 层，同时需要配合更大的批大小（3.2M tokens）与更小的学习率以保持大规模训练稳定。</p>
+<hr>
+<h2 id="大语言模型系统的核心挑战与协同设计">大语言模型系统的核心挑战与协同设计</h2>
+<h3 id="slide-43-大纲进度大语言模型系统的挑战">Slide 43 · 大纲进度：大语言模型系统的挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-43.jpg" alt="Slide 43：大纲进度——大语言模型系统的挑战" loading="lazy" /><figcaption>Slide 43：大纲进度——大语言模型系统的挑战</figcaption></figure>
+<p>当前进入本讲第三部分：<strong>大语言模型系统中的挑战</strong>（Challenges in LLM Systems），聚焦硬件算力、分层软件抽象、分布式扩展与通信访存瓶颈。</p>
+<h3 id="slide-44-现代大语言模型的三大特征">Slide 44 · 现代大语言模型的三大特征</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-44.jpg" alt="Slide 44：现代大语言模型的三大特征" loading="lazy" /><figcaption>Slide 44：现代大语言模型的三大特征</figcaption></figure>
+<ul>
+<li><strong>通用性（Generalist）</strong>：将任意 AI 任务统一形式化为基于词元（Token）的序列生成问题。</li>
+<li><strong>可指令化（Instructibility）</strong>：作为交互式系统，能够直接接收并理解开放、非固定格式的自然语言指令。</li>
+<li><strong>智能体化（Agentic）</strong>：能够自主调用外部工具、执行环境动作，并根据环境反馈持续迭代决策。</li>
+</ul>
+<h3 id="slide-45-大语言模型的系统设计原则">Slide 45 · 大语言模型的系统设计原则</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-45.jpg" alt="Slide 45：大语言模型的系统设计原则" loading="lazy" /><figcaption>Slide 45：大语言模型的系统设计原则</figcaption></figure>
+<ul>
+<li><strong>核心系统问题</strong>：如何以<strong>更少的硬件资源</strong>（GPU 数量、显存容量、功耗）和<strong>更快的速度</strong>，在更大规模的数据集上完成更大规模 LLM 的计算（训练与推理）。</li>
+<li><strong>恰当的抽象（Right Abstraction）</strong>：设计清晰且高效的基础构建模块，向应用开发者屏蔽不同计算层级的底层硬件与并行复杂性。</li>
+<li><strong>系统权衡（Tradeoffs）</strong>：明确底层根本约束（算力、显存容量、访存带宽、网络互联带宽）以及核心成功指标（吞吐、延迟、成本、精度）。</li>
+</ul>
+<h3 id="slide-46-语言模型中的计算层次与算力需求">Slide 46 · 语言模型中的计算层次与算力需求</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-46.jpg" alt="Slide 46：语言模型中的网络层与底层算子分解" loading="lazy" /><figcaption>Slide 46：语言模型中的网络层与底层算子分解</figcaption></figure>
+<p>语言模型的全部计算均可逐层向下分解为少量基础算子：</p>
+<ul>
+<li><strong>常见神经网络层（Common Network Layers）</strong>：
+<ul>
+<li>多头注意力（Multi-head Attention）</li>
+<li>层归一化（Layer Norm）</li>
+<li>Dropout</li>
+<li>线性层（Linear Layer）</li>
+<li>非线性激活函数（Tanh、ReLU、GELU）</li>
+<li>Softmax</li>
+</ul>
+</li>
+<li><strong>底层基础算子（Low-level Operators）</strong>：
+<ul>
+<li>矩阵 / 张量乘法（Matrix / Tensor Multiplication）</li>
+<li>归约操作（Reduction）：求和（summation）、求均值（avg）</li>
+<li>逐元素映射（Map）：element-wise applying</li>
+<li>显存数据搬运（Memory Movement）</li>
+</ul>
+</li>
+</ul>
+<p><strong>底部因果链图示</strong>：
+\[\text{更大模型 / 更长上下文} \longrightarrow \text{更大规模矩阵计算} \longrightarrow \text{需要更高 TFLOPS 算力}\]</p>
+<h3 id="slide-47-不同抽象层级的系统挑战">Slide 47 · 不同抽象层级的系统挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-47.jpg" alt="Slide 47：不同抽象层级的 LLM 系统挑战" loading="lazy" /><figcaption>Slide 47：不同抽象层级的 LLM 系统挑战</figcaption></figure>
+<p>本页自底向上对应单卡 GPU、单机服务器与多机数据中心集群三层硬件形态，梳理了不同抽象层级的系统挑战：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件载体</th>
+<th style="text-align:left">系统抽象层级</th>
+<th style="text-align:left">核心挑战与目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">单机集群 / 数据中心机柜</td>
+<td style="text-align:left"><strong>分布式 / 并行系统</strong>（distributed / parallel system）</td>
+<td style="text-align:left">扩展至超大规模模型与海量数据集；支持极长序列 / 上下文；张量与流水线切分（partitioning）、任务调度（scheduling）与跨节点通信（comm）</td>
+</tr>
+<tr>
+<td style="text-align:left">多卡计算服务器</td>
+<td style="text-align:left"><strong>深度学习框架</strong>（DL Frameworks）</td>
+<td style="text-align:left">便于开发与灵活修改模型架构；便于快速实现新的机器学习与对齐算法</td>
+</tr>
+<tr>
+<td style="text-align:left">单张 GPU / 加速卡</td>
+<td style="text-align:left"><strong>数据块上的算子</strong>（Operators on block of data）</td>
+<td style="text-align:left">编写极致高速的 CUDA / TPU 核函数；实现高效的数据与模型压缩（如量化、稀疏化）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="slide-48-编程模型与多层级抽象">Slide 48 · 编程模型与多层级抽象</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-48.jpg" alt="Slide 48：编程模型与三层软件抽象" loading="lazy" /><figcaption>Slide 48：编程模型与三层软件抽象</figcaption></figure>
+<ul>
+<li><strong>构建 AI 应用需要怎样的良好抽象？</strong>
+<ul>
+<li><strong>上层（Upper level）</strong>：将模型集成至完整产品系统中，持续追踪并迭代提升产品线上质量。</li>
+<li><strong>中层（Middle level）</strong>：构建模型训练与推理软件栈，组织流式数据流（streaming dataflow）与自动微分/调度图。</li>
+<li><strong>底层（Lower level）</strong>：开发高性能 GPU 核函数（kernels）、领域特定编译器（compilers）等底层基础设施。</li>
+</ul>
+</li>
+<li><strong>优秀抽象的判别标准</strong>：成功将程序员从一项或多项底层负担（例如硬件性能调优或集群节点故障容错）中解放出来，同时能够灵活支撑上层广泛多样的应用形态。</li>
+</ul>
+<h3 id="slide-49-扩展至更大规模-llm-的系统挑战">Slide 49 · 扩展至更大规模 LLM 的系统挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-49.jpg" alt="Slide 49：扩展至更大规模 LLM 的系统挑战维度" loading="lazy" /><figcaption>Slide 49：扩展至更大规模 LLM 的系统挑战维度</figcaption></figure>
+<p>本页从四大系统指标与三大扩展维度刻画了 LLM 规模化（Scaling）的核心难题：</p>
+<ul>
+<li><strong>左侧四大系统指标</strong>：
+<ul>
+<li><strong>编程模型</strong>（Programming Model）</li>
+<li><strong>延迟与吞吐</strong>（Latency / Throughput）</li>
+<li><strong>可靠性与容错</strong>（Reliability）</li>
+<li><strong>安全性</strong>（Security）</li>
+</ul>
+</li>
+<li><strong>右侧中心辐射图（Scaling 的三大维度）</strong>：
+<ul>
+<li><strong>模型维度（Model）</strong> → 要求<strong>更快的计算</strong>（faster computation）</li>
+<li><strong>数据维度（Data）</strong> → 要求<strong>更快的数据搬运</strong>（faster data movement）</li>
+<li><strong>设备维度（Device）</strong> → 要求<strong>更快的设备间通信与协同</strong>（faster communication and coordination among devices）</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-50-模型算法系统协同设计co-design">Slide 50 · 模型—算法—系统协同设计（Co-design）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-50.jpg" alt="Slide 50：LLM 需要模型—算法—系统协同设计" loading="lazy" /><figcaption>Slide 50：LLM 需要模型—算法—系统协同设计</figcaption></figure>
+<ul>
+<li><strong>规模扩展即一切（Scaling is all you need!）</strong>——既要能向上扩展（scale up，迈向更大集群与更强能力），也要能向下精简（scale down，面向低成本高效率部署）。</li>
+<li>现代 LLM 必须坚持四位一体的<strong>联合协同设计（Joint Co-design）</strong>：
+<ul>
+<li><strong>模型架构</strong>（Model architecture，如 GQA、MLA、MoE）</li>
+<li><strong>训练与推理算法</strong>（Training / inference algorithms，如量化、投机解码、在线 Softmax）</li>
+<li><strong>软件系统优化</strong>（Software optimization：计算切分 partitioning、算子与任务调度 scheduling、数据搬运优化 data movement、通信/访存延迟隐藏 latency hiding）</li>
+<li><strong>硬件加速</strong>（Hardware acceleration：充分利用 Tensor Core、TMA、脉动阵列等设备专属指令集）</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-51-计算与数据传输的权衡">Slide 51 · 计算与数据传输的权衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-51.jpg" alt="Slide 51：计算与数据传输的瓶颈权衡" loading="lazy" /><figcaption>Slide 51：计算与数据传输的瓶颈权衡</figcaption></figure>
+<ul>
+<li><strong>仅仅让计算变快远远不够</strong>（Making computation fast is not enough）。</li>
+<li><strong>数据传输消耗大量时间</strong>（Data Transfer needs time）：
+<ul>
+<li>超大模型包含海量参数：在设备间、节点间传输模型参数与梯度所耗费的通信时间，往往甚至超过实际计算时间。</li>
+<li>批处理数据样本与单条长序列之间在访存复用率和计算强度（Arithmetic Intensity）上存在显著差异。</li>
+</ul>
+</li>
+<li><strong>长上下文工作显存压力</strong>：支持长上下文（Long Context）的 LLM 需要极其庞大的工作显存（如激活值与 KV Cache）。</li>
+</ul>
+<h3 id="slide-52-推荐阅读材料reading">Slide 52 · 推荐阅读材料（Reading）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-52.jpg" alt="Slide 52：本讲推荐阅读材料" loading="lazy" /><figcaption>Slide 52：本讲推荐阅读材料</figcaption></figure>
+<ul>
+<li>精读《<strong>Programming Massively Parallel Processors</strong>》（第 4 版，David Kirk &amp; Wen-mei Hwu 著）第 2、3、4 章：
+<ul>
+<li>在线阅读链接：<a href="https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu">O'Reilly Learning Platform（CMU SSO）</a></li>
+<li>CMU 在校学生可免费访问。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-53-下讲预告next">Slide 53 · 下讲预告（Next）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec01-intro/slide-53.jpg" alt="Slide 53：下讲预告——GPU 内部架构与 GPU 编程" loading="lazy" /><figcaption>Slide 53：下讲预告——GPU 内部架构与 GPU 编程</figcaption></figure>
+<p>下一讲（<a href="../lec02-gpu-programming/">Lecture 02：GPU 编程基础</a>）将深入硬件底层，讲授以下两大主题：</p>
+<ul>
+<li><strong>GPU 内部微架构</strong>（Inside a GPU）</li>
+<li><strong>GPU 并行编程基础</strong>（GPU Programming）</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../index.html"><span class="pager-dir">← 上一节 (总览)</span><span class="pager-title">课程总览</span></a>
+        <a class="pager-card next" href="../lec02-gpu-programming/"><span class="pager-dir">下一节 (L02) →</span><span class="pager-title">L02 · GPU 编程基础</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#课程概况教学团队与考核要求">课程概况、教学团队与考核要求</a></li><li class="toc-h3"><a href="#slide-01-课程封面1186811968-大语言模型系统">Slide 01 · 课程封面：11868/11968 大语言模型系统</a></li><li class="toc-h3"><a href="#slide-02-本讲大纲">Slide 02 · 本讲大纲</a></li><li class="toc-h3"><a href="#slide-03-授课教师李磊prof-lei-li">Slide 03 · 授课教师：李磊（Prof. Lei Li）</a></li><li class="toc-h3"><a href="#slide-04-过往代表性工作亮点">Slide 04 · 过往代表性工作亮点</a></li><li class="toc-h3"><a href="#slide-05-助教团队ta">Slide 05 · 助教团队（TA）</a></li><li class="toc-h3"><a href="#slide-06-不建议选修本课程的情形">Slide 06 · 不建议选修本课程的情形</a></li><li class="toc-h3"><a href="#slide-07-先修要求prerequisites">Slide 07 · 先修要求（Prerequisites）</a></li><li class="toc-h3"><a href="#slide-08-编程作业assignments">Slide 08 · 编程作业（Assignments）</a></li><li class="toc-h3"><a href="#slide-09-课程项目project">Slide 09 · 课程项目（Project）</a></li><li class="toc-h3"><a href="#slide-10-计算资源computing-resources">Slide 10 · 计算资源（Computing Resources）</a></li><li class="toc-h3"><a href="#slide-11-迟交政策late-policy">Slide 11 · 迟交政策（Late Policy）</a></li><li class="toc-h2"><a href="#大语言模型的能力与演进">大语言模型的能力与演进</a></li><li class="toc-h3"><a href="#slide-12-大纲进度大语言模型的能力">Slide 12 · 大纲进度：大语言模型的能力</a></li><li class="toc-h3"><a href="#slide-13-语言模型发展时间线20002024">Slide 13 · 语言模型发展时间线（2000–2024）</a></li><li class="toc-h3"><a href="#slide-14-大语言模型的参数规模演进scale-of-llms">Slide 14 · 大语言模型的参数规模演进（Scale of LLMs）</a></li><li class="toc-h3"><a href="#slide-15-本课程的学习目标">Slide 15 · 本课程的学习目标</a></li><li class="toc-h3"><a href="#slide-16-应用示例营销文案与推文生成">Slide 16 · 应用示例：营销文案与推文生成</a></li><li class="toc-h3"><a href="#slide-17-大语言模型的核心能力图谱">Slide 17 · 大语言模型的核心能力图谱</a></li><li class="toc-h3"><a href="#slide-18-能力展示机器翻译google-mt-vs-chatgptgpt-4">Slide 18 · 能力展示：机器翻译（Google MT vs. ChatGPT/GPT-4）</a></li><li class="toc-h3"><a href="#slide-19-能力展示模仿用户风格的聊天机器人whatsapp-llama">Slide 19 · 能力展示：模仿用户风格的聊天机器人（WhatsApp-Llama）</a></li><li class="toc-h3"><a href="#slide-20-能力展示按指定风格改写文本yoda-风格">Slide 20 · 能力展示：按指定风格改写文本（Yoda 风格）</a></li><li class="toc-h3"><a href="#slide-21-能力展示常识推理commonsense-reasoning">Slide 21 · 能力展示：常识推理（Commonsense Reasoning）</a></li><li class="toc-h3"><a href="#slide-22-能力展示数学推理math-reasoning">Slide 22 · 能力展示：数学推理（Math Reasoning）</a></li><li class="toc-h3"><a href="#slide-23-能力展示通过沃顿商学院-mba-考试">Slide 23 · 能力展示：通过沃顿商学院 MBA 考试</a></li><li class="toc-h3"><a href="#slide-24-mba-考试案例circored-工艺瓶颈分析题目">Slide 24 · MBA 考试案例：Circored 工艺瓶颈分析题目</a></li><li class="toc-h3"><a href="#slide-25-mba-考试案例chatgpt-的分步推理作答">Slide 25 · MBA 考试案例：ChatGPT 的分步推理作答</a></li><li class="toc-h3"><a href="#slide-26-mba-考试案例自动生成并执行-python-代码验证">Slide 26 · MBA 考试案例：自动生成并执行 Python 代码验证</a></li><li class="toc-h3"><a href="#slide-27-能力展示编程与代码生成寻找山峰元素">Slide 27 · 能力展示：编程与代码生成（寻找山峰元素）</a></li><li class="toc-h3"><a href="#slide-28-能力展示多模态文生图案例">Slide 28 · 能力展示：多模态文生图案例</a></li><li class="toc-h2"><a href="#大语言模型的数学基础与训练框架">大语言模型的数学基础与训练框架</a></li><li class="toc-h3"><a href="#slide-29-大纲进度数学基础">Slide 29 · 大纲进度：数学基础</a></li><li class="toc-h3"><a href="#slide-30-下一词元预测的概率模型">Slide 30 · 下一词元预测的概率模型</a></li><li class="toc-h3"><a href="#slide-31-语言模型的数学形式化">Slide 31 · 语言模型的数学形式化</a></li><li class="toc-h3"><a href="#slide-32-为何-chatgpt-正在重塑-ai-格局">Slide 32 · 为何 ChatGPT 正在重塑 AI 格局</a></li><li class="toc-h3"><a href="#slide-33-语言模型的三种架构类型">Slide 33 · 语言模型的三种架构类型</a></li><li class="toc-h3"><a href="#slide-34-仅编码器语言模型encoder-only-lm">Slide 34 · 仅编码器语言模型（Encoder-only LM）</a></li><li class="toc-h3"><a href="#slide-35-编码器解码器语言模型encoder-decoder-lm">Slide 35 · 编码器—解码器语言模型（Encoder-Decoder LM）</a></li><li class="toc-h3"><a href="#slide-36-仅解码器语言模型decoder-only-lm">Slide 36 · 仅解码器语言模型（Decoder-only LM）</a></li><li class="toc-h3"><a href="#slide-37-大语言模型学习框架pre-training-sft-rl">Slide 37 · 大语言模型学习框架（Pre-training → SFT → RL）</a></li><li class="toc-h3"><a href="#slide-38-语言模型的预训练pre-training">Slide 38 · 语言模型的预训练（Pre-training）</a></li><li class="toc-h3"><a href="#slide-39-训练目标自回归交叉熵损失">Slide 39 · 训练目标：自回归交叉熵损失</a></li><li class="toc-h3"><a href="#slide-40-语言模型性能评估困惑度与参考指标">Slide 40 · 语言模型性能评估：困惑度与参考指标</a></li><li class="toc-h3"><a href="#slide-41-语言模型性能评估下游任务指标">Slide 41 · 语言模型性能评估：下游任务指标</a></li><li class="toc-h3"><a href="#slide-42-大语言模型性能与-gpt-3-系列规格对比">Slide 42 · 大语言模型性能与 GPT-3 系列规格对比</a></li><li class="toc-h2"><a href="#大语言模型系统的核心挑战与协同设计">大语言模型系统的核心挑战与协同设计</a></li><li class="toc-h3"><a href="#slide-43-大纲进度大语言模型系统的挑战">Slide 43 · 大纲进度：大语言模型系统的挑战</a></li><li class="toc-h3"><a href="#slide-44-现代大语言模型的三大特征">Slide 44 · 现代大语言模型的三大特征</a></li><li class="toc-h3"><a href="#slide-45-大语言模型的系统设计原则">Slide 45 · 大语言模型的系统设计原则</a></li><li class="toc-h3"><a href="#slide-46-语言模型中的计算层次与算力需求">Slide 46 · 语言模型中的计算层次与算力需求</a></li><li class="toc-h3"><a href="#slide-47-不同抽象层级的系统挑战">Slide 47 · 不同抽象层级的系统挑战</a></li><li class="toc-h3"><a href="#slide-48-编程模型与多层级抽象">Slide 48 · 编程模型与多层级抽象</a></li><li class="toc-h3"><a href="#slide-49-扩展至更大规模-llm-的系统挑战">Slide 49 · 扩展至更大规模 LLM 的系统挑战</a></li><li class="toc-h3"><a href="#slide-50-模型算法系统协同设计co-design">Slide 50 · 模型—算法—系统协同设计（Co-design）</a></li><li class="toc-h3"><a href="#slide-51-计算与数据传输的权衡">Slide 51 · 计算与数据传输的权衡</a></li><li class="toc-h3"><a href="#slide-52-推荐阅读材料reading">Slide 52 · 推荐阅读材料（Reading）</a></li><li class="toc-h3"><a href="#slide-53-下讲预告next">Slide 53 · 下讲预告（Next）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

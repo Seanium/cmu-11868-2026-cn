@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CMU 11-868: Large Language Model Systems (Fall 2026) · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="GPU 编程、深度学习框架、分布式训练、量化压缩与大模型推理系统全栈精讲" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./index.html" class="active">交互精学版</a>
+        <a href="../index.html" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="./index.html" class="active"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="./lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="./lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="./lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="./lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="./lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="./lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="./lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="./lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="./lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="./lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="./lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="./lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="./lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="./lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="./lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="./lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="./lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="./lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="./lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="./lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="./lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="./lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="./lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="./lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="./lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="./lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="./lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="./hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="./hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="./hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="./hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="./hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="./hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="./hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">总览 · 交互精学版</div>
+        <h1 class="chapter-title">CMU 11-868: Large Language Model Systems (Fall 2026)</h1>
+        <p class="chapter-subtitle">GPU 编程、深度学习框架、分布式训练、量化压缩与大模型推理系统全栈精讲</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../index.html">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本指南对应卡内基梅隆大学（CMU）2026 年秋季学期研究生课程 <strong>11-868: Large Language Model Systems</strong>（由 CMU Li Lab 开设，<a href="https://llmsystem.github.io/llmsystem2026fall/">课程官网 ↗</a> · <a href="https://llmsystem.github.io/llmsystemhomework/">作业平台 ↗</a>）。课程以「从底层 CUDA 核函数与自动微分引擎出发，逐层向上构建大规模分布式训练与生产级推理服务栈」为主线，完整覆盖 <strong>27 讲核心讲义</strong>、<strong>12 节工程习题课（Recitation）</strong> 与 <strong>7 次端到端系统实践作业</strong>。</p>
+<div class="guide-hero-grid">
+<div class="guide-card accent-blue">
+<div class="guide-card-title">01 · GPU 核函数与框架底层</div>
+<p>CUDA 线程层级、共享内存分块、合并访存、自动微分引擎 MiniTorch、Transformer 架构、分词与投机解码（L01–L07）。</p>
+</div>
+<div class="guide-card accent-green">
+<div class="guide-card-title">02 · 硬件编译栈与分布式训练</div>
+<p>LightSeq 算子融合、JAX/XLA/TPU 与 Pallas、DDP 集合通信、张量/流水线并行、MoE 路由与 ZeRO 显存分片（L08–L15）。</p>
+</div>
+<div class="guide-card accent-amber">
+<div class="guide-card-title">03 · 量化压缩、微调与注意力核</div>
+<p>PTQ/QAT、LLM.int8() 离群通道分解、GPTQ 二阶海森补偿、LoRA/QLoRA，以及 FlashAttention 1–4 硬件演进（L16–L19）。</p>
+</div>
+<div class="guide-card accent-red">
+<div class="guide-card-title">04 · 大规模推理与异构服务栈</div>
+<p>Continuous Batching、PagedAttention、SGLang 前缀树、TPU 推理、PD 分离、LMCache、Mooncake 与 Triton/LightLLM（L20–L30）。</p>
+</div>
+</div>
+<hr>
+<h2 id="全栈架构全景四大系统主线与学习路径">全栈架构全景：四大系统主线与学习路径</h2>
+<p>大语言模型系统的本质是在 <strong>计算吞吐（FLOPS）</strong>、<strong>显存容量（HBM Capacity）</strong>、<strong>片上/片外带宽（SRAM / HBM Bandwidth）</strong> 与 <strong>多卡互联带宽（NVLink / ICI / RDMA）</strong> 四重硬约束之间寻找帕累托最优。CMU 11-868 将这四个维度的工程技术拆解为自底向上的全栈体系：</p>
+<pre><code class="hljs language-text">应用与推理服务层  ──► Triton / LightLLM / DistServe / Mooncake / LMCache / SGLang / vLLM (L20–L30)
+                        ▲ 解决 TTFT/TPOT 双 SLO、KV 碎片、跨节点传输与异构部署
+算法-系统协同层   ──► FlashAttention 1–4 / LoRA &amp; QLoRA / GPTQ &amp; LLM.int8() (L16–L19)
+                        ▲ 解决 IO 瓶颈、微调显存墙与权重带宽墙
+多卡/集群并行层   ──► DeepSpeed ZeRO / MoE All-to-All / GPipe &amp; Megatron-LM / DDP (L12–L15)
+                        ▲ 解决单卡容量不足与多机通信开销
+硬件与编译器层    ──► LightSeq / JAX &amp; XLA / TPU 脉动阵列 / Pallas &amp; SplashAttn (L08, L10–L11)
+                        ▲ 解决算子融合、编译图优化与非 GPU 加速器编程
+底层算子与框架层  ──► CUDA Kernel / MiniTorch Autodiff / Transformer / BPE / Speculative (L01–L07)
+                        ▲ 建立张量步长、反传计算图与 SIMT 执行模型的第一性直觉
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">课程工程哲学 · Build to Understand</div>
+<p>CMU 11-868 不满足于调用高层框架黑盒：前半学期要求在扩展版 <strong>MiniTorch</strong> 中亲手编写 CUDA <code>map</code>/<code>zip</code>/<code>reduce</code>/分块 <code>matmul</code> 以及融合 Softmax 与 LayerNorm 核函数（HW1–HW4）；后半学期直接切入 PyTorch 分布式并行、RLHF 后训练与 Google Cloud TPU v5e 的 JAX 推理优化（HW5–HW7），打通学术论文与工业基础设施之间的断层。</p>
+</div>
+<h3 id="按目标定制学习路径">按目标定制学习路径</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">读者背景与目标</th>
+<th style="text-align:left">优先精读讲义</th>
+<th style="text-align:left">配套核心作业</th>
+<th style="text-align:left">重点掌握指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>系统全栈精修</strong>（完整跟课）</td>
+<td style="text-align:left"><a href="lec01-intro/">L01</a> → <a href="lec30-app-stack-serving/">L30</a> 顺序通读</td>
+<td style="text-align:left"><a href="hw1-cuda/">HW1</a>–<a href="hw7-tpu-inference/">HW7</a> 全部完成</td>
+<td style="text-align:left">算术强度、MFU、Goodput、显存账本</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPU / TPU 底层算子开发</strong></td>
+<td style="text-align:left"><a href="lec02-gpu-programming/">L02</a>、<a href="lec03-gpu-acceleration/">L03</a>、<a href="lec08-transformer-acc/">L08</a>、<a href="lec10-jax-xla-tpu/">L10</a>、<a href="lec11-pallas-splash-attention/">L11</a>、<a href="lec19-flashattention/">L19</a></td>
+<td style="text-align:left"><a href="hw1-cuda/">HW1</a>、<a href="hw4-transformer-cuda/">HW4</a>、<a href="hw7-tpu-inference/">HW7</a></td>
+<td style="text-align:left">合并访存、Shared Memory Bank 冲突、HBM IO 复杂度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>大规模分布式训练与微调</strong></td>
+<td style="text-align:left"><a href="lec04-dlframework/">L04</a>、<a href="lec12-data-parallel/">L12</a>、<a href="lec13-model-parallel/">L13</a>、<a href="lec14-moe/">L14</a>、<a href="lec15-zero/">L15</a>、<a href="lec18-peft/">L18</a></td>
+<td style="text-align:left"><a href="hw2-minitorch/">HW2</a>、<a href="hw5-distributed/">HW5</a>、<a href="hw6-rlhf/">HW6</a></td>
+<td style="text-align:left">集合通信量、流水线气泡率、ZeRO 显存切分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>高吞吐推理引擎与部署</strong></td>
+<td style="text-align:left"><a href="lec07-decoding/">L07</a>、<a href="lec16-quantization1/">L16</a>、<a href="lec17-quantization2/">L17</a>、<a href="lec20-pagedattention/">L20</a>–<a href="lec30-app-stack-serving/">L30</a></td>
+<td style="text-align:left"><a href="hw3-transformer/">HW3</a>、<a href="hw7-tpu-inference/">HW7</a></td>
+<td style="text-align:left">TTFT、TPOT、KV Cache 命中率、P:D 实例配比</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="第一性原理大模型系统的算力与显存定量边界">第一性原理：大模型系统的算力与显存定量边界</h2>
+<p>在进入各讲细节之前，先掌握贯穿全课程的三组核心定量方程：<strong>混合精度训练显存账本</strong>、<strong>硬件 Roofline 算术强度界限</strong> 与 <strong>推理 KV Cache 容量公式</strong>。几乎所有现代 LLM 系统优化，都是对这三组方程中某一项的定向削减。</p>
+<h3 id="1-混合精度训练的静态显存与-zero-分片方程">1. 混合精度训练的静态显存与 ZeRO 分片方程</h3>
+<p>设模型总参数量为 $\Phi$，采用工业界标准的 <strong>FP16/BF16 + FP32 主权重混合精度 Adam</strong> 训练时，每个参数需要维护的静态状态字节数逐项拆解如下：</p>
+<ol>
+<li><strong>低精度参数副本（FP16/BF16）</strong>：前向与反向计算使用，每个参数占 $2$ 字节，总计 $2\Phi\text{ bytes}$。</li>
+<li><strong>低精度梯度（FP16/BF16）</strong>：反向传播累加所得，每个参数占 $2$ 字节，总计 $2\Phi\text{ bytes}$。</li>
+<li><strong>FP32 优化器状态（Adam）</strong>：包含 FP32 主权重副本（$4\Phi$）、一阶动量 $m_t$（$4\Phi$）与二阶动量 $v_t$（$4\Phi$），共 $12\Phi\text{ bytes}$。</li>
+</ol>
+<p>三项求和得到单副本静态显存基线：</p>
+<p>\[M_{\text{static}} = 2\Phi + 2\Phi + 12\Phi = 16\Phi\text{ bytes}\]</p>
+<p>在 $N_d$ 卡数据并行（Data Parallelism）集群中，标准 DDP 在每张卡上完整冗余存储上述 $16\Phi$ 字节；而 DeepSpeed <strong>ZeRO（Zero Redundancy Optimizer）</strong> 沿优化器状态 $O_s$、梯度 $G$、参数 $P$ 三级逐步消除冗余：</p>
+<div class="formula-card">
+<div class="box-label">核心方程 · ZeRO Stage 0–3 单卡静态显存与集合通信量</div>
+<p>\[M_{\text{DDP}} = 16\Phi, \qquad M_{\text{ZeRO-1}} = 4\Phi + \frac{12\Phi}{N_d}, \qquad M_{\text{ZeRO-2}} = 2\Phi + \frac{14\Phi}{N_d}, \qquad M_{\text{ZeRO-3}} = \frac{16\Phi}{N_d}\]</p>
+<ul>
+<li><strong>通信量对比</strong>：在 Ring 拓扑下，一次标准 AllReduce 等价于一次 ReduceScatter（通信量 $\Phi$）加一次 AllGather（通信量 $\Phi$），总计 $2\Phi$。ZeRO-1 与 ZeRO-2 仅将 AllReduce 拆解并重排生命周期，<strong>总通信量仍维持在 $2\Phi$</strong>；ZeRO-3 由于参数分片存放，前向需 AllGather 参数（$\Phi$）、反向需重新 AllGather 参数（$\Phi$）并 ReduceScatter 梯度（$\Phi$），总通信量升至 <strong>$3\Phi$</strong>（相对 DDP 增加 $1.5\times$）。</li>
+</ul>
+</div>
+<div class="interactive-widget"><div data-widget="llmsys-zero-mem"></div></div>
+<p><strong>动手观察建议（操作上方模拟器）</strong>：</p>
+<ul>
+<li><strong>拐点实验 1（7B 模型单卡瓶颈）</strong>：保持 $\Phi = 7\text{B}$、$N_d = 8$，将 Stage 从 <code>0 (DDP)</code> 拨动到 <code>1 (ZeRO-1)</code>。观察单卡静态显存如何从 <code>112.0 GB</code>（直接爆掉 80GB H100）骤降至 <code>38.5 GB</code>（削减 <strong>65.6%</strong>），且每步集合通信量依然保持 <code>2.0Φ</code> 不变——这就是优化器状态占静态显存 $12/16 = 75\%$ 的直接推论。</li>
+<li><strong>拐点实验 2（70B 模型的并行边界）</strong>：将 $\Phi$ 拉至 <code>70B</code>、$N_d = 8$，依次测试 Stage 1 / 2 / 3。即使开启 ZeRO-2，每张卡仍需 <code>262.5 GB</code>（仅权重一项就占 <code>140 GB</code>）；只有切到 ZeRO-3 才降至 <code>140.0 GB/卡</code>，仍超出单卡 80GB，此时必须扩大 $N_d \ge 16$ 或引入张量并行（TP，详见 <a href="lec13-model-parallel/">L13</a> 与 <a href="lec15-zero/">L15</a>）。</li>
+</ul>
+<h3 id="2-roofline-算术强度与推理-kv-cache-容量公式">2. Roofline 算术强度与推理 KV Cache 容量公式</h3>
+<p>对于任何一次算子执行，定义 <strong>算术强度（Arithmetic Intensity）</strong> 为总浮点运算量与 HBM 读写字节数之比 $I = \frac{\text{FLOPs}}{\text{Bytes}}$。硬件的临界平衡点（Ridge Point）为：</p>
+<p>\[I^* = \frac{P_{\text{peak}}}{\text{BW}_{\text{HBM}}}\]</p>
+<ul>
+<li>当 $I < I^*$ 时，算子处于 <strong>访存受限区（Memory-bound）</strong>，计算单元大量空转（如单条请求的 Decode 阶段、未融合的 Softmax/LayerNorm）。</li>
+<li>当 $I > I^*$ 时，算子处于 <strong>计算受限区（Compute-bound）</strong>，接近芯片峰值算力（如大批量 GEMM、长序列 Prefill 阶段）。</li>
+</ul>
+<p>而在自回归推理中，决定最大并发批大小（从而决定 Decode 能否推高算术强度）的核心约束是 <strong>KV Cache 显存占用</strong>。对于层数为 $L$、每层 KV 头数为 $n_{\text{kv}}$、单头维度为 $d_h$、数据类型占 $b$ 字节（FP16/BF16 时 $b=2$）的模型，每个 Token 的 KV Cache 占用为：</p>
+<p>\[M_{\text{KV/tok}} = 2 \cdot L \cdot n_{\text{kv}} \cdot d_h \cdot b\]</p>
+<details class="problem-details">
+<summary>展开推导：为什么 H100 上 Prefill 是计算受限而 Batch=1 Decode 严重访存受限？</summary>
+<div class="details-body">
+<p>以 NVIDIA H100 SXM（BF16 Tensor Core 峰值 $P_{\text{peak}} \approx 989\text{ TFLOPS}$，HBM3 带宽 $\text{BW}_{\text{HBM}} \approx 3.35\text{ TB/s}$）为例：</p>
+<ol>
+<li><strong>硬件临界算术强度</strong>：
+\[I^*_{\text{H100}} = \frac{989 \times 10^{12}\text{ FLOP/s}}{3.35 \times 10^{12}\text{ B/s}} \approx 295\text{ FLOP/byte}\]</li>
+<li><strong>线性层 $Y = XW$ 的算术强度推导</strong>：设输入激活 $X \in \mathbb{R}^{B \times d_{\text{in}}}$、权重 $W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$（BF16 占 $2$ 字节/元素），则浮点计算量为 $2 B d_{\text{in}} d_{\text{out}}$，读写字节数为 $2(B d_{\text{in}} + d_{\text{in}} d_{\text{out}} + B d_{\text{out}})$。于是：
+\[I_{\text{GEMM}} = \frac{2 B d_{\text{in}} d_{\text{out}}}{2(B d_{\text{in}} + d_{\text{in}} d_{\text{out}} + B d_{\text{out}})} = \frac{1}{\frac{1}{d_{\text{out}}} + \frac{1}{B} + \frac{1}{d_{\text{in}}}}\]</li>
+<li><strong>两个极端工作区</strong>：
+<ul>
+<li><strong>Decode ($B = 1$)</strong>：由于 $d_{\text{in}}, d_{\text{out}} \gg 1$，分母被 $\frac{1}{B} = 1$ 主导，故 $I_{\text{decode}} \approx 1\text{ FLOP/byte} \ll 295$，硬件算力利用率不足 $0.4\%$。这就是为何必须引入 <strong>Continuous Batching</strong>（<a href="lec20-pagedattention/">L20</a>）、<strong>权重量化</strong>（<a href="lec16-quantization1/">L16</a>–<a href="lec17-quantization2/">L17</a>）与 <strong>投机解码</strong>（<a href="lec07-decoding/">L07</a>）来抬高有效 $B$ 或减少字节搬运。</li>
+<li><strong>Prefill ($B = \text{batch} \times S_{\text{prompt}} \gg 295$)</strong>：此时 $\frac{1}{B}$ 趋近于 $0$，若 $d_{\text{in}} = d_{\text{out}} = 4096$，则 $I_{\text{prefill}} \approx \frac{4096}{2} = 2048\text{ FLOP/byte} \gg 295$，完全进入计算受限区。这正是 <strong>Prefill-Decode 分离架构</strong>（<a href="lec24-disaggregated-pd/">L24</a>、<a href="lec29-distserve-hao-zhang/">L29</a>）的物理根源。</li>
+</ul>
+</li>
+</ol>
+</div>
+</details>
+<hr>
+<h2 id="课程核心模块与-27-讲精学导航">课程核心模块与 27 讲精学导航</h2>
+<p>全课程 27 讲交互精学指南按技术栈划分为四大核心模块，点击任意讲次标题即可进入对应精学页面。</p>
+<h3 id="模块一基础架构gpu-编程与框架l01l07">模块一：基础架构、GPU 编程与框架（L01–L07）</h3>
+<p>本模块建立硬件执行模型、自动微分框架与 LLM 前向/解码机制的底层认知，直接支撑 HW1–HW3 的工程实现。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">精学指南入口</th>
+<th style="text-align:left">核心技术主题</th>
+<th style="text-align:left">官方推荐阅读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>L01</strong></td>
+<td style="text-align:left"><a href="lec01-intro/">Lecture 01：大语言模型系统导论</a></td>
+<td style="text-align:left">LLM 规模演进、算力/显存瓶颈、训练与推理全栈全景</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L02</strong></td>
+<td style="text-align:left"><a href="lec02-gpu-programming/">Lecture 02：GPU 编程基础</a></td>
+<td style="text-align:left">CUDA Grid/Block/Thread 层级、SIMT 执行、全局内存访问与基础核函数</td>
+<td style="text-align:left"><em>PMPP 4th Ed</em> Ch. 2, 3, 4</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L03</strong></td>
+<td style="text-align:left"><a href="lec03-gpu-acceleration/">Lecture 03：GPU 性能加速</a></td>
+<td style="text-align:left">Shared Memory 分块（Tiling）、树形归约、Warp 同步、合并访存与计算访存比</td>
+<td style="text-align:left"><em>PMPP 4th Ed</em> Ch. 5, 6</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L04</strong></td>
+<td style="text-align:left"><a href="lec04-dlframework/">Lecture 04：深度学习框架与自动微分</a></td>
+<td style="text-align:left">静态/动态计算图、前向与反向 AD、Tensor 步长（Stride）与 MiniTorch 设计</td>
+<td style="text-align:left">TensorFlow (OSDI'16), Auto Diff Survey, Differentiable Programming</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L05</strong></td>
+<td style="text-align:left"><a href="lec05-llm-architecture/">Lecture 05：大语言模型架构与预训练</a></td>
+<td style="text-align:left">Transformer 演进、位置编码、GQA/MLA 注意力压缩、归一化与预训练目标</td>
+<td style="text-align:left"><em>Attention Is All You Need</em>, DeepSeek-V2, GPT-3, <em>Annotated Transformer</em></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L06</strong></td>
+<td style="text-align:left"><a href="lec06-tokenization/">Lecture 06：分词与嵌入系统</a></td>
+<td style="text-align:left">BPE、SentencePiece、Unigram、VOLT 最优传输词表与大词表嵌入开销</td>
+<td style="text-align:left">BPE, SentencePiece, VOLT</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L07</strong></td>
+<td style="text-align:left"><a href="lec07-decoding/">Lecture 07：自回归生成与投机解码</a></td>
+<td style="text-align:left">贪心/Top-k/Top-p 采样、Beam Search、KV Cache 与投机解码无损拒绝采样</td>
+<td style="text-align:left"><em>Speculative Decoding</em> (Leviathan et al.)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="模块二硬件加速jaxtpu-与分布式训练l08l10l15">模块二：硬件加速、JAX/TPU 与分布式训练（L08、L10–L15）</h3>
+<p>本模块从单卡 Transformer 融合核函数出发，横向拓展至 Google TPU/JAX 编译栈，再纵向切入多卡多机 3D 并行、MoE 专家路由与 ZeRO 显存优化。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">精学指南入口</th>
+<th style="text-align:left">核心技术主题</th>
+<th style="text-align:left">官方推荐阅读与特邀讲者</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>L08</strong></td>
+<td style="text-align:left"><a href="lec08-transformer-acc/">Lecture 08：GPU 上的 Transformer 加速（LightSeq / LightSeq2）</a></td>
+<td style="text-align:left">涵盖课表 Part 1 &amp; Part 2：粗粒度算子融合、动态显存复用、FP16 混合精度训练/推理核函数</td>
+<td style="text-align:left">LightSeq, LightSeq2</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L10</strong></td>
+<td style="text-align:left"><a href="lec10-jax-xla-tpu/">Lecture 10：JAX、XLA 编译栈与 TPU 架构</a></td>
+<td style="text-align:left">函数式变换 <code>jit</code>/<code>vmap</code>/<code>pmap</code>、XLA HLO 图融合、MXU 脉动阵列与 SPMD 自动分片</td>
+<td style="text-align:left">特邀讲者：Srinath Mandalapu (Google)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L11</strong></td>
+<td style="text-align:left"><a href="lec11-pallas-splash-attention/">Lecture 11：Pallas 内核编程与 Splash Attention</a></td>
+<td style="text-align:left">TPU VMEM 分块、DMA 异步双缓冲流水线、Mosaic 编译器与块稀疏注意力内核</td>
+<td style="text-align:left">特邀讲者：Srinath Mandalapu (Google)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L12</strong></td>
+<td style="text-align:left"><a href="lec12-data-parallel/">Lecture 12：分布式数据并行训练（DDP）</a></td>
+<td style="text-align:left">AllReduce/ReduceScatter/AllGather 原语、Ring/Tree 算法、梯度分桶与通信计算重叠</td>
+<td style="text-align:left">PyTorch DDP (VLDB'20)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L13</strong></td>
+<td style="text-align:left"><a href="lec13-model-parallel/">Lecture 13：模型并行训练（GPipe &amp; Megatron-LM）</a></td>
+<td style="text-align:left">列/行切分张量并行通信分析、微批次流水线气泡公式与 1F1B 调度</td>
+<td style="text-align:left">GPipe, Megatron-LM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L14</strong></td>
+<td style="text-align:left"><a href="lec14-moe/">Lecture 14：混合专家模型系统（Systems for MoE）</a></td>
+<td style="text-align:left">门控路由、负载均衡与容量因子、All-to-All 通信优化、细粒度/共享专家设计</td>
+<td style="text-align:left">GShard, Switch Transformer, DeepSpeed-MoE, DeepSeek-MoE</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L15</strong></td>
+<td style="text-align:left"><a href="lec15-zero/">Lecture 15：分布式训练显存优化（DeepSpeed ZeRO）</a></td>
+<td style="text-align:left">$16\Phi$ 显存账本、ZeRO Stage 1/2/3 分片、ZeRO-Offload、激活重计算与通信开销</td>
+<td style="text-align:left">ZeRO (DeepSpeed)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="模块三量化压缩高效微调与注意力内核l16l19">模块三：量化压缩、高效微调与注意力内核（L16–L19）</h3>
+<p>本模块聚焦算法-硬件协同设计：通过低比特数值表示、低秩参数适配与 IO 感知分块注意力，在不牺牲或极少牺牲精度的前提下突破带宽与显存墙。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">精学指南入口</th>
+<th style="text-align:left">核心技术主题</th>
+<th style="text-align:left">官方推荐阅读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>L16</strong></td>
+<td style="text-align:left"><a href="lec16-quantization1/">Lecture 16：模型量化基础（Model Quantization I）</a></td>
+<td style="text-align:left">仿射/对称量化、PTQ vs QAT、AdaQuant 与 LLM.int8() 离群特征通道混合精度分解</td>
+<td style="text-align:left">NN Quantization Survey, AdaQuant, LLM.int8()</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L17</strong></td>
+<td style="text-align:left"><a href="lec17-quantization2/">Lecture 17：模型量化进阶（GPTQ）</a></td>
+<td style="text-align:left">二阶海森矩阵误差补偿、OBQ 到 GPTQ 逐块 Cholesky 量化与 W4A16 推理加速</td>
+<td style="text-align:left">GPTQ</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L18</strong></td>
+<td style="text-align:left"><a href="lec18-peft/">Lecture 18：大模型高效微调（LoRA / QLoRA / PEFT）</a></td>
+<td style="text-align:left">低秩增量注入与零推理延迟合并、NF4 数据类型、双重量化、Paged Optimizers 与多租户服务</td>
+<td style="text-align:left">CIAT, LoRA, QLoRA</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L19</strong></td>
+<td style="text-align:left"><a href="lec19-flashattention/">Lecture 19：现代硬件注意力优化（FlashAttention 1–4）</a></td>
+<td style="text-align:left">SRAM 分块与 Online Softmax、$O(N)$ 显存反向重计算、Hopper WGMMA/TMA 与 Blackwell 演进</td>
+<td style="text-align:left">FlashAttention 1, 2, 3, 4 (arXiv:2603.05451)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="模块四大规模推理kv-cache-与异构服务l20l24l26l28l30">模块四：大规模推理、KV Cache 与异构服务（L20–L24、L26、L28–L30）</h3>
+<p>本模块覆盖现代生产级 LLM Serving 的全部关键组件：迭代级调度、虚拟分页显存、跨请求前缀复用、TPU 集群推理、Prefill/Decode 解耦、多级 KV 缓存压缩与异构硬件卸载。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">精学指南入口</th>
+<th style="text-align:left">核心技术主题</th>
+<th style="text-align:left">官方推荐阅读与特邀讲者</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>L20</strong></td>
+<td style="text-align:left"><a href="lec20-pagedattention/">Lecture 20：LLM 推理服务与 PagedAttention（vLLM / ORCA）</a></td>
+<td style="text-align:left">迭代级 Continuous Batching、虚拟分页 KV Cache 块表、Copy-on-Write 与抢占调度</td>
+<td style="text-align:left">vLLM, ORCA (OSDI'22)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L21</strong></td>
+<td style="text-align:left"><a href="lec21-sglang-serving/">Lecture 21：SGLang 结构化生成与高效推理</a></td>
+<td style="text-align:left">RadixAttention 基数树自动前缀缓存、压缩有限状态机（FSM）结构化解码与前端运行时协同</td>
+<td style="text-align:left">SGLang</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L22</strong></td>
+<td style="text-align:left"><a href="lec22-tpu-inference1/">Lecture 22：TPU 上的 LLM 推理优化（上）</a></td>
+<td style="text-align:left">Prefill/Decode Roofline 建模、TPU HBM 带宽约束、ICI 拓扑与张量分片延迟分析</td>
+<td style="text-align:left">特邀讲者：Srinath Mandalapu (Google)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L23</strong></td>
+<td style="text-align:left"><a href="lec23-tpu-inference2/">Lecture 23：TPU 上的 LLM 推理优化（下）</a></td>
+<td style="text-align:left">大规模 TPU 集群批处理调度、量化推理与生产级延迟/吞吐调优实践</td>
+<td style="text-align:left">特邀讲者：Srinath Mandalapu (Google)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L24</strong></td>
+<td style="text-align:left"><a href="lec24-disaggregated-pd/">Lecture 24：Prefill-Decode 分离推理架构</a></td>
+<td style="text-align:left">Prefill 与 Decode 混部干扰分析、异构并行配比优化与跨节点 KV Cache 传输流水线</td>
+<td style="text-align:left">DistServe</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L26</strong></td>
+<td style="text-align:left"><a href="lec26-lmcache/">Lecture 26：面向 LLM 服务的高效 KV 缓存（LMCache）</a></td>
+<td style="text-align:left">CacheGen 感知压缩与流式传输、CacheBlend 非前缀片段重组与多级 KV 缓存池</td>
+<td style="text-align:left">CacheGen, CacheBlend（特邀：Junchen Jiang）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L28</strong></td>
+<td style="text-align:left"><a href="lec28-mooncake-ktransformers/">Lecture 28：异构硬件上的 LLM 服务（Mooncake &amp; KTransformers）</a></td>
+<td style="text-align:left">以 KV Cache 为中心的分离式集群调度、CPU/GPU 异构 MoE 专家卸载与极致性价比部署</td>
+<td style="text-align:left">Mooncake, KTransformers</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L29</strong></td>
+<td style="text-align:left"><a href="lec29-distserve-hao-zhang/">Lecture 29：DistServe：Goodput 驱动的 PD 分离系统（特邀）</a></td>
+<td style="text-align:left">TTFT/TPOT 双 SLO Goodput 建模、P/D 阶段并行策略解耦与跨机器放置算法</td>
+<td style="text-align:left">DistServe（特邀：Hao Zhang）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L30</strong></td>
+<td style="text-align:left"><a href="lec30-app-stack-serving/">Lecture 30：LLM 应用栈与生产级模型服务（Triton / LightLLM）</a></td>
+<td style="text-align:left">TokenAttention 细粒度显存管理、异步流式服务栈、动态批处理网关与端到端工程</td>
+<td style="text-align:left">NVIDIA Triton, LightLLM</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="拓展阅读与无独立幻灯片专题syllabus-完整收录">拓展阅读与无独立幻灯片专题（Syllabus 完整收录）</h3>
+<p>官方课程大纲在 Week 15 及拓展模块中还列出了 <strong>6 个重要专题与必读论文</strong>（官网未单独发布 PDF 幻灯片，在此集中收录以便查漏补缺）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">所属位置</th>
+<th style="text-align:left">专题名称</th>
+<th style="text-align:left">官方指定文献</th>
+<th style="text-align:left">关联本课程模块</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Week 15 (11/30)</strong></td>
+<td style="text-align:left"><strong>Efficient Reinforcement Learning System for LLMs</strong>（高效大模型强化学习对齐系统）</td>
+<td style="text-align:left"><a href="https://arxiv.org/abs/2406.14088">ReaLHF (arXiv:2406.14088) ↗</a></td>
+<td style="text-align:left">对应 <a href="hw6-rlhf/">HW6：RLHF 对齐系统</a>，涉及 Actor/Critic/Ref/RM 多角色异构并行切换</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>拓展专题</strong></td>
+<td style="text-align:left"><strong>Triton for Kernel Optimization</strong>（编译器与核函数优化）</td>
+<td style="text-align:left"><a href="https://mlsys.org/Conferences/doc/2018/146.pdf">JAX / Compiling ML Programs (MLSys'18) ↗</a></td>
+<td style="text-align:left">与 <a href="lec10-jax-xla-tpu/">L10</a>、<a href="lec11-pallas-splash-attention/">L11</a> 互补</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>拓展专题</strong></td>
+<td style="text-align:left"><strong>Retrieval-Augmented Language Models</strong>（检索增强语言模型）</td>
+<td style="text-align:left"><a href="https://arxiv.org/abs/2005.11401">RAG (arXiv:2005.11401) ↗</a></td>
+<td style="text-align:left">与 <a href="lec26-lmcache/">L26 LMCache</a> 的 RAG 上下文复用直接相关</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>拓展专题</strong></td>
+<td style="text-align:left"><strong>Nearest Vector Search for Embeddings</strong>（稠密向量近邻检索）</td>
+<td style="text-align:left"><a href="https://arxiv.org/abs/1603.09320">HNSW (arXiv:1603.09320) ↗</a></td>
+<td style="text-align:left">支撑 RAG 召回层的分层可导航小世界图索引</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>拓展专题</strong></td>
+<td style="text-align:left"><strong>Multimodal LLMs</strong>（多模态大语言模型）</td>
+<td style="text-align:left"><a href="https://arxiv.org/abs/2204.14198">Flamingo (arXiv:2204.14198) ↗</a></td>
+<td style="text-align:left">视觉-语言跨模态交叉注意力与前缀注入系统</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>拓展专题</strong></td>
+<td style="text-align:left"><strong>Efficient Streaming Language Models with Attention Sinks</strong>（注意力汇聚与无限流式生成）</td>
+<td style="text-align:left"><a href="https://arxiv.org/abs/2309.17453">Attention Sink / StreamingLLM (arXiv:2309.17453) ↗</a></td>
+<td style="text-align:left">保留初始 Sink Token 的滑动窗口 KV Cache 机制</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="完整学期进度表fall-2026-syllabus">完整学期进度表（Fall 2026 Syllabus）</h2>
+<p>下表完整保留官方 15 周教学日历，包括所有正课、Recitation 习题课、假期安排、文献链接以及作业与课程项目（Project）截止节点。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">周次</th>
+<th style="text-align:left">日期</th>
+<th style="text-align:left">课程主题 / 习题课</th>
+<th style="text-align:left">核心文献与资源</th>
+<th style="text-align:left">作业与项目节点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Week 1</strong></td>
+<td style="text-align:left">8/24</td>
+<td style="text-align:left"><a href="lec01-intro/">L01 · Introduction to LLM</a></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">8/26</td>
+<td style="text-align:left"><a href="lec02-gpu-programming/">L02 · GPU Programming Basics 1</a></td>
+<td style="text-align:left"><em>PMPP 4th Ed</em> Ch. 2, 3, 4</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">8/28</td>
+<td style="text-align:left">Recitation 1：PSC 集群指南、CUDA 演示与 HW1</td>
+<td style="text-align:left">官方 Recitation Slides</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 2</strong></td>
+<td style="text-align:left">8/31</td>
+<td style="text-align:left"><a href="lec03-gpu-acceleration/">L03 · GPU Acceleration</a></td>
+<td style="text-align:left"><em>PMPP 4th Ed</em> Ch. 5, 6</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/2</td>
+<td style="text-align:left"><a href="lec04-dlframework/">L04 · Deep Learning Frameworks and Auto Differentiation</a></td>
+<td style="text-align:left">TensorFlow, Auto Diff Survey, Differentiable Programming</td>
+<td style="text-align:left"><strong><a href="hw1-cuda/">HW1 Due</a></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/4</td>
+<td style="text-align:left">Recitation 2：HW2、MiniTorch 与进阶 GPU</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 3</strong></td>
+<td style="text-align:left">9/7</td>
+<td style="text-align:left">停课（No class / Labor Day）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/9</td>
+<td style="text-align:left"><a href="lec05-llm-architecture/">L05 · LLM Architecture and Pre-training</a></td>
+<td style="text-align:left">Attention Is All You Need, DeepSeek-V2, GPT-3</td>
+<td style="text-align:left"><strong><a href="hw2-minitorch/">HW2 Due</a></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/11</td>
+<td style="text-align:left">Recitation 3：Annotated Transformers 源码精读</td>
+<td style="text-align:left">Harvard NLP Annotated Transformer</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 4</strong></td>
+<td style="text-align:left">9/14</td>
+<td style="text-align:left"><a href="lec06-tokenization/">L06 · Tokenization and Embedding</a></td>
+<td style="text-align:left">BPE, SentencePiece, VOLT</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/16</td>
+<td style="text-align:left"><a href="lec07-decoding/">L07 · Generation and Speculative Decoding</a></td>
+<td style="text-align:left">Speculative Decoding</td>
+<td style="text-align:left"><strong>Project Team Due</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/18</td>
+<td style="text-align:left">Recitation 4：Tokens and Decoding</td>
+<td style="text-align:left">官方 Recitation Slides</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 5</strong></td>
+<td style="text-align:left">9/21</td>
+<td style="text-align:left"><a href="lec08-transformer-acc/">L08 · Accelerating Transformer on GPU Part 1</a></td>
+<td style="text-align:left">LightSeq</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/23</td>
+<td style="text-align:left"><a href="lec08-transformer-acc/">L08 · Accelerating Transformer on GPU Part 2</a></td>
+<td style="text-align:left">LightSeq2</td>
+<td style="text-align:left"><strong><a href="hw3-transformer/">HW3 Due</a></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/25</td>
+<td style="text-align:left">Recitation 5：LightSeq 演示</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 6</strong></td>
+<td style="text-align:left">9/28</td>
+<td style="text-align:left"><a href="lec10-jax-xla-tpu/">L10 · TPU and JAX</a>（Srinath Mandalapu, Google）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">9/30</td>
+<td style="text-align:left"><a href="lec11-pallas-splash-attention/">L11 · Pallas and Splash Attention</a>（Srinath Mandalapu, Google）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><strong>Project Proposal Due</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/2</td>
+<td style="text-align:left">Recitation 6：JAX and TPU 实操</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 7</strong></td>
+<td style="text-align:left">10/5</td>
+<td style="text-align:left"><a href="lec12-data-parallel/">L12 · Distributed Data Parallel Training</a></td>
+<td style="text-align:left">PyTorch DDP</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/7</td>
+<td style="text-align:left"><a href="lec13-model-parallel/">L13 · Model Parallel Training</a></td>
+<td style="text-align:left">GPipe, Megatron-LM</td>
+<td style="text-align:left"><strong><a href="hw4-transformer-cuda/">HW4 Due</a></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/9</td>
+<td style="text-align:left">Recitation 7：Distributed Training</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 8</strong></td>
+<td style="text-align:left">10/12</td>
+<td style="text-align:left">休假周（原课表标注 Spring Break / 期中休假）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 9</strong></td>
+<td style="text-align:left">10/19</td>
+<td style="text-align:left"><a href="lec14-moe/">L14 · Systems for Mixture-of-Expert Models</a></td>
+<td style="text-align:left">GShard, Switch Transformer, DeepSpeed-MoE, DeepSeek-MoE</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/21</td>
+<td style="text-align:left"><a href="lec15-zero/">L15 · Memory Optimization in Distributed Training</a></td>
+<td style="text-align:left">ZeRO (DeepSpeed)</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/23</td>
+<td style="text-align:left">Recitation 8：MoE 系统实践</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 10</strong></td>
+<td style="text-align:left">10/26</td>
+<td style="text-align:left"><a href="lec16-quantization1/">L16 · Model Quantization</a></td>
+<td style="text-align:left">NN Quantization, AdaQuant, LLM.int8()</td>
+<td style="text-align:left"><strong><a href="hw5-distributed/">HW5 Due</a></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/28</td>
+<td style="text-align:left"><a href="lec17-quantization2/">L17 · Model Quantization II</a></td>
+<td style="text-align:left">GPTQ</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">10/30</td>
+<td style="text-align:left">Recitation 9：Quantization</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 11</strong></td>
+<td style="text-align:left">11/2</td>
+<td style="text-align:left"><a href="lec18-peft/">L18 · Efficient Fine-tuning for Large Models</a></td>
+<td style="text-align:left">CIAT, LoRA, QLoRA</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/4</td>
+<td style="text-align:left"><a href="lec19-flashattention/">L19 · Optimizing Attention for Modern Hardware</a></td>
+<td style="text-align:left">FlashAttention 1, 2, 3, 4</td>
+<td style="text-align:left"><strong>Mid-term Report Due</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/6</td>
+<td style="text-align:left">Recitation 10：LoRA and FlashAttention</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 12</strong></td>
+<td style="text-align:left">11/9</td>
+<td style="text-align:left"><a href="lec20-pagedattention/">L20 · LLM Serving and PagedAttention</a></td>
+<td style="text-align:left">vLLM, ORCA</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/11</td>
+<td style="text-align:left"><a href="lec21-sglang-serving/">L21 · LLM Serving with SGL</a></td>
+<td style="text-align:left">SGLang</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/13</td>
+<td style="text-align:left">Recitation 11：SGLang and vLLM</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><strong><a href="hw6-rlhf/">HW6 Due</a></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 13</strong></td>
+<td style="text-align:left">11/16</td>
+<td style="text-align:left"><a href="lec22-tpu-inference1/">L22 · LLM Inference on TPU</a>（Srinath Mandalapu, Google）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/18</td>
+<td style="text-align:left"><a href="lec23-tpu-inference2/">L23 · LLM Inference on TPU 2</a>（Srinath Mandalapu, Google）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/20</td>
+<td style="text-align:left">Recitation 12：工业界分布式训练经验分享（Srinath Mandalapu）</td>
+<td style="text-align:left">Distributed Training</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 14</strong></td>
+<td style="text-align:left">11/23</td>
+<td style="text-align:left"><a href="lec24-disaggregated-pd/">L24 · Serving with Disaggregated Prefill-Decoding</a></td>
+<td style="text-align:left">DistServe</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">11/25</td>
+<td style="text-align:left">感恩节停课（Thanksgiving, no class）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Week 15</strong></td>
+<td style="text-align:left">11/30</td>
+<td style="text-align:left">Efficient Reinforcement Learning System for LLMs</td>
+<td style="text-align:left">ReaLHF（配套 <a href="hw6-rlhf/">HW6</a>）</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">12/2</td>
+<td style="text-align:left"><a href="lec26-lmcache/">L26 · Better KV Cache for LLM Serving</a>（Junchen Jiang）</td>
+<td style="text-align:left">CacheGen, CacheBlend</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">12/4</td>
+<td style="text-align:left">Final Project Presentation（期末项目展示）</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left"></td>
+<td style="text-align:left">12/6</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><strong>Final Report Due</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>专题加讲</strong></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><a href="lec28-mooncake-ktransformers/">L28 · 异构硬件 LLM 服务</a> / <a href="lec29-distserve-hao-zhang/">L29 · DistServe（Hao Zhang）</a> / <a href="lec30-app-stack-serving/">L30 · 应用栈与模型服务</a></td>
+<td style="text-align:left">Mooncake, KTransformers, DistServe, Triton, LightLLM</td>
+<td style="text-align:left"><strong><a href="hw7-tpu-inference/">HW7 · TPU 推理</a></strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="minitorch-代码架构与-7-次核心实践作业">MiniTorch 代码架构与 7 次核心实践作业</h2>
+<p>课程前半程的工程载体是教学型深度学习框架 <strong>MiniTorch</strong>——最初由 Sasha Rush 教授为教学设计，CMU 11-868 在此基础上扩展了 <strong>真实 CUDA C++ 核函数后端</strong> 与多项 GPU 加速特性，使学生能够在千行级代码库内完整实现张量运算、反向传播与 Transformer 融合算子。</p>
+<h3 id="minitorch-核心目录结构">MiniTorch 核心目录结构</h3>
+<pre><code class="hljs language-text">minitorch/                  # MiniTorch 核心框架源码
+    autodiff.py             # 自动微分引擎（拓扑排序与链式法则反传）
+    cuda_kernel_ops.py      # 将 Python Tensor 后端桥接至编译后的 CUDA Kernel
+    tensor.py               # 定义高层 Tensor 类及其算子重载
+    tensor_data.py          # 定义底层 TensorData 类（形状、步长、广播与索引映射）
+    tensor_functions.py     # 定义各类可微 Function 的 forward / backward 方法
+    tensor_ops.py           # 定义 TensorBackend 抽象算子调度接口
+src/
+    combine.cu              # CUDA C++ 并行核函数源码（map / zip / reduce / matmul 等）
+project/
+    run_sentiment.py        # 句子情感分类任务的网络定义与端到端训练脚本
+</code></pre>
+<h3 id="7-次系统实践作业总览">7 次系统实践作业总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">作业</th>
+<th style="text-align:left">精学指南入口</th>
+<th style="text-align:left">核心工程交付物</th>
+<th style="text-align:left">对应前置讲义</th>
+<th style="text-align:left">课表截止节点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>HW1</strong></td>
+<td style="text-align:left"><a href="hw1-cuda/">Assignment 1：CUDA 并行核函数编程</a></td>
+<td style="text-align:left">在 <code>src/combine.cu</code> 中实现 GPU 版 <code>map</code>、<code>zip</code>、<code>reduce</code> 与基于 Shared Memory 分块的矩阵乘核函数</td>
+<td style="text-align:left"><a href="lec02-gpu-programming/">L02</a>、<a href="lec03-gpu-acceleration/">L03</a></td>
+<td style="text-align:left">Week 2 (9/2)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HW2</strong></td>
+<td style="text-align:left"><a href="hw2-minitorch/">Assignment 2：MiniTorch 张量与自动微分框架</a></td>
+<td style="text-align:left">完善 <code>autodiff.py</code>、<code>tensor_functions.py</code> 与神经网络基础层，完成情感分类模型训练</td>
+<td style="text-align:left"><a href="lec04-dlframework/">L04</a></td>
+<td style="text-align:left">Week 3 (9/9)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HW3</strong></td>
+<td style="text-align:left"><a href="hw3-transformer/">Assignment 3：基于 MiniTorch 构建 Transformer 与解码</a></td>
+<td style="text-align:left">从零搭建多头自注意力、LayerNorm、FFN、GPT Decoder 与语言模型训练/文本解码流程</td>
+<td style="text-align:left"><a href="lec05-llm-architecture/">L05</a>–<a href="lec07-decoding/">L07</a></td>
+<td style="text-align:left">Week 5 (9/23)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HW4</strong></td>
+<td style="text-align:left"><a href="hw4-transformer-cuda/">Assignment 4：Transformer 高性能 CUDA 融合算子</a></td>
+<td style="text-align:left">手写前向/反向融合 Softmax 与 LayerNorm CUDA Kernel，显著降低 HBM 访存往返</td>
+<td style="text-align:left"><a href="lec03-gpu-acceleration/">L03</a>、<a href="lec08-transformer-acc/">L08</a></td>
+<td style="text-align:left">Week 7 (10/7)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HW5</strong></td>
+<td style="text-align:left"><a href="hw5-distributed/">Assignment 5：分布式数据/流水线并行与高效微调</a></td>
+<td style="text-align:left">实现多卡 DDP、Pipeline Parallelism 调度与大模型参数高效微调实战</td>
+<td style="text-align:left"><a href="lec12-data-parallel/">L12</a>、<a href="lec13-model-parallel/">L13</a>、<a href="lec15-zero/">L15</a>、<a href="lec18-peft/">L18</a></td>
+<td style="text-align:left">Week 10 (10/26)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HW6</strong></td>
+<td style="text-align:left"><a href="hw6-rlhf/">Assignment 6：RLHF 强化学习对齐系统实践</a></td>
+<td style="text-align:left">实现奖励模型、策略梯度优化、KL 散度约束与多角色后训练对齐流水线</td>
+<td style="text-align:left">Week 15 ReaLHF、<a href="lec12-data-parallel/">L12</a>–<a href="lec15-zero/">L15</a></td>
+<td style="text-align:left">Week 12 (11/13)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HW7</strong></td>
+<td style="text-align:left"><a href="hw7-tpu-inference/">Assignment 7：基于 JAX 的 TPU v5e LLM 推理优化</a></td>
+<td style="text-align:left">基于 JAX/XLA 编译优化、KV Cache 管理与 Cloud TPU v5e 端到端低延迟推理加速</td>
+<td style="text-align:left"><a href="lec10-jax-xla-tpu/">L10</a>、<a href="lec11-pallas-splash-attention/">L11</a>、<a href="lec22-tpu-inference1/">L22</a>、<a href="lec23-tpu-inference2/">L23</a></td>
+<td style="text-align:left">期末专题实践</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="工程自测与全栈知识串联">工程自测与全栈知识串联</h2>
+<p>在开启逐讲精读前，可先通过以下三道跨模块系统设计题检验对 LLM 基础设施全局因果链的理解。</p>
+<details class="problem-details">
+<summary>自测题 1：为什么 FlashAttention 与 GPU 分块矩阵乘（L03 / HW1）本质上是同一类硬件优化？</summary>
+<div class="details-body">
+<p>两者均针对 <strong>HBM 带宽远低于片上 SRAM 带宽</strong>（H100 上 HBM3 为 $3.35\text{ TB/s}$，而 SM 内 SRAM 聚合带宽高达数十 TB/s）的硬件不对称性，采用 <strong>Tiling（分块驻留片上）</strong> 消除中间结果的片外写回：</p>
+<ul>
+<li><strong>分块矩阵乘（<a href="lec03-gpu-acceleration/">L03</a> / <a href="hw1-cuda/">HW1</a>）</strong>：将 $A, B$ 按 $B_r \times B_c$ 分块载入 Shared Memory，每个载入的元素被复用 $B_k$ 次，将全局内存访存量缩减 $B_k$ 倍。</li>
+<li><strong>FlashAttention（<a href="lec19-flashattention/">L19</a>）</strong>：标准注意力必须将 $N \times N$ 的注意力分数矩阵 $S = QK^\top$ 与 $P = \text{softmax}(S)$ 写回 HBM 再读出，带来 $\Theta(N^2)$ 的 HBM IO 与显存开销；FlashAttention 借助 <strong>Online Softmax</strong> 递推维护行最大值 $m_i$ 与归一化分母 $\ell_i$，使 $QK^\top \to \text{softmax} \to PV$ 全部在 SRAM 中单遍融合完成，将 HBM 访问量降至 $\Theta\!\left(\frac{N^2 d^2}{M}\right)$（$M$ 为 SRAM 容量），同时显存降至 $O(N)$。</li>
+</ul>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测题 2：既然 ZeRO-3 已经能把静态显存按 $1/N_d$ 线性切分，为何超大规模训练仍必须叠加张量并行（TP）与流水线并行（PP）？</summary>
+<div class="details-body">
+<ol>
+<li><strong>激活显存与微批次下限</strong>：ZeRO-3 仅切分模型状态（参数、梯度、优化器），不切分单卡前向产生的层内激活值（Activation）；在超长上下文或超大隐藏维度下，单层激活仍可能撑爆单卡显存，而 <strong>张量并行（TP，<a href="lec13-model-parallel/">L13</a>）</strong> 与序列并行（SP）可以直接切分每层的激活张量。</li>
+<li><strong>跨节点通信拓扑约束</strong>：ZeRO-3 在每个微步都需要全量参数 AllGather，若跨低带宽以太网/IB 扩展到数百节点，通信延迟会暴露在关键路径上；工业界因此采用 <strong>3D 并行</strong>：节点内高带宽 NVLink 域走 TP，跨节点按层切分走点对点低通信量的 PP，最外层集群维度走 ZeRO/DP（<a href="lec12-data-parallel/">L12</a>–<a href="lec15-zero/">L15</a>）。</li>
+</ol>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测题 3：现代推理系统如何协同解决「KV Cache 显存墙」与「TTFT/TPOT 相互干扰」两大核心痛点？</summary>
+<div class="details-body">
+<p>四层系统技术形成完整闭环：</p>
+<ol>
+<li><strong>模型结构减容（<a href="lec05-llm-architecture/">L05</a>）</strong>：用 GQA 或 DeepSeek-V2 的 MLA 直接把 $M_{\text{KV/tok}}$ 压缩数倍至数十倍。</li>
+<li><strong>显存虚拟化与前缀复用（<a href="lec20-pagedattention/">L20</a>、<a href="lec21-sglang-serving/">L21</a>）</strong>：PagedAttention 用固定大小物理块消除连续预分配导致的 60%–80% 显存碎片；SGLang RadixAttention 用基数树跨请求共享系统提示词与多轮对话前缀。</li>
+<li><strong>跨节点/多级缓存扩展（<a href="lec26-lmcache/">L26</a>、<a href="lec28-mooncake-ktransformers/">L28</a>）</strong>：LMCache 与 Mooncake 将热/温 KV Cache 卸载至主机 DRAM、NVMe SSD 及分布式内存池，突破单卡 HBM 容量上限。</li>
+<li><strong>计算阶段物理隔离（<a href="lec24-disaggregated-pd/">L24</a>、<a href="lec29-distserve-hao-zhang/">L29</a>）</strong>：由于 Prefill 为计算受限而 Decode 为访存受限，混部会导致长 Prefill 阻塞正在进行的 Decode 产生 TPOT 尖峰；DistServe 与 PD 分离架构将两类实例物理拆解、独立配置并行策略与集群配比，从而最大化满足双 SLO 的 <strong>Goodput</strong>。</li>
+</ol>
+</div>
+</details>
+<div class="takeaway">
+<p><strong>开始精学</strong>：建议从 <a href="lec01-intro/">Lecture 01：大语言模型系统导论</a> 建立全局坐标，随后配合 <a href="lec02-gpu-programming/">Lecture 02：GPU 编程基础</a> 与 <a href="hw1-cuda/">Assignment 1：CUDA 并行核函数编程</a> 动手写出第一个高吞吐 CUDA 核函数；若需查阅原版讲义逐页精译，可随时点击页面右上角的「<strong>讲义精译版</strong>」按钮无缝切换。</p>
+</div>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <div></div>
+        <a class="pager-card next" href="./lec01-intro/"><span class="pager-dir">下一节 (L01) →</span><span class="pager-title">L01 · LLM 系统导论</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#全栈架构全景四大系统主线与学习路径">全栈架构全景：四大系统主线与学习路径</a></li><li class="toc-h3"><a href="#按目标定制学习路径">按目标定制学习路径</a></li><li class="toc-h2"><a href="#第一性原理大模型系统的算力与显存定量边界">第一性原理：大模型系统的算力与显存定量边界</a></li><li class="toc-h3"><a href="#1-混合精度训练的静态显存与-zero-分片方程">1. 混合精度训练的静态显存与 ZeRO 分片方程</a></li><li class="toc-h3"><a href="#2-roofline-算术强度与推理-kv-cache-容量公式">2. Roofline 算术强度与推理 KV Cache 容量公式</a></li><li class="toc-h2"><a href="#课程核心模块与-27-讲精学导航">课程核心模块与 27 讲精学导航</a></li><li class="toc-h3"><a href="#模块一基础架构gpu-编程与框架l01l07">模块一：基础架构、GPU 编程与框架（L01–L07）</a></li><li class="toc-h3"><a href="#模块二硬件加速jaxtpu-与分布式训练l08l10l15">模块二：硬件加速、JAX/TPU 与分布式训练（L08、L10–L15）</a></li><li class="toc-h3"><a href="#模块三量化压缩高效微调与注意力内核l16l19">模块三：量化压缩、高效微调与注意力内核（L16–L19）</a></li><li class="toc-h3"><a href="#模块四大规模推理kv-cache-与异构服务l20l24l26l28l30">模块四：大规模推理、KV Cache 与异构服务（L20–L24、L26、L28–L30）</a></li><li class="toc-h3"><a href="#拓展阅读与无独立幻灯片专题syllabus-完整收录">拓展阅读与无独立幻灯片专题（Syllabus 完整收录）</a></li><li class="toc-h2"><a href="#完整学期进度表fall-2026-syllabus">完整学期进度表（Fall 2026 Syllabus）</a></li><li class="toc-h2"><a href="#minitorch-代码架构与-7-次核心实践作业">MiniTorch 代码架构与 7 次核心实践作业</a></li><li class="toc-h3"><a href="#minitorch-核心目录结构">MiniTorch 核心目录结构</a></li><li class="toc-h3"><a href="#7-次系统实践作业总览">7 次系统实践作业总览</a></li><li class="toc-h2"><a href="#工程自测与全栈知识串联">工程自测与全栈知识串联</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

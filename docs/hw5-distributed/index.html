@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 5：分布式数据/流水线并行与高效微调 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="多卡 DDP、Pipeline Parallelism 与大模型微调实战" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw5-distributed/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/" class="active"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW5 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 5：分布式数据/流水线并行与高效微调</h1>
+        <p class="chapter-subtitle">多卡 DDP、Pipeline Parallelism 与大模型微调实战</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw5-distributed/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业要求实现多 GPU 大模型训练与微调中三项核心技术的关键组件：<strong>数据并行</strong>（Data Parallelism）、<strong>流水线并行</strong>（Pipeline Parallelism）以及基于 <strong>DeepSpeed ZeRO 与 LoRA</strong> 的高效微调。三个部分相互独立、各自构成完整实验，无需将它们整合到同一个运行时中。其中 Problem 1 与 Problem 2 包含由评测脚本自动测量的训练加速比基准，Problem 3 仅评测正确性；本作业不要求完成完整训练轮次（epoch）、达到特定准确率阈值，也无需提交图表或日志。</p>
+<blockquote>
+<p>配套理论课程可参考 <a href="../lec12-data-parallel/">Lecture 12：数据并行</a>、<a href="../lec13-model-parallel/">Lecture 13：模型并行与流水线并行</a>、<a href="../lec15-zero/">Lecture 15：DeepSpeed ZeRO</a> 以及 <a href="../lec18-peft/">Lecture 18：参数高效微调与 LoRA</a>。</p>
+</blockquote>
+<p>整份作业由随附的自动评测脚本 <code>grade.py</code> 评分，满分 <strong>100 分</strong>。课程组将在两张 V100 GPU 上对提交的压缩包运行同一份评测脚本以计算最终成绩（详见下文「评分标准」一节）。提交前你可以自行运行评测脚本验证：</p>
+<ul>
+<li><strong>58 分</strong>：正确性检查，也可在无 GPU 的 Linux 或 macOS 机器上运行（Windows 环境请使用 WSL）。</li>
+<li><strong>16 分</strong>：验证真实的 DeepSpeed ZeRO 引擎，需要两张 CUDA GPU 与 DeepSpeed 0.16.9。</li>
+<li><strong>26 分</strong>：数据并行与流水线并行的训练加速比基准，仅在两张 V100 GPU 上测量。</li>
+</ul>
+<p>所有测试模型与输入数据（fixtures）均在本地生成，无需下载数据集或预训练权重，无需 Hugging Face 账号，也不依赖先前作业的代码。仓库 <code>README.md</code> 与代码注释中将 Problem 1、2、3 分别称为 Part A、Part B 与 Part C。</p>
+<h2 id="代码获取与环境配置setting-up-the-code">代码获取与环境配置（Setting up the Code）</h2>
+<p>初始代码仓库为 <a href="https://github.com/llmsystem/llmsys_hw5">llmsystem/llmsys_hw5</a>。在 PSC 集群上，请将其克隆到项目存储目录 <code>$PROJECT</code> 下而非家目录（home directory），因为后续在仓库内创建的 Python 虚拟环境需要占用数 GB 空间：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> <span class="hljs-variable">$PROJECT</span>                 <span class="hljs-comment"># on PSC; anywhere you like on other machines</span>
+git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw5.git
+<span class="hljs-built_in">cd</span> llmsys_hw5
+</code></pre>
+<h3 id="代码文件布局code-files-layout">代码文件布局（Code files layout）</h3>
+<pre><code class="hljs language-text">assignment/
+    data_parallel.py        # Problem 1: data parallelism (you edit this file)
+    pipeline.py             # Problem 2: pipeline parallelism (you edit this file)
+    finetune.py             # Problem 3: ZeRO + LoRA (you edit this file)
+    runtime.py              # Provided: pipeline workers and the LoRA layer (do not edit)
+grade.py                    # The grader: runs every criterion and writes a JSON report
+grading/                    # Grader checks and speedup benchmarks (do not edit)
+tests/merged/, tests/grader/  # Grader tests (do not edit)
+scripts/
+    grade_bridges.sbatch    # Runs the full grader on two V100s on PSC Bridges-2
+    create_submission_zip.sh
+</code></pre>
+<p>目录 <code>data_parallel/</code>、<code>pipeline/</code>、<code>project/</code> 以及 <code>tests/test_data_parallel.py</code>、<code>tests/test_pipeline.py</code>、<code>scripts/run_benchmarks.py</code> 均为旧版 HW5 的历史遗留文件，仅作参考，<strong>不参与评分</strong>；旧版作业说明保留在 <code>legacy/HW5_README.md</code> 中。</p>
+<h3 id="环境配置environment-setup">环境配置（Environment Setup）</h3>
+<p>完整评测环境需在 Linux 上使用 <strong>Python 3.11</strong>。请在仓库根目录执行以下命令，在仓库内创建 <code>.venv</code> 虚拟环境：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># On PSC, load the CUDA module first. DeepSpeed checks the CUDA toolkit</span>
+<span class="hljs-comment"># even though this assignment does not compile any custom kernels.</span>
+module load cuda/12.4.0
+
+<span class="hljs-comment"># On PSC, keep package caches out of your small home directory</span>
+<span class="hljs-built_in">export</span> PIP_CACHE_DIR=<span class="hljs-variable">$PROJECT</span>/.cache/pip UV_CACHE_DIR=<span class="hljs-variable">$PROJECT</span>/.cache/uv
+
+<span class="hljs-comment"># Create a Python 3.11 environment. If uv is not installed yet:</span>
+<span class="hljs-comment">#   curl -LsSf https://astral.sh/uv/install.sh | sh</span>
+uv venv --python 3.11 --seed .venv
+<span class="hljs-built_in">source</span> .venv/bin/activate
+pip install --upgrade pip
+DS_BUILD_OPS=0 pip install -r requirements.txt
+</code></pre>
+<p>如果机器上已安装 Python 3.11，也可以直接使用标准库 <code>python3.11 -m venv .venv</code> 替代 <code>uv venv</code>：</p>
+<pre><code class="hljs language-bash">python3.11 -m venv .venv
+<span class="hljs-built_in">source</span> .venv/bin/activate
+pip install --upgrade pip
+DS_BUILD_OPS=0 pip install -r requirements.txt
+python grade.py --device cpu
+</code></pre>
+<p>环境配置注意事项：</p>
+<ul>
+<li>必须使用锁定版本 <strong>DeepSpeed 0.16.9</strong>；评测脚本不支持其他版本。</li>
+<li><code>DS_BUILD_OPS=0</code> 指示 DeepSpeed 在安装阶段跳过可选 CUDA 核函数的编译，本作业不会用到这些核函数。</li>
+<li>在 V100 上请使用 FP32 或 FP16；本作业有意排除 BF16。</li>
+<li>在个人笔记本等纯 CPU 机器上，你可以运行 58 分的 CPU 正确性检查，此时不需要安装 DeepSpeed。可先过滤掉 DeepSpeed 再安装其余锁定依赖：</li>
+</ul>
+<pre><code class="hljs language-bash">grep -v <span class="hljs-string">&#x27;^deepspeed&#x27;</span> requirements-merged.txt &gt; requirements-cpu.txt
+pip install -r requirements-cpu.txt
+</code></pre>
+<ul>
+<li>如果 <code>pip install -r requirements.txt</code> 失败，或评测脚本报依赖包版本错误，请使用与官方评测完全一致的锁定文件重新安装（仅限 Linux；该环境快照包含 Linux CUDA 依赖，不适用于 macOS）：</li>
+</ul>
+<pre><code class="hljs language-bash">DS_BUILD_OPS=0 pip install -r docs/environments/core-lock.txt
+</code></pre>
+<h3 id="在-psc-bridges-2-上申请-gpurequesting-gpus-on-psc">在 PSC Bridges-2 上申请 GPU（Requesting GPUs on PSC）</h3>
+<p>运行 GPU 评测项需要在<strong>同一计算节点上申请两张 V100 GPU</strong>（<code>GPU-shared</code> 分区的 <code>v100-16:2</code>）。运行完整评测前必须加载 <code>module load cuda/12.4.0</code>——即便不使用自定义优化器或核函数，DeepSpeed 仍会探测 CUDA 工具链。</p>
+<p>如需交互式调试，请使用分配给本课程的 GPU 配额（请勿复制其他同学的账号名称）：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># Use the GPU allocation assigned to this course</span>
+interact -A &lt;your-allocation&gt; -p GPU-shared --gres=gpu:v100-16:2 -n 5 -t 01:00:00
+
+<span class="hljs-comment"># After the compute-node prompt appears:</span>
+module load cuda/12.4.0
+<span class="hljs-built_in">cd</span> /path/to/llmsys_hw5
+<span class="hljs-built_in">source</span> .venv/bin/activate
+python grade.py --device cuda
+<span class="hljs-built_in">exit</span>
+</code></pre>
+<p>（若使用仓库外部的虚拟环境，在计算节点中可直接调用 <code>/path/to/venv/bin/python grade.py --device cuda</code>；快速验证时也可参考仓库 README 将 <code>-t</code> 设为 <code>00:20:00</code>。）</p>
+<p>也可以直接在仓库根目录提交随附的批处理作业脚本：</p>
+<pre><code class="hljs language-bash">sbatch -A &lt;your-allocation&gt; scripts/grade_bridges.sbatch
+
+<span class="hljs-comment"># If your environment is not .venv inside the repository:</span>
+CORE_PYTHON=/absolute/path/to/.venv/bin/python sbatch -A &lt;your-allocation&gt; scripts/grade_bridges.sbatch
+</code></pre>
+<p>该脚本在 <code>GPU-shared</code> 分区申请两张 <code>v100-16</code> GPU（课程官网说明上限为 1 小时，仓库 README 标注为 20 分钟，具体时长以脚本内配置为准），将得分打印到 <code>hw56-grade-&lt;jobid&gt;.log</code>，并将评测报告写入 <code>artifacts/grade-&lt;jobid&gt;.json</code>，各评测项的详细日志保存在 <code>artifacts/grade-&lt;jobid&gt;-logs/</code> 下。</p>
+<p>请务必在<strong>申请 GPU 之前</strong>完成所有依赖包的安装（若家目录配额紧张，将虚拟环境与包缓存放在 <code>$PROJECT</code> 目录），并在交互式调试结束后务必执行 <code>exit</code> 以释放 GPU 资源。详情参阅 <a href="https://www.psc.edu/resources/bridges-2/user-guide/#interactive-sessions">PSC 交互式会话使用指南</a>。</p>
+<h3 id="代码实现区域与规则implementation-markers">代码实现区域与规则（Implementation Markers）</h3>
+<p>你需要编写的所有代码均位于 <code>assignment/</code> 目录下三个文件的 <code># BEGIN_STUDENT</code> 与 <code># END_STUDENT</code> 标记之间：</p>
+<ul>
+<li><code>assignment/data_parallel.py</code></li>
+<li><code>assignment/pipeline.py</code></li>
+<li><code>assignment/finetune.py</code></li>
+</ul>
+<p>请保持公共函数签名和已提供的脚手架代码完整不变。除了上述标记区域内的代码外，你可以在这三个文件的顶部添加所需的 <code>import</code> 语句（仅限 Python 标准库、PyTorch 或 <code>requirements.txt</code> 中已包含的包，无需额外第三方依赖）。</p>
+<p>最终仅提交并评测这三个文件；评测系统会使用自带副本覆盖其余所有文件，因此不要新建额外模块，也不要依赖对其他文件的修改。允许使用常规 Python 与 PyTorch 操作，但<strong>严禁</strong>：</p>
+<ul>
+<li>使用 <code>DistributedDataParallel</code>（DDP）替代手动数据并行实现；</li>
+<li>用按顺序逐阶段执行的串行模型替代流水线并行；</li>
+<li>修改随附的 <code>runtime.py</code>、评测脚本或测试文件；</li>
+<li>针对测试夹具（fixtures）硬编码输出结果。</li>
+</ul>
+<h3 id="运行评测与解读结果checking-your-work">运行评测与解读结果（Checking Your Work）</h3>
+<p>评测脚本会在独立的新进程中逐项执行每个评测标准，并打印所得分数：</p>
+<pre><code class="hljs language-bash">python grade.py --device cpu                        <span class="hljs-comment"># all CPU-checkable criteria (up to 58 points)</span>
+python grade.py --device cpu --section dp           <span class="hljs-comment"># only Problem 1 (also: pipeline, finetune)</span>
+python grade.py --device cuda                       <span class="hljs-comment"># full grade inside a two-V100 allocation</span>
+python grade.py --device cuda --output artifacts/my-grade.json
+</code></pre>
+<p>评测报告默认写入 <code>artifacts/grade.json</code>，每完成一项评测便会实时更新，内容涵盖每项标准的得分、状态、耗时、失败原因、对应日志路径（记录失败时的断言或异常回溯）、源文件哈希值、依赖包版本以及 GPU 型号。</p>
+<p>状态说明与退出码：</p>
+<ul>
+<li><code>blocked</code> 表示当前机器缺少运行该评测项所需的硬件或依赖包（例如在 CPU 或非 V100 GPU 上运行加速比基准）。它<strong>既不是测试通过，也不是完整评测后的零分或失败</strong>；在两张 V100 GPU 上重新运行即可执行全部评测项。</li>
+<li><strong>退出码</strong>（Exit codes）：<code>0</code> 表示所有选中的评测项全部通过；<code>1</code> 表示存在测试失败或超时；<code>2</code> 表示评测未完成（至少有一项处于 <code>blocked</code> 状态）。</li>
+<li>在尚未编写任何代码的初始状态下，所有实现类评测项都会失败，这是正常现象。</li>
+</ul>
+<h2 id="problem-1数据并行-part-a35-分">Problem 1：数据并行 / Part A（35 分）</h2>
+<p>在数据并行（Data Parallelism）中，每张 GPU（即每个 rank）都持有一份完整的模型副本，并处理全局批次（global batch）的不同切分。反向传播结束后，各 rank 对梯度求平均，从而保证每个模型副本执行完全相同的优化器更新——效果等价于单张 GPU 处理整个全局批次。</p>
+<p>所有进程间通信均通过 <code>torch.distributed</code> 完成，进程组（process group）由评测框架预先创建并初始化。</p>
+<h3 id="problem-11划分数据集7-分">Problem 1.1：划分数据集（7 分）</h3>
+<p>在 <code>assignment/data_parallel.py</code> 中实现 <code>partition_indices</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">partition_indices</span>(<span class="hljs-params">size, world_size, seed=<span class="hljs-number">1234</span></span>):
+    ...
+</code></pre>
+<p>实现要求：</p>
+<ul>
+<li>返回一个长度为 <code>world_size</code> 的列表，其中每个元素是一个列表（按 rank 顺序排列），所有子列表合在一起必须不重不漏地包含 <code>range(size)</code> 中的每一个索引（彼此互不相交）。</li>
+<li>使用<strong>局部</strong>随机数生成器 <code>random.Random(seed)</code> 打乱索引。切勿调用 <code>random.seed</code> 或 <code>random.shuffle</code>，以免污染全局随机状态。</li>
+<li>保证划分均衡：rank <code>r</code> 分得 <code>size // world_size</code> 个索引；若 <code>r &lt; size % world_size</code>，则额外多分得 1 个索引。当样本总数小于 <code>world_size</code> 时，允许部分 rank 的划分为空列表。</li>
+<li>相同 <code>seed</code> 必须产生完全相同的划分；不同 <code>seed</code> 应产生不同的划分——评测器会使用 <code>size=100</code>、<code>world_size=3</code> 以及种子 <code>19</code> 和 <code>20</code> 对此进行检验。</li>
+<li>当 <code>size</code> 为负数或 <code>world_size &lt; 1</code> 时，抛出 <code>ValueError</code>。</li>
+</ul>
+<blockquote>
+<p><strong>提示</strong>：使用类似 <code>int(len * 0.5)</code> 的浮点比例切片可能会静默丢弃余数样本。请直接使用整除与取模运算计算每个分区的大小。</p>
+</blockquote>
+<h3 id="problem-12平均梯度7-分">Problem 1.2：平均梯度（7 分）</h3>
+<p>实现 <code>average_gradients</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">average_gradients</span>(<span class="hljs-params">model</span>):
+    ...
+</code></pre>
+<p>实现要求：</p>
+<ul>
+<li>遍历模型参数，将每个参数的梯度<strong>原地</strong>（in-place）替换为所有 rank 上的梯度均值。</li>
+<li>必须通过 <code>dist.all_reduce(...)</code>（或 <code>torch.distributed.all_reduce(...)</code>）调用 <code>all_reduce</code>。评测器会统计该调用次数，无法检测到经由 <code>from torch.distributed import all_reduce</code> 发起的调用。</li>
+<li>使用 <code>dist.ReduceOp.SUM</code> 求和后再除以 <code>world_size</code>。<strong>不要使用</strong> <code>ReduceOp.AVG</code>，因为 CPU 评测使用 <code>gloo</code> 后端，不支持该规约操作。</li>
+<li>所有 rank 的梯度存在模式一致；未参与前向传播的参数在所有 rank 上均有 <code>grad=None</code>。请跳过这些参数，使其保持为 <code>None</code>。</li>
+</ul>
+<p>评测方式：评测器将同一批次平均分给两个 rank，调用你的函数后，逐一比对每个参数的梯度是否与单进程处理完整批次得到的梯度一致。</p>
+<h3 id="problem-13训练步7-分">Problem 1.3：训练步（7 分）</h3>
+<p>实现 <code>train_step</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">train_step</span>(<span class="hljs-params">model, optimizer, inputs, targets, loss_fn</span>):
+    ...
+</code></pre>
+<p>实现要求：</p>
+<ul>
+<li>严格按以下顺序执行：
+<ol>
+<li>使用优化器清零梯度；</li>
+<li>计算损失 <code>loss_fn(model(inputs), targets)</code>；</li>
+<li>调用 <code>loss.backward()</code>；</li>
+<li>调用你实现的 <code>average_gradients(model)</code>；</li>
+<li>执行一次 <code>optimizer.step()</code>。</li>
+</ol>
+</li>
+<li>将当前 rank 的局部损失与计算图分离后，作为 Python <code>float</code> 返回（例如 <code>loss.item()</code>）。</li>
+</ul>
+<p>评测说明：评测使用等大小的局部批次与均值归约（mean-reduced）的损失函数，因此简单的跨 rank 梯度均值严格等于串行全局批次梯度。本接口不要求处理不等 token 数量的加权平均，也不要求独立耗尽长度不等的数据分区；评测夹具保证所有 rank 执行相同的步数。评测器在两个 rank 上连续运行 3 步训练，并在每步结束后与单进程处理完整批次的参考结果比对参数。该评测项会使用评测器自带的正确 <code>average_gradients</code> 替代你的实现，因此 Problem 1.2 的错误不会连带扣除本题分数。</p>
+<h3 id="problem-14双卡加速比14-分">Problem 1.4：双卡加速比（14 分）</h3>
+<p>在两张 V100 GPU 上，评测器以两种方式训练同一个残差 MLP 并对比耗时：基线为单张 GPU 处理包含 8,192 行样本的完整全局批次；并行版本使用你的 <code>train_step</code> 在两张 GPU 上各自处理一半样本（每卡 4,096 行）并平均梯度。要求至少达到 <strong>1.40× 加速比</strong>：</p>
+<pre><code class="hljs language-bash">python grade.py --device cuda --section dp
+</code></pre>
+<p>工作负载与测量协议（Problem 1.4 与 Problem 2.3 通用）：</p>
+<ul>
+<li><strong>模型与数据规模</strong>：使用 FP32 残差 MLP，包含 8 个宽度为 2048 的 Linear/GELU 模块，全局批次大小为 8,192 行，优化器为 SGD。这一较大规模工作负载与小型正确性夹具互补，使有效计算时间占主导，避免被调度开销淹没。</li>
+<li><strong>计时范围</strong>：涵盖前向传播、损失计算、反向传播、梯度通信（Problem 1）以及优化器更新；不包含模型构建、输入生成与进程启动时间。</li>
+<li><strong>采样与统计</strong>：两种版本先各执行 2 次预热更新（warmup updates），随后进行 5 组成对测量（每组包含 3 次更新），并交替安排哪一版本先运行。测量边界执行 CUDA 同步；数据并行取较慢 rank 的耗时。以 5 次「基线耗时 / 并行耗时」比值的<strong>中位数</strong>作为最终加速比判定依据。由于每次对比处理的样本行数相同，吞吐量比值等价于耗时加速比；评测报告会记录全部实测耗时、加速比以及吞吐量（rows/second）。</li>
+<li><strong>数值一致性与前置条件</strong>：每组成对测量后都会将你的模型参数与单卡基线比对，因此跳过计算无法得分。获得性能分的前提是通过 Problem 1 的全部正确性评测项；性能不达标不会扣除已获得的正确性分数，也不影响 Problem 3。</li>
+<li><strong>硬件限定</strong>：加速比阈值针对标准双 V100 环境标定；在 CPU 预览或其他型号 GPU 上，该评测项报告为 <code>blocked</code>。如果遇到集群节点不稳定或基础设施异常，请向课程组反馈，切勿自行修改基准测试脚本。</li>
+</ul>
+<h2 id="problem-2流水线并行-part-b35-分">Problem 2：流水线并行 / Part B（35 分）</h2>
+<p>在流水线并行（Pipeline Parallelism）中，模型被切分为部署在不同 GPU 上的连续<strong>阶段</strong>（stages），每个批次则被进一步划分为若干<strong>微批次</strong>（microbatches）。当 stage 1 处理微批次 0 时，stage 0 即可立即开始处理微批次 1，从而让多张 GPU 并行工作，避免彼此空等。</p>
+<h3 id="problem-21时钟周期调度5-分">Problem 2.1：时钟周期调度（5 分）</h3>
+<p>在 <code>assignment/pipeline.py</code> 中实现生成器函数 <code>clock_cycles</code>，按时钟节拍逐波（wave）生成对角线调度表：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">clock_cycles</span>(<span class="hljs-params">microbatches, stages</span>):
+    ...
+</code></pre>
+<p>例如，当有 3 个微批次与 3 个阶段时，调度如下：</p>
+<pre><code class="hljs language-text">k  (i,j)  (i,j)  (i,j)
+-  -----  -----  -----
+0  (0,0)
+1  (1,0)  (0,1)
+2  (2,0)  (1,1)  (0,2)
+3         (2,1)  (1,2)
+4                (2,2)
+</code></pre>
+<p>其中 $k$（亦记作 $t$）表示时钟节拍，$i$ 表示微批次编号，$j$ 表示阶段编号。</p>
+<blockquote>
+<p><strong>索引顺序注意</strong>：在课程示意图中，每一行对应一台设备，$F_{a,b}$ 表示阶段 $a$ 正在处理微批次 $b$；而在本作业的代码接口中，二元组的顺序恰好相反，写作 <code>(microbatch, stage)</code>。</p>
+</blockquote>
+<p>实现要求：</p>
+<ul>
+<li>每次 <code>yield</code> 返回一波调度，类型为 Python <code>list</code>，元素为 <code>(microbatch, stage)</code> 元组，例如 <code>[(1, 0), (0, 1)]</code>。</li>
+<li>总共产生 <code>microbatches + stages - 1</code> 个非空波次。第 $k$ 波恰好包含满足 $0 \le i < \text{microbatches}$、$0 \le j < \text{stages}$ 且 $i + j = k$ 的全部 <code>(i, j)</code> 对，并按<strong>阶段编号 $j$ 递增</strong>排序。</li>
+<li>当 <code>microbatches == 0</code> 时，不产生任何波次（0 波）。</li>
+<li>当微批次数量为负数（<code>microbatches &lt; 0</code>）或阶段数小于 1（<code>stages &lt; 1</code>）时，抛出 <code>ValueError</code>（在生成器首次迭代时抛出即可）。</li>
+</ul>
+<h3 id="problem-22流水线前向与反向传播18-分">Problem 2.2：流水线前向与反向传播（18 分）</h3>
+<p>实现 <code>Pipe.forward</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Pipe</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, inputs</span>):
+        ...
+</code></pre>
+<p>评测框架在构造 <code>Pipe</code> 时已将各个阶段注册并放置到对应设备上（<code>self.stages[j]</code> 位于 <code>self.devices[j]</code>），且每个阶段配有一个专属工作线程（工作线程管理与异常传播机制由框架提供）。<code>Pipe</code> 必须支持任意数量的阶段：评测器会测试 1、2 和 3 个阶段的情形，且多个阶段可能共享同一张设备（例如在两张 GPU 上运行 3 个阶段时，设备列表为 <code>cuda:0</code>、<code>cuda:1</code>、<code>cuda:0</code>）。请始终读取 <code>self.devices[...]</code>，切勿硬编码设备名称。输入批次保证非空，数值测试夹具均采用确定性且与批次统计无关的网络层（不包含训练模式下的 BatchNorm 或 Dropout）。</p>
+<p>实现前请先阅读 <code>assignment/runtime.py</code> 中的 <code>StageWorkers</code>，其核心接口如下：</p>
+<ul>
+<li><code>self.workers.submit(stage, fn)</code>：将无参可调用对象 <code>fn()</code> 提交到指定 <code>stage</code> 的工作线程执行。</li>
+<li><code>self.workers.receive(stage)</code>：阻塞等待该 <code>stage</code> 的执行结果，若工作线程中发生异常则将其重新抛出。</li>
+</ul>
+<p>你的 <code>forward</code> 方法需要完成以下步骤：</p>
+<ol>
+<li>沿 batch 维度将 <code>inputs</code> 切分为大小为 <code>self.split_size</code> 的微批次。最后一个微批次可以更小；若 <code>split_size</code> 大于批次大小，则只产生一个微批次（与 <code>torch.split</code> 的默认行为一致）。</li>
+<li>调用 <code>clock_cycles(number_of_microbatches, number_of_stages)</code> 获取调度波次。</li>
+<li>对于每一个波次，先按该波次列出的顺序，为每个 <code>(microbatch, stage)</code> 对<strong>恰好调用一次</strong> <code>submit</code>（此时不要调用任何 <code>receive</code>）；随后再按相同顺序为该波次的每一对调用一次 <code>receive</code>。必须接收完当前波次的全部结果后，再提交下一波次的任何任务。每个提交的函数应当完成该 <code>(microbatch, stage)</code> 对的全部工作，包括必要的跨设备张量传输和该阶段的前向计算；不要额外提交独立的拷贝任务。</li>
+<li>将所有微批次的输出按原始样本顺序在<strong>最后一个设备</strong>（<code>self.devices[-1]</code>）上拼接并返回。</li>
+</ol>
+<p>评测器会记录每一次 <code>submit</code> 和 <code>receive</code> 调用，并严格校验步骤 3 的调用顺序。本题由以下两项评测标准评分：</p>
+<ul>
+<li><strong>Forward</strong>（前向传播，6 分）：检验 <code>submit</code>/<code>receive</code> 调用顺序、输出数值、输出张量所在设备、对同一 <code>Pipe</code> 实例重复调用、<code>torch.no_grad()</code> 上下文下不追踪梯度，以及错误处理。若某个 stage 抛出异常，<code>forward</code> 必须让原始异常直接向上传播（保持相同的异常类型与错误信息），切勿吞掉异常或将其重新包装为其他异常。</li>
+<li><strong>Backward</strong>（反向传播，12 分）：检验输入张量梯度、全部参数梯度以及连续三次优化器更新后的参数，必须与不使用流水线、按顺序串行执行相同各阶段的结果一致。</li>
+</ul>
+<p>这两项标准均使用评测器提供的正确调度表替代你的 <code>clock_cycles</code>，因此 Problem 2.1 的错误不会影响本题得分（但若 <code>Pipe.forward</code> 实现有误，自然也会导致反向传播测试无法通过）。</p>
+<blockquote>
+<p><strong>实现提示</strong>：</p>
+<ul>
+<li><strong>所有跨设备传输都必须放在提交给工作线程的回调函数内部执行</strong>，而不能放在主调用线程中。两种策略均可：要么回调函数在执行阶段前将输入搬移到本 stage 所在设备，要么在返回前将输出搬移到下一 stage 所在设备。如果把搬移写在调用线程里，虽然结果仍然正确，但会使各阶段退化为串行执行——课程组在两张 V100 上的实测表明，主线程搬移仅能达到约 <code>1.06×</code> 加速比，低于性能门槛；而在提交的回调函数内完成搬移则可达到 <code>1.42–1.52×</code>。</li>
+<li>提交的函数会在另一线程中延迟执行。务必通过默认参数绑定循环变量，例如 <code>lambda m=module, x=batch: m(x)</code>；否则所有闭包都会引用循环最后一次迭代的变量值。</li>
+<li><code>torch.split</code> 返回的是元组（<code>tuple</code>），如需按索引原地写回微批次结果，请先将其转换为 <code>list</code>。</li>
+<li>跨设备移动张量时切勿调用 <code>.detach()</code>，必须保留 autograd 计算图，否则前面的阶段将无法接收到反向传播的梯度。</li>
+</ul>
+</blockquote>
+<h3 id="problem-23流水线加速比12-分">Problem 2.3：流水线加速比（12 分）</h3>
+<p>在两张 V100 GPU 上，评测器将你实现的 <code>Pipe</code> 与普通的非流水线模型并行（将完整批次按顺序依次送过相同的两个阶段）对比训练耗时。两者使用相同的模型结构（8 个宽度为 2048 的 FP32 残差 MLP 模块，每卡放置 4 个模块）、相同的层放置方式以及相同的 8,192 行全局批次与 SGD 优化器；流水线版本使用 8 个大小为 1,024 行的微批次。要求至少达到 <strong>1.10× 加速比</strong>：</p>
+<pre><code class="hljs language-bash">python grade.py --device cuda --section pipeline
+</code></pre>
+<p>测量协议与 Problem 1.4 完全一致（2 次预热更新、5 组各 3 步的交替成对测量、CUDA 边界同步、取中位数加速比，且每组比对模型参数），并且必须通过 Problem 2 的全部正确性评测项才能获得性能分。</p>
+<h2 id="problem-3deepspeed-zero-与-lora-part-c30-分">Problem 3：DeepSpeed ZeRO 与 LoRA / Part C（30 分）</h2>
+<p>标准数据并行会在每张 GPU 上完整复制模型参数、梯度以及优化器状态。<strong>ZeRO</strong>（Zero Redundancy Optimizer，零冗余优化器）通过将训练状态切分到各个数据并行 rank 上来消除这类显存冗余：</p>
+<ul>
+<li><strong>Stage 1</strong>：切分优化器状态（optimizer states）。</li>
+<li><strong>Stage 2</strong>：同时切分梯度（gradients）。</li>
+<li><strong>Stage 3</strong>：同时切分模型参数（parameters）。</li>
+</ul>
+<p>在本题中，你将配置并驱动一个来自 <strong>DeepSpeed</strong> 的真实 <strong>ZeRO Stage 2</strong> 训练引擎。</p>
+<p><strong>LoRA</strong>（Low-Rank Adaptation，低秩适配）通过冻结大模型的原始权重，仅为选定的线性层训练小型低秩增量矩阵来实现参数高效微调。对于原始权重为 $W_0$、偏置为 $b$ 的冻结线性层，适配后的层计算如下：</p>
+<p>\[h = W_0 x + b + \frac{\alpha}{r} B A x\]</p>
+<p>其中 $r$ 为秩（rank），矩阵 $A$ 的形状为 $(r, \text{in\_features})$，矩阵 $B$ 的形状为 $(\text{out\_features}, r)$，训练过程中仅更新 $A$ 与 $B$（即 <code>lora_A</code> 和 <code>lora_B</code>）。由于 $B$ 初始化为零矩阵，适配后的模型在训练开始前的输出与原模型完全一致。<code>assignment/runtime.py</code> 中已提供实现上述数学公式的 <code>LoRALinear</code> 模块；你的任务是将其正确注入模型、使用 ZeRO 引擎进行训练，并实现仅针对适配器权重的保存与加载。</p>
+<h3 id="problem-31deepspeed-配置6-分">Problem 3.1：DeepSpeed 配置（6 分）</h3>
+<p>在 <code>assignment/finetune.py</code> 中实现 <code>build_config</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">build_config</span>(<span class="hljs-params">world_size, micro_batch, accumulation, precision=<span class="hljs-string">&quot;fp32&quot;</span></span>):
+    ...
+</code></pre>
+<p>返回一个包含以下字段的 DeepSpeed 配置字典：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">键（Key）</th>
+<th style="text-align:left">值（Value）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>train_micro_batch_size_per_gpu</code></td>
+<td style="text-align:left"><code>micro_batch</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>gradient_accumulation_steps</code></td>
+<td style="text-align:left"><code>accumulation</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>train_batch_size</code></td>
+<td style="text-align:left"><code>world_size * micro_batch * accumulation</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>zero_optimization</code></td>
+<td style="text-align:left"><code>{&quot;stage&quot;: 2}</code>，不启用 CPU 或 NVMe 卸载（省略 offload 相关配置）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>zero_allow_untested_optimizer</code></td>
+<td style="text-align:left"><code>True</code>，允许评测器将 <code>torch.optim.SGD</code> 与 ZeRO 配合使用</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>gradient_clipping</code></td>
+<td style="text-align:left"><code>0</code>（关闭梯度裁剪），便于与参考实现进行精确数值比对</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>fp16</code></td>
+<td style="text-align:left">仅当 <code>precision == &quot;fp16&quot;</code> 时为 <code>{&quot;enabled&quot;: True}</code>；否则省略该键或设为 <code>{&quot;enabled&quot;: False}</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>其他要求：</p>
+<ul>
+<li>不要启用 <code>bf16</code>，也不要添加 <code>optimizer</code> 或 <code>scheduler</code> 字段——评测器会自行将 SGD 优化器传入 DeepSpeed（运行时校验使用 FP32 以消除精度歧义）。</li>
+<li>当 <code>world_size</code>、<code>micro_batch</code> 或 <code>accumulation</code> 小于 1，或 <code>precision</code> 不是 <code>&quot;fp32&quot;</code> 或 <code>&quot;fp16&quot;</code>（包括 <code>&quot;bf16&quot;</code>）时，抛出 <code>ValueError</code>。</li>
+</ul>
+<p>本题包含两项评测标准：</p>
+<ul>
+<li><strong>Configuration</strong>（静态配置检查，2 分）：针对多种批次规模与两种精度，直接校验返回的字典内容。</li>
+<li><strong>Live ZeRO-2 engine</strong>（真实双卡 ZeRO-2 引擎，4 分，仅限 GPU）：评测器基于 <code>build_config(2, 2, 2, &quot;fp32&quot;)</code> 启动真实的双进程 DeepSpeed 引擎，训练 3 步并与参考实现比对结果。</li>
+</ul>
+<h3 id="problem-32注入-lora6-分">Problem 3.2：注入 LoRA（6 分）</h3>
+<p>实现 <code>apply_lora</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">apply_lora</span>(<span class="hljs-params">model, target_names, rank=<span class="hljs-number">2</span>, alpha=<span class="hljs-number">4</span></span>):
+    ...
+</code></pre>
+<p>实现要求：</p>
+<ul>
+<li>将名称精确匹配 <code>target_names</code> 的 <code>nn.Linear</code> 模块替换为 <code>LoRALinear(module, rank, alpha)</code>。模块名称采用 <code>model.named_modules()</code> 返回的点分路径格式，例如 <code>&quot;0.2&quot;</code> 或 <code>&quot;encoder.proj&quot;</code>。</li>
+<li><strong>在修改模型之前先校验所有目标参数</strong>。若 <code>target_names</code> 为空列表、包含重复名称、存在模型中找不到的名称、目标模块不是 <code>nn.Linear</code>，或 <code>rank &lt; 1</code>，必须抛出 <code>ValueError</code>。被拒绝的调用不得对模型产生任何副作用：不替换任何模块，也不改动任何参数的 <code>requires_grad</code> 标志。</li>
+<li>冻结模型中<strong>所有</strong>原有参数（包括未被选作目标的层）。函数返回后，整个模型中 <code>requires_grad=True</code> 的参数必须且仅包含各目标层新增的 <code>lora_A</code> 与 <code>lora_B</code>。</li>
+<li>不要将模型迁移到其他设备或改变其 <code>dtype</code>，并原地返回同一个模型对象。</li>
+</ul>
+<h3 id="problem-33基于-zero-训练单个微批次12-分">Problem 3.3：基于 ZeRO 训练单个微批次（12 分）</h3>
+<p>实现 <code>train_microbatch</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">train_microbatch</span>(<span class="hljs-params">engine, inputs, targets, loss_fn</span>):
+    ...
+</code></pre>
+<p>实现要求：</p>
+<ul>
+<li>计算 <code>loss = loss_fn(engine(inputs), targets)</code>，依次调用 <code>engine.backward(loss)</code> 与 <code>engine.step()</code>，并将当前局部损失作为 Python <code>float</code> 返回。评测器会在每个微批次上调用一次该函数。</li>
+<li><strong>梯度累积、梯度清零与损失缩放均由 DeepSpeed 引擎接管</strong>。<code>engine.step()</code> 仅在每个累积窗口结束时真正更新权重并自动清零梯度，而 <code>engine.backward</code> 内部已按累积步数对损失做了缩放。因此：
+<ul>
+<li>不要手动对 <code>loss</code> 做除法缩放；</li>
+<li>不要手动清零梯度——与 Problem 1.3 的 <code>train_step</code> 不同，切勿调用 <code>engine.zero_grad()</code>、<code>optimizer.zero_grad()</code> 或 <code>model.zero_grad()</code>，否则会丢弃当前累积窗口内前序微批次的梯度；</li>
+<li>不要直接调用 <code>loss.backward()</code> 或 <code>optimizer.step()</code>。</li>
+</ul>
+</li>
+</ul>
+<p>评测方式：评测器在两张 GPU 上运行训练，每个 rank 每次优化器更新累积 2 个微批次，共执行 3 次优化器更新。每次更新后均与单进程参考实现逐一比对全部模型权重：适配器权重必须严格匹配，且被冻结的基础权重不得发生任何变化。</p>
+<h3 id="problem-34保存与加载适配器权重6-分">Problem 3.4：保存与加载适配器权重（6 分）</h3>
+<p>实现 <code>save_adapter</code> 与 <code>load_adapter</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">save_adapter</span>(<span class="hljs-params">model, path</span>):
+    ...
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">load_adapter</span>(<span class="hljs-params">model, path</span>):
+    ...
+</code></pre>
+<p>实现要求：</p>
+<ul>
+<li><code>path</code> 可以是 <code>str</code> 或 <code>pathlib.Path</code>，其父目录保证已经存在。</li>
+<li><code>save_adapter</code> 使用 <code>torch.save</code> <strong>仅保存</strong>模型中的 <code>lora_A</code> 与 <code>lora_B</code> 参数，格式为扁平字典：键为 <code>model.named_parameters()</code> 中的参数名（例如 <code>&quot;0.lora_A&quot;</code>），值为对应张量的 <strong>CPU 副本</strong>。保存的文件必须支持 <code>torch.load(path, weights_only=True)</code> 读取。若模型中不包含任何适配器参数，抛出 <code>ValueError</code>。</li>
+<li><code>load_adapter</code> 将上述张量恢复到已具备相同基础权重与相同适配器结构的模型中（适配器文件刻意不包含基础权重与优化器状态；这两个接口接收的是参数完整的常规模型，而非 ZeRO-3 分片模型）。文件中的键集合必须与模型现有的 <code>lora_A</code>/<code>lora_B</code> 参数名<strong>完全一致</strong>且形状匹配；若存在缺键、多余键或张量形状不匹配，均须抛出 <code>ValueError</code>。</li>
+<li><strong>在复制任何参数之前先完成全部条目的校验</strong>，确保遇到不兼容文件时模型保持原样不受污染。加载时请将数值原地复制到现有参数张量中（例如在 <code>torch.no_grad()</code> 下执行 <code>param.copy_(value)</code>），不要替换参数对象本身，也不要改动任何基础权重。</li>
+</ul>
+<p>保存、加载以及输出一致性的验证与你的 <code>apply_lora</code> 实现相互隔离，独立评分。</p>
+<h2 id="评分标准grading">评分标准（Grading）</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:left">Grader ID</th>
+<th style="text-align:left">评测标准</th>
+<th style="text-align:left">GPU 要求</th>
+<th style="text-align:center">分值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">1.1</td>
+<td style="text-align:left"><code>partitions</code></td>
+<td style="text-align:left">数据划分：完整性、均衡性与随机种子确定性</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">7</td>
+</tr>
+<tr>
+<td style="text-align:left">1.2</td>
+<td style="text-align:left"><code>gradients</code></td>
+<td style="text-align:left">平均梯度与单进程完整批次结果一致</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">7</td>
+</tr>
+<tr>
+<td style="text-align:left">1.3</td>
+<td style="text-align:left"><code>updates</code></td>
+<td style="text-align:left">连续三次训练更新与单进程参考一致</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">7</td>
+</tr>
+<tr>
+<td style="text-align:left">1.4</td>
+<td style="text-align:left"><code>dp_performance</code></td>
+<td style="text-align:left">数据并行训练加速比 $\ge 1.40\times$</td>
+<td style="text-align:left">双 V100</td>
+<td style="text-align:center">14</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 1 小计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"><strong>35</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">2.1</td>
+<td style="text-align:left"><code>schedule</code></td>
+<td style="text-align:left">时钟周期对角线调度表</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">5</td>
+</tr>
+<tr>
+<td style="text-align:left">2.2</td>
+<td style="text-align:left"><code>forward</code></td>
+<td style="text-align:left">前向传播：<code>submit</code>/<code>receive</code> 顺序、输出值、输出设备、<code>no_grad</code> 与异常传播</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">6</td>
+</tr>
+<tr>
+<td style="text-align:left">2.2</td>
+<td style="text-align:left"><code>backward</code></td>
+<td style="text-align:left">反向传播：输入/参数梯度及三次优化器更新</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">12</td>
+</tr>
+<tr>
+<td style="text-align:left">2.3</td>
+<td style="text-align:left"><code>pipeline_performance</code></td>
+<td style="text-align:left">流水线并行训练加速比 $\ge 1.10\times$</td>
+<td style="text-align:left">双 V100</td>
+<td style="text-align:center">12</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2 小计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"><strong>35</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">3.1</td>
+<td style="text-align:left"><code>config</code></td>
+<td style="text-align:left">静态批大小与精度配置字典</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">2</td>
+</tr>
+<tr>
+<td style="text-align:left">3.1</td>
+<td style="text-align:left"><code>zero_runtime</code></td>
+<td style="text-align:left">基于 <code>build_config</code> 启动的真实双卡 ZeRO-2 引擎</td>
+<td style="text-align:left">双 GPU</td>
+<td style="text-align:center">4</td>
+</tr>
+<tr>
+<td style="text-align:left">3.2</td>
+<td style="text-align:left"><code>lora</code></td>
+<td style="text-align:left">LoRA 目标选择、基础权重冻结、设备与 <code>dtype</code> 保持</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">6</td>
+</tr>
+<tr>
+<td style="text-align:left">3.3</td>
+<td style="text-align:left"><code>zero_updates</code></td>
+<td style="text-align:left">真实梯度累积下的三次 ZeRO 优化器更新与参考一致</td>
+<td style="text-align:left">双 GPU</td>
+<td style="text-align:center">12</td>
+</tr>
+<tr>
+<td style="text-align:left">3.4</td>
+<td style="text-align:left"><code>adapter</code></td>
+<td style="text-align:left">仅适配器保存/加载及拒绝不兼容文件</td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">6</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3 小计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"><strong>30</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:center"><strong>100</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>其中 <code>Grader ID</code> 即 <code>grade.py</code> 为各项评测打印的标识符。评分细则如下：</p>
+<ul>
+<li>课程组会在两张 V100 GPU 上运行完整评测（<code>python grade.py --device cuda</code>）重新执行所有评测项。此时 1.2、1.3、2.2、3.2 与 3.4 都会在 GPU 上运行，能够暴露 CPU 运行无法发现的设备相关缺陷（例如输出张量留在错误 GPU 上，或将适配器保存为 GPU 张量）。因此，在 CPU 上通过这些测试并不等同于确保拿分。</li>
+<li>每项评测按表中粒度采用全有或全无（all-or-nothing）计分。</li>
+<li>评测器尽可能通过自带夹具隔离各模块：单个函数的错误通常不会波及其他评测项。例如，调度表错误（2.1）不会扣除前向/反向传播分数（2.2），LoRA 目标注入错误（3.2）不会影响配置（3.1）或微批次训练（3.3）的得分；不过流水线前向实现有误自然会令其反向传播测试无法通过。</li>
+<li>Problem 1 或 Problem 2 的加速比性能分要求先通过同一部分的全部正确性评测，并通过基准的数值一致性与加速比检查；性能未达标不会扣除已获得的正确性分数，也不影响 Problem 3。</li>
+<li>加速比阈值针对双 V100 环境标定；在其他型号 GPU 上，性能评测项将标记为 <code>blocked</code>。</li>
+<li>课程官网说明与仓库 <code>README.md</code> 描述的是同一套需求；若二者存在细微差异，以 <code>tests/merged/</code> 与 <code>grading/</code> 中的评测代码为准，并欢迎向课程组反馈。</li>
+</ul>
+<h2 id="提交方式submission">提交方式（Submission）</h2>
+<p>激活虚拟环境后（打包脚本会调用 <code>python3</code>），在仓库根目录运行：</p>
+<pre><code class="hljs language-bash">bash scripts/create_submission_zip.sh
+</code></pre>
+<p>脚本会生成 <code>dist/hw56_submission_&lt;timestamp&gt;.zip</code> 并打印其路径。该压缩包仅包含 <code>assignment/</code> 目录下你需要编辑的三个 Python 文件。请将该 <code>.zip</code> 文件上传至 Canvas，切勿提交虚拟环境、模型权重检查点、日志文件、截图或整个代码仓库。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw4-transformer-cuda/"><span class="pager-dir">← 上一节 (HW4)</span><span class="pager-title">HW4 · Transformer 融合核</span></a>
+        <a class="pager-card next" href="../hw6-rlhf/"><span class="pager-dir">下一节 (HW6) →</span><span class="pager-title">HW6 · RLHF 对齐系统</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#代码获取与环境配置setting-up-the-code">代码获取与环境配置（Setting up the Code）</a></li><li class="toc-h3"><a href="#代码文件布局code-files-layout">代码文件布局（Code files layout）</a></li><li class="toc-h3"><a href="#环境配置environment-setup">环境配置（Environment Setup）</a></li><li class="toc-h3"><a href="#在-psc-bridges-2-上申请-gpurequesting-gpus-on-psc">在 PSC Bridges-2 上申请 GPU（Requesting GPUs on PSC）</a></li><li class="toc-h3"><a href="#代码实现区域与规则implementation-markers">代码实现区域与规则（Implementation Markers）</a></li><li class="toc-h3"><a href="#运行评测与解读结果checking-your-work">运行评测与解读结果（Checking Your Work）</a></li><li class="toc-h2"><a href="#problem-1数据并行-part-a35-分">Problem 1：数据并行 / Part A（35 分）</a></li><li class="toc-h3"><a href="#problem-11划分数据集7-分">Problem 1.1：划分数据集（7 分）</a></li><li class="toc-h3"><a href="#problem-12平均梯度7-分">Problem 1.2：平均梯度（7 分）</a></li><li class="toc-h3"><a href="#problem-13训练步7-分">Problem 1.3：训练步（7 分）</a></li><li class="toc-h3"><a href="#problem-14双卡加速比14-分">Problem 1.4：双卡加速比（14 分）</a></li><li class="toc-h2"><a href="#problem-2流水线并行-part-b35-分">Problem 2：流水线并行 / Part B（35 分）</a></li><li class="toc-h3"><a href="#problem-21时钟周期调度5-分">Problem 2.1：时钟周期调度（5 分）</a></li><li class="toc-h3"><a href="#problem-22流水线前向与反向传播18-分">Problem 2.2：流水线前向与反向传播（18 分）</a></li><li class="toc-h3"><a href="#problem-23流水线加速比12-分">Problem 2.3：流水线加速比（12 分）</a></li><li class="toc-h2"><a href="#problem-3deepspeed-zero-与-lora-part-c30-分">Problem 3：DeepSpeed ZeRO 与 LoRA / Part C（30 分）</a></li><li class="toc-h3"><a href="#problem-31deepspeed-配置6-分">Problem 3.1：DeepSpeed 配置（6 分）</a></li><li class="toc-h3"><a href="#problem-32注入-lora6-分">Problem 3.2：注入 LoRA（6 分）</a></li><li class="toc-h3"><a href="#problem-33基于-zero-训练单个微批次12-分">Problem 3.3：基于 ZeRO 训练单个微批次（12 分）</a></li><li class="toc-h3"><a href="#problem-34保存与加载适配器权重6-分">Problem 3.4：保存与加载适配器权重（6 分）</a></li><li class="toc-h2"><a href="#评分标准grading">评分标准（Grading）</a></li><li class="toc-h2"><a href="#提交方式submission">提交方式（Submission）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

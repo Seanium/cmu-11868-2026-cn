@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 14：混合专家模型系统（Systems for MoE） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="GShard、Switch Transformer、DeepSpeed-MoE、DeepSeek-MoE 与 All-to-All 路由" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec14-moe/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/" class="active"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L14 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 14：混合专家模型系统（Systems for MoE）</h1>
+        <p class="chapter-subtitle">GShard、Switch Transformer、DeepSpeed-MoE、DeepSeek-MoE 与 All-to-All 路由</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec14-moe/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 稀疏路由与架构演进</div>
+    <p>从 Switch Transformer Top-1 路由到 DeepSpeed-MoE 共享专家与 DeepSeek 细粒度切分，解耦总参数容量与单 Token 计算量。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · 专家并行与 All-to-All 通信</div>
+    <p>拆解 GShard 专家切分、跨卡 KV Cache 约束下的 Token 往返路径，以及负载均衡损失防路由坍塌的梯度机制。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · 推理系统与多维并行协同</div>
+    <p>剖析 DeepSpeed-MoE 融合门控核（>6× 降延迟）、层级 All-to-All 与 EP×ES×TP×DP 四维并行拓扑，最大化集群聚合带宽。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · DeepSeek-V3 与工程源码拆解</div>
+    <p>逐项核对 670B 模型 256 专家配置与参数账本，贯通 DeepSeek-V3 <code>model.py</code> 与 DeepSpeed <code>MoE</code> / <code>Experts</code> 源码实现。</p>
+  </div>
+</div>
+<p>本讲（主讲人：CMU LTI <strong>Lei Li</strong>）系统剖析混合专家模型（<strong>Mixture-of-Experts</strong>，MoE）的算法结构与分布式训练/推理系统架构，完整覆盖 <strong>Switch Transformer</strong>、<strong>GShard</strong>、<strong>ST-MoE</strong>、<strong>DeepSpeed-MoE</strong> 与 <strong>DeepSeek-V3（670B）</strong> 五大工业级里程碑，并深入 <code>DeepSeek-V3</code> 与 <code>DeepSpeed</code> 源码级实现。前序基础见 <a href="../lec05-llm-architecture/">Lecture 05 · LLM 架构与预训练</a>、<a href="../lec12-data-parallel/">Lecture 12 · 分布式数据并行 DDP</a> 与 <a href="../lec13-model-parallel/">Lecture 13 · 模型与流水线并行</a>；后续显存分片与异构推理延伸见 <a href="../lec15-zero/">Lecture 15 · ZeRO 显存优化</a> 与 <a href="../lec28-mooncake-ktransformers/">Lecture 28 · Mooncake 与 KTransformers 异构推理</a>。</p>
+<hr>
+<h2 id="一为什么需要稀疏架构稠密扩展的算力墙">一、为什么需要稀疏架构：稠密扩展的算力墙</h2>
+<h3 id="11-稠密大模型的训练代价基线">1.1 稠密大模型的训练代价基线</h3>
+<p>大语言模型扩展律表明，增大参数量与训练数据量可持续降低交叉熵损失。然而对于<strong>稠密模型</strong>（Dense Model），每一个输入 Token 都必须激活全部权重参数，其单步前反向训练总浮点运算量近似为 $C \approx 6 \Phi D$（$\Phi$ 为总参数量，$D$ 为训练 Token 总数）。当 $\Phi$ 迈入千亿级后，纯算力成本迅速逼近集群物理与经济极限：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">稠密模型</th>
+<th style="text-align:center">参数规模（Model Size）</th>
+<th style="text-align:center">训练硬件集群（Hardware）</th>
+<th style="text-align:center">训练耗时（Days to Train）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Megatron-LM GPT-2</strong></td>
+<td style="text-align:center">8.3B</td>
+<td style="text-align:center">512 × V100 GPU</td>
+<td style="text-align:center">9.2 days</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>OPT</strong></td>
+<td style="text-align:center">175B</td>
+<td style="text-align:center">992 × A100 GPU</td>
+<td style="text-align:center">56 days</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MT-NLG</strong></td>
+<td style="text-align:center">530B</td>
+<td style="text-align:center">2,200 × A100 GPU</td>
+<td style="text-align:center">60 days</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>PaLM</strong></td>
+<td style="text-align:center">540B</td>
+<td style="text-align:center">6,144 × TPU v4</td>
+<td style="text-align:center">57 days</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-条件计算与-moe-的核心系统收益">1.2 条件计算与 MoE 的核心系统收益</h3>
+<p><strong>稀疏模型</strong>（Sparse Model）通过<strong>条件计算</strong>（Conditional Computation）打破「参数量 $\equiv$ 单 Token 计算量」的硬绑定——<strong>混合专家模型</strong>（MoE）正是其中最具代表性的架构范式。其系统级收益体现在两个核心维度：</p>
+<ol>
+<li><strong>预训练收敛显著提速</strong>：在相同的单 Token 计算预算（FLOPs）下，MoE 以数倍乃至数十倍的总参数容量换取更低的验证损失；在达到同等模型质量时，预训练吞吐可较稠密基线提升数倍（如后文 DeepSpeed-MoE 实测的 <strong>5×</strong> 吞吐增益）。</li>
+<li><strong>同等总参数量下推理更快</strong>：相比总参数量相同的稠密模型，MoE 在每个前向步骤中仅激活一小部分子网络，显著削减单 Token 的矩阵乘 FLOPs 与活跃权重访存字节数（但代价是静态显存仍需承载全部专家权重，这一矛盾正是 MoE 推理系统设计的核心焦点）。</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">概念辨析 · Transformer MoE ≠ 经典统计学习中的 MoE</div>
+<p>切勿将现代 <strong>Transformer MoE 架构</strong>与经典机器学习中的 <strong>Mixture-of-Experts Learning</strong> 混淆：</p>
+<ul>
+<li><strong>经典 MoE 学习</strong>（Jacobs et al.）：是一种集成学习算法，训练多个完整且独立的预测器模型，由门控网络输出所有预测器的<strong>稠密加权平均</strong>，不以降低计算量为目标。</li>
+<li><strong>Transformer MoE 层</strong>：在单个 Transformer Block 内部，仅将<strong>前馈网络</strong>（FFN）替换为「多个并行专家子网络 + 逐 Token 稀疏路由门控」，每个 Token 仅触发极少数（如 $k=1, 2, 8$）专家执行条件计算。</li>
+</ul>
+</div>
+<hr>
+<h2 id="二transformer-moe-架构与路由数学原理">二、Transformer MoE 架构与路由数学原理</h2>
+<h3 id="21-switch-transformer-与-top-k-门控路由">2.1 Switch Transformer 与 Top-k 门控路由</h3>
+<p>标准 Transformer 层的核心子模块为 <code>Multi-Head Attention → Add &amp; Norm → Feed Forward → Add &amp; Norm</code>。Transformer MoE 保留多头注意力层、残差连接与归一化层不变，仅将 <strong>Feed Forward（FFN）</strong> 替换为由 $N$ 个结构相同的专家网络 $\{E_1, \dots, E_N\}$ 与一个轻量级线性<strong>路由器</strong>（Router / Gating Network）组成的 MoE 层。</p>
+<p>在 <strong>Switch Transformer</strong>（Fedus et al., JMLR 2022）中，作者将激活专家数简化至极致 $k = 1$：每个输入 Token 的隐藏状态 $h_t \in \mathbb{R}^d$ 仅路由通过<strong>单个</strong>被选中的 FFN 专家。设每个专家为标准两层 ReLU FFN：</p>
+<p>\[\text{FFN}(x) = \max(0,\, x \cdot W_1 + b_1) \cdot W_2 + b_2\]</p>
+<p>路由器通过线性投影矩阵 $W \in \mathbb{R}^{d \times N}$ 计算当前 Token 对各专家的路由 logits，再经由 Softmax 归一化为概率分布。将单专家扩展至一般化的 <strong>Top-k 门控</strong>（Top-k Gating），完整前向方程如下：</p>
+<div class="formula-card">
+<div class="box-label">核心方程 · Transformer MoE 的 Top-k 门控前向计算</div>
+<ol>
+<li><strong>专家前向</strong>：第 $i$ 个专家为独立参数化的前馈子网络
+\[E_i(h) = \text{FFN}_i(h), \qquad i \in \{1, 2, \dots, N\}\]</li>
+<li><strong>稀疏截断算子</strong>（$\text{TopK}$ / $\text{KeepTopK}$）：仅保留得分最高的前 $k$ 个分量，其余置为 $-\infty$
+\[\text{TopK}(v, k)_i = \begin{cases} v_i & \text{if } v_i \text{ is in the top } k \text{ elements of } v \\ -\infty & \text{otherwise} \end{cases}\]</li>
+<li><strong>门控概率分布与加权聚合输出</strong>：
+\[G(x) = \text{Softmax}\big(\text{TopK}(h_t \cdot W,\, k)\big), \qquad y = \sum_{i=1}^{N} G(x)_i \, E_i(h_t)\]</li>
+</ol>
+<blockquote>
+<p>经由残差连接叠加后，当前层输出为 $h_{\text{out}} = h_t + y$。当 $v_i = -\infty$ 时 $e^{-\infty} = 0$，故 $G(x)_i = 0$，工程实现中只需对 $G(x)_i > 0$ 的 $k$ 个专家实际执行矩阵运算。</p>
+</blockquote>
+</div>
+<details class="details-box"><summary>展开推导：为什么 Top-1（Switch Transformer）仍必须乘以标量门控权重 $G(x)_i$？</summary><div class="details-body"><p>直觉上，当 $k=1$ 时只选中唯一专家 $i^* = \arg\max_j (h_t \cdot W)_j$，似乎可以直接输出 $y = E_{i^*}(h_t)$ 而省去乘法 $\otimes$。<strong>这种写法在反向传播中会彻底破坏路由器训练</strong>：</p>
+<ol>
+<li><strong>若省略标量乘法</strong>（$y = E_{i^*}(h_t)$）：由于离散索引选取 $i^* = \arg\max_j z_j$ 几乎处处梯度为零（在决策边界处不可导），路由器权重 $W$ 根本不在计算图的可微路径上，导致 $\frac{\partial \mathcal{L}}{\partial W} \equiv 0$，路由器将永远停留在随机初始化状态。</li>
+<li><strong>保留标量乘法</strong>（$y = g_{i^*} \cdot E_{i^*}(h_t)$）：注意在 Switch Transformer 的 Top-1 实现中，先对全部 $N$ 个 logits 做 Softmax 得 $p_i = \frac{e^{z_i}}{\sum_{j=1}^N e^{z_j}}$，再取选中专家对应的概率值 $g_{i^*} = p_{i^*}$（若在 $k=1$ 时先 $\text{TopK}$ 再 $\text{Softmax}$，则唯一非 $-\infty$ 项经 Softmax 后恒等于常数 $1$，同样丢失梯度！）。</li>
+<li><strong>显式梯度推导</strong>：记 $z = h_t W \in \mathbb{R}^N$，$p = \text{Softmax}(z)$，损失对输出 $y$ 的梯度为 $\nabla_y \mathcal{L} \in \mathbb{R}^d$。由链式法则：
+\[\frac{\partial \mathcal{L}}{\partial p_{i^*}} = \langle \nabla_y \mathcal{L},\, E_{i^*}(h_t) \rangle\]
+再结合 Softmax 的雅可比矩阵 $\frac{\partial p_{i^*}}{\partial z_j} = p_{i^*}(\delta_{i^* j} - p_j)$，可得损失对路由器 logits 的梯度：
+\[\frac{\partial \mathcal{L}}{\partial z_j} = \langle \nabla_y \mathcal{L},\, E_{i^*}(h_t) \rangle \cdot p_{i^*}(\delta_{i^* j} - p_j)\]
+进而得到对路由矩阵 $W$ 第 $j$ 列的非零梯度 $\frac{\partial \mathcal{L}}{\partial W_{:,j}} = h_t^\top \frac{\partial \mathcal{L}}{\partial z_j}$。当 $k \ge 2$ 时，采用先 $\text{TopK}$ 再 $\text{Softmax}$ 仍保有非平凡相对概率分布，因而两种归一化顺序皆可产生有效梯度。</li>
+</ol>
+</div></details>
+<h3 id="22-跨层动态路由与几何边界解释">2.2 跨层动态路由与几何边界解释</h3>
+<p><strong>1. 跨层与跨 Token 的差异化激活</strong></p>
+<p>在多层 MoE Transformer 中，专家选择既是 <strong>Token 相关的</strong>，也是 <strong>层级独立的</strong>。例如在输入序列 <code>&quot;red fox&quot;</code> 中：</p>
+<ul>
+<li>Token <code>&quot;red&quot;</code> 在第 1 层可能激活 <code>Expert 1</code>，经过第 2 层注意力融合上下文信息后，隐藏表征发生变化，在第 2 层转而激活 <code>Expert 3</code>；</li>
+<li>同一批次内的 Token <code>&quot;fox&quot;</code> 则在第 1 层路由至 <code>Expert N</code>，在第 2 层路由至 <code>Expert 2</code>。</li>
+</ul>
+<p>对于一个含 $L$ 层 MoE、每层 $N$ 个专家的骨干网络，单个 Token 穿行全网的理论路径组合数在 Top-1 下为 $N^L$，在 Top-$k$ 下达到 $\binom{N}{k}^L$，赋予模型极强的条件表征能力。</p>
+<p><strong>2. 专家路由的几何解释（KeepTop1）</strong></p>
+<p>以 3 个路由专家（$N=3, k=1$）为例，忽略偏置项时，路由矩阵 $W = [w_1, w_2, w_3] \in \mathbb{R}^{d \times 3}$ 的每一列向量 $w_i \in \mathbb{R}^d$ 均可视为第 $i$ 个专家的<strong>质心方向</strong>（Expert Centroid）。Token 隐藏状态 $h \in \mathbb{R}^d$ 被分配给专家 $i$ 的充要条件为：</p>
+<p>\[h^\top w_i > h^\top w_j \iff h^\top (w_i - w_j) > 0, \qquad \forall j \neq i\]</p>
+<details class="details-box"><summary>展开推导：路由器如何用线性超平面切分隐藏空间？</summary><div class="details-body"><ol>
+<li><strong>多面体锥划分</strong>：对任意一对专家 $(i, j)$，方程 $(w_i - w_j)^\top h = 0$ 定义了一个经过原点的 $(d-1)$ 维<strong>线性超平面</strong>。专家 $i$ 所负责的激活区域 $\mathcal{R}_i = \{h \in \mathbb{R}^d \mid \forall j \neq i,\, (w_i - w_j)^\top h > 0\}$ 是若干半空间的交集，即一个凸多面体锥（Polyhedral Cone）。</li>
+<li><strong>与 Voronoi 质心划分的等价条件</strong>：比较 $h$ 到各专家质心 $w_i$ 的欧氏距离平方：
+\[\|h - w_i\|_2^2 = \|h\|_2^2 + \|w_i\|_2^2 - 2 h^\top w_i\]
+当各专家质心具有相同模长 $\|w_1\|_2 = \|w_2\|_2 = \dots = \|w_N\|_2$（或对 $w_i$ 做 $L_2$ 归一化，即余弦路由 Cosine Router）时，最大化内积 $h^\top w_i$ 严格等价于最小化欧氏距离 $\|h - w_i\|_2$——此时线性决策边界正是质心之间的垂直平分面，即隐藏空间上的 <strong>Voronoi 划分</strong>。若 $\|w_i\|_2$ 不相等，模长更大的专家对应的超平面会向其他专家偏移，这在几何上也直观解释了为什么未约束的路由器容易产生「强专家吞并整个空间」的路由坍塌。</li>
+</ol>
+</div></details>
+<h3 id="23-共享专家与路由专家shared-vs-routed-experts">2.3 共享专家与路由专家（Shared vs. Routed Experts）</h3>
+<p>在纯路由 MoE 中，所有 Token 都必须依赖不同路由专家处理基础语法、通用标点与高频语义模式，这会迫使多个路由专家各自重复学习同一套通用知识，造成严重的<strong>参数冗余</strong>。</p>
+<p>最早由 <strong>DeepSpeed-MoE</strong>（Rajbhandari et al., 2022，Residual-MoE）提出、后被 <strong>DeepSeekMoE</strong> 发扬光大的<strong>共享–路由混合专家结构</strong>（Shared + Routed Experts）从根本上解决了这一问题：</p>
+<ul>
+<li><strong>共享专家</strong>（Shared Expert）：每个输入 Token <strong>无条件</strong>通过固定数量的共享专家 FFN，专门吸收跨上下文的<strong>通用共性知识</strong>（Common Knowledge）。</li>
+<li><strong>路由专家</strong>（Routed Experts）：路由器通过 $\text{Softmax}(\text{TopK}(h_t \cdot W))$ 挑选 $k$ 个路由专家，专注于编码 <strong>Token 特异的细分知识</strong>（Token-Specific Knowledge），最后与共享专家输出经残差汇总（$\oplus$）合并：</li>
+</ul>
+<p>\[y = \underbrace{\sum_{s=1}^{N_s} E_s^{\text{shared}}(h_t)}_{\text{所有 Token 必经路径}} + \underbrace{\sum_{i=1}^{N_r} G(h_t)_i \, E_i^{\text{routed}}(h_t)}_{\text{Top-}k\text{ 稀疏条件路径}}\]</p>
+<h3 id="24-参数量账本剖析为什么-mixtral-87b-是-47b-而非-56b">2.4 参数量账本剖析：为什么 Mixtral 8×7B 是 47B 而非 56B？</h3>
+<p>工业界常见命名误区是将 <code>Mixtral 8x7B</code> 理解为 $8 \times 7\text{B} = 56\text{B}$ 参数。实际总参数量仅为 <strong>47B</strong>（精确约 46.7B），原因在于 <strong>MoE 只复制 FFN 层，而词嵌入、输出投影、多头注意力与归一化层均在所有专家间全局共享（仅保留 1 份）</strong>。</p>
+<details class="details-box"><summary>展开推导：Mixtral 8×7B 总参数量（46.7B）与单 Token 激活参数量（12.9B）精确核算</summary><div class="details-body"><p>参考 Mistral-7B / Mixtral 8×7B 架构规格：层数 $L = 32$，隐藏维度 $d = 4096$，SwiGLU 中间层维度 $d_{\text{ff}} = 14336$，词表大小 $V = 32000$，GQA 查询头 $H_q = 32$、键值头 $H_{kv} = 8$、单头维度 $d_h = 128$，每层路由专家数 $N = 8$、激活数 $k = 2$：</p>
+<ol>
+<li><strong>非专家共享参数（全局仅 1 份）</strong>：
+<ul>
+<li><strong>词嵌入 + 输出 LM Head</strong>（未绑定）：$2 \times V \times d = 2 \times 32000 \times 4096 \approx 0.262\text{B}$。</li>
+<li><strong>单层 GQA 注意力</strong>（$W_Q, W_O \in \mathbb{R}^{4096 \times 4096}$；$W_K, W_V \in \mathbb{R}^{4096 \times 1024}$）：
+\[N_{\text{attn/layer}} = 2 \times 4096^2 + 2 \times (4096 \times 1024) = 41.94\text{M}\]
+32 层合计 $32 \times 41.94\text{M} \approx 1.342\text{B}$。</li>
+<li><strong>路由器与 RMSNorm</strong>：32 层路由器 $32 \times (4096 \times 8) \approx 1.05\text{M}$，RMSNorm 约 $0.27\text{M}$。</li>
+<li><strong>非专家共享参数小计</strong>：$\Phi_{\text{shared}} \approx \mathbf{1.61\text{B}}$。</li>
+</ul>
+</li>
+<li><strong>专家 FFN 参数（每层复制 $N = 8$ 份）</strong>：
+<ul>
+<li>单个 SwiGLU FFN 含三个矩阵（Gate、Up、Down），参数量为 $3 \times d \times d_{\text{ff}} = 3 \times 4096 \times 14336 \approx 176.16\text{M}$。</li>
+<li>整网 1 套完整 FFN（32 层）参数量：$32 \times 176.16\text{M} \approx \mathbf{5.637\text{B}}$。（验证单份稠密 Mistral-7B：$1.61\text{B} + 5.64\text{B} \approx 7.24\text{B}$！）</li>
+<li>8 套专家总参数量：$8 \times 5.637\text{B} \approx \mathbf{45.10\text{B}}$。</li>
+</ul>
+</li>
+<li><strong>最终总参数 vs 激活参数</strong>：
+\[\Phi_{\text{total}} = 1.61\text{B} + 45.10\text{B} \approx \mathbf{46.7\text{B}} \approx \mathbf{47\text{B}} \quad (\neq 56\text{B})\]
+\[\Phi_{\text{active}} = 1.61\text{B} + 2 \times 5.637\text{B} \approx \mathbf{12.9\text{B}} \quad (\text{仅激活总参数的 } 27.6\%)\]</li>
+</ol>
+</div></details>
+<h3 id="25-moe-的泛化行为与专家特化机制st-moe-实证">2.5 MoE 的泛化行为与专家特化机制（ST-MoE 实证）</h3>
+<p><strong>1. 小数据集上的过拟合风险</strong></p>
+<p><strong>ST-MoE</strong>（Zoph et al., 2022）在 SuperGLUE 基准上揭示了 MoE 巨大的参数容量在下游微调时的双刃剑效应：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">下游微调任务</th>
+<th style="text-align:center">数据集规模</th>
+<th style="text-align:left">训练集表现（<code>train_eval</code>）</th>
+<th style="text-align:left">验证集表现（<code>validation_eval</code>）</th>
+<th style="text-align:left">工程结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>SuperGLUE CB</strong></td>
+<td style="text-align:center">极小数据集</td>
+<td style="text-align:left">稀疏 MoE 极快逼近 <strong>100%</strong>（快于稠密模型）</td>
+<td style="text-align:left">稀疏 MoE 在约 <strong>90%–91%</strong> 停滞甚至回落；稠密模型最高达 <strong>95.5%</strong> 并稳定在 <strong>93.5%–95%</strong></td>
+<td style="text-align:left"><strong>严重过拟合</strong>：高参数量记忆小样本细节，需提高专家 Dropout 或冻结非专家层</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SuperGLUE ReCoRD</strong></td>
+<td style="text-align:center">较大数据集</td>
+<td style="text-align:left">稀疏 MoE 更快收敛至 <strong>~100%</strong></td>
+<td style="text-align:left">稀疏 MoE 稳定在 <strong>~89.5%</strong>，显著领先稠密基线（<strong>~86.8%</strong>）</td>
+<td style="text-align:left"><strong>容量红利释放</strong>：数据量充足时，稀疏容量转化为实打实的泛化优势</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>2. 专家网络究竟学到了什么？</strong></p>
+<p>ST-MoE 通过统计编码器（Encoder）与解码器（Decoder）中各个专家高频接收的 Token 集合，发现了三条反直觉但极具工程指导意义的规律：</p>
+<ul>
+<li><strong>编码器专家倾向于浅层词汇/句法群组特化</strong>（而非高阶抽象领域如「物理」「法律」）；</li>
+<li><strong>解码器专家的特化程度明显弱于编码器</strong>；</li>
+<li><strong>多语言场景下专家不会按语言自动分家</strong>：由于逐 Token 路由与负载均衡损失的双向拉扯，不同语言的 Token 会混合路由至同一批专家（按跨语言句法/词性角色聚类而非按语种隔离）。</li>
+</ul>
+<p>下表完整保留 ST-MoE 实测的编码器专家特化统计（原讲义第 12 页）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">专家特化类别（Expert Specialization）</th>
+<th style="text-align:left">所在层位（Position）</th>
+<th style="text-align:left">高频路由样本 Token（Routed Tokens）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>哨兵占位符</strong>（Sentinel tokens）</td>
+<td style="text-align:left">Layer 1, Layer 4, Layer 6</td>
+<td style="text-align:left"><code>been &lt;extra_id_4&gt;&lt;extra_id_7&gt;floral to &lt;extra_id_10&gt;&lt;extra_id_12&gt;...</code>, <code>&lt;extra_id_0&gt;...&lt;extra_id_19&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>标点符号</strong>（Punctuation）</td>
+<td style="text-align:left">Layer 2, Layer 6</td>
+<td style="text-align:left"><code>......... - ..... ). )</code>, <code>.... ; : : , &amp; , &amp; &amp; ? &amp; - . , ? .... &lt;extra_id_27&gt;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>连词与冠词</strong>（Conjunctions &amp; articles）</td>
+<td style="text-align:left">Layer 3, Layer 6</td>
+<td style="text-align:left"><code>The the the the...</code>, <code>a and and and and and and and or and a and . the the if ? a designed does been is not</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>动词</strong>（Verbs）</td>
+<td style="text-align:left">Layer 1</td>
+<td style="text-align:left"><code>died falling identified fell closed left posted lost felt left said read miss place struggling falling signed died falling designed based disagree submitted develop</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>视觉描述</strong>（颜色与空间位置）</td>
+<td style="text-align:left">Layer 0</td>
+<td style="text-align:left"><code>her over her know dark upper dark outer center upper blue inner yellow raw mama bright bright over open your dark blue</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>专有名词</strong>（Proper names）</td>
+<td style="text-align:left">Layer 1</td>
+<td style="text-align:left"><code>A Mart Gr Mart Kent Med Cor Tri Ca Mart R Mart Lorraine Colin Ken Sam Ken Gr Angel A Dou Now Ga GT Q Ga C Ko C Ko Ga G</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>计数与数字</strong>（书面与阿拉伯数字）</td>
+<td style="text-align:left">Layer 1</td>
+<td style="text-align:left"><code>after 37 19. 6. 27 I I Seven 25 4, 54 I two dead we Some 2012 who we few lower each</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="三moe-分布式训练专家并行通信路径与负载均衡">三、MoE 分布式训练：专家并行、通信路径与负载均衡</h2>
+<h3 id="31-专家并行gshard与四步前向流水">3.1 专家并行（GShard）与四步前向流水</h3>
+<p>当 MoE 模型总参数达到数百亿至万亿级时，单块 GPU 显存远远无法容纳完整参数与优化器状态。<strong>GShard</strong>（Lepikhin et al., ICLR 2021）提出了面向 MoE 的专用并行维度——<strong>专家并行</strong>（Expert Parallelism，EP），其参数放置遵循极简二分原则：</p>
+<ul>
+<li><strong>非专家组件跨卡复制</strong>（Replicate across devices）：Embedding、Attention、LayerNorm、Router 在所有工作 GPU 上各存一份完整副本，输入 Batch 按数据并行切分到各卡。</li>
+<li><strong>专家 FFN 跨卡切分</strong>（Split across devices）：将 $N$ 个专家均匀分片部署到 $P$ 张工作 GPU（每卡持有 $N/P$ 个本地专家，最简情形每卡 1 个专家）。</li>
+</ul>
+<p>以 4 卡 4 专家（<code>GPU1</code>–<code>GPU4</code> 分别持有 <code>Expert 1</code>–<code>Expert 4</code>）为例，单个 MoE 层的前向执行严格按四步推进：</p>
+<pre><code class="hljs language-text">[本地输入 Token 分片: Batch_1 | Batch_2 | Batch_3 | Batch_4]
+   │
+   ▼ Step ① 本地复制层前向：Embedding ──▶ Attention ──▶ Router（决定每个 Token 目标专家 ID）
+   │
+   ▼ Step ② All-to-All Dispatch（跨卡全交换分发）
+   │        每张 GPU 将本地 Token 隐藏状态按目标专家 ID 发送至对应 GPU
+   │        GPU1 收集全集群发往 Expert 1 的 Token；GPU2 收集发往 Expert 2 的 Token ...
+   │
+   ▼ Step ③ 本地专家并行计算：GPU_i 独立执行 Expert_i FFN(x)（无跨卡通信）
+   │
+   ▼ Step ④ All-to-All Combine（跨卡全交换回传）
+            将计算完毕的专家输出按原属关系传回各 Token 最初所在的 GPU，供残差相加与下一层使用
+</code></pre>
+<h3 id="32-token-计算路径kv-cache-局部性与层间交错">3.2 Token 计算路径、KV Cache 局部性与层间交错</h3>
+<p><strong>1. 为什么专家算完后必须立即 All-to-All 回传原设备？</strong></p>
+<p>观察推理或训练中跨两层的 Token 计算路径（原讲义第 17 页，<code>GPU1</code> 处理 <code>batch1: red fox sits</code>，<code>GPU2</code> 处理 <code>batch2: the weather is</code>）：</p>
+<ul>
+<li><code>GPU1</code> 的本地显存保存着 <code>batch1</code> 在第 1 层与第 2 层的 <strong>KV Cache</strong>；<code>GPU2</code> 保存着 <code>batch2</code> 的 <strong>KV Cache</strong>。</li>
+<li><strong>FFN 是逐 Token 独立运算</strong>（无序列内跨 Token 依赖），因此 <code>batch1</code> 中某个 Token 可以经第 1 次 All-to-All 临时迁移到 <code>GPU2</code> 借用 <code>Expert 2 FFN</code> 计算。</li>
+<li><strong>Attention 是序列级强依赖运算</strong>，下一层（Layer 2）的注意力计算必须读取该序列完整的历史 KV Cache。因此 Token 在 <code>Expert 2</code> 完成 FFN 后，<strong>必须通过第 2 次 All-to-All 回到原属设备 <code>GPU1</code></strong>，才能与本地 <code>layer 2 KV-cache</code> 汇合并执行下一层 Attention，避免海量 KV Cache 跨卡搬运。</li>
+</ul>
+<p><strong>2. GShard 的交错专家放置（Interleaving Expert）</strong></p>
+<p>每次 MoE 层都需要执行<strong>两次全局 All-to-All 集合通信</strong>（Dispatch + Combine），反向传播同样需要两次 All-to-All。为削减通信频率，GShard 采用了<strong>隔层交错结构</strong>：每隔一层才将 FFN 替换为 MoE 层（即 <code>Attention + MoE → Attention + Dense FFN</code> 交替堆叠 $N/2$ 次），直接将整网 All-to-All 通信总次数砍半，同时基本保持同等模型质量。</p>
+<details class="details-box"><summary>展开推导：单层 MoE 的 All-to-All 通信量与计算–通信比建模</summary><div class="details-body"><p>设专家并行度为 $P$，每张 GPU 本地持有的微批次 Token 数为 $T_{\text{local}}$，隐藏维度为 $d$，每个 Token 激活 $k$ 个路由专家，通信数据类型占 $b$ 字节（BF16/FP16 下 $b=2$）：</p>
+<ol>
+<li><strong>Dispatch 阶段单卡外发通信量</strong>：在负载均衡的理想情形下，本地 $T_{\text{local}}$ 个 Token 共产生 $k T_{\text{local}}$ 份路由请求，其中有 $\frac{1}{P}$ 命中本地专家（无需跨卡），其余 $\frac{P-1}{P}$ 发往其他 $P-1$ 张卡。故单卡发出的字节数为：
+\[V_{\text{dispatch}} = \frac{P - 1}{P} \cdot k \cdot T_{\text{local}} \cdot d \cdot b\]</li>
+<li><strong>Combine 阶段单卡回传通信量</strong>：每个发送出去的 Token 均需传回一个同维度的 FFN 输出向量，通信量完全对称：
+\[V_{\text{combine}} = V_{\text{dispatch}} = \frac{P - 1}{P} \cdot k \cdot T_{\text{local}} \cdot d \cdot b\]</li>
+<li><strong>前向单层总通信量与反向通信量</strong>：
+<ul>
+<li>前向每层单卡双向通信量：$V_{\text{fwd}} = 2 \cdot \frac{P-1}{P} k T_{\text{local}} d b$。</li>
+<li>反向传播需将输出梯度 Dispatch 回对应专家 GPU，再将输入梯度 Combine 回原 GPU，通信量同样为 $V_{\text{bwd}} = 2 \cdot \frac{P-1}{P} k T_{\text{local}} d b$。</li>
+<li><strong>完整一步（前向 + 反向）单层单卡通信量</strong>：$V_{\text{step}} = 4 \cdot \frac{P-1}{P} k T_{\text{local}} d b$。</li>
+</ul>
+</li>
+<li><strong>本地 FFN 计算量与计算–通信比</strong>（以两矩阵 ReLU FFN $d \to d_{\text{ff}} \to d$ 为例，前向每 Token 约 $4 d d_{\text{ff}}$ FLOPs，SwiGLU 为 $6 d d_{\text{ff}}$ FLOPs）：
+<ul>
+<li>负载均衡时每卡前向执行 $k T_{\text{local}}$ 个 Token 的专家计算，FLOPs 为 $F_{\text{fwd}} = 4 k T_{\text{local}} d d_{\text{ff}}$（SwiGLU 为 $6 k T_{\text{local}} d d_{\text{ff}}$）。</li>
+<li>计算–通信比（FLOPs / Byte）：
+\[\frac{F_{\text{fwd}}}{V_{\text{fwd}}} = \frac{4 k T_{\text{local}} d d_{\text{ff}}}{2 \frac{P-1}{P} k T_{\text{local}} d b} = \frac{2 P}{P - 1} \cdot \frac{d_{\text{ff}}}{b}\]</li>
+<li><strong>关键系统洞察</strong>：$k$ 与 $T_{\text{local}}$ 在分子分母中同时消去！计算–通信比正比于单个专家的宽度 $d_{\text{ff}}$。这也解释了后文 <strong>DeepSeekMoE 细粒度专家切分</strong>（把 $d_{\text{ff}}$ 切小到 $2048$）为何会大幅拉低计算–通信比、从而倒逼出 <strong>组限制路由</strong>（Group-Limited Routing）与 <strong>DeepEP 异步重叠通信库</strong>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<h3 id="33-静态显存墙测算为什么-moe-必须结合-ep-与-zero">3.3 静态显存墙测算：为什么 MoE 必须结合 EP 与 ZeRO？</h3>
+<p>在混合精度 Adam 训练下，每个参数需占用 $16\text{ bytes}$（FP16 参数 2B + 梯度 2B + FP32 主权重与一/二阶动量 12B）。尽管 Mixtral 8×7B 单 Token 仅激活 12.9B 参数，但优化器仍必须为全部 <strong>47B</strong> 参数维护状态，总静态显存高达 $47 \times 16 \approx \mathbf{752\text{ GB}}$——单卡 80GB H100 根本无从装载！</p>
+<div class="interactive-widget" data-widget="llmsys-zero-mem"></div>
+<p><strong>动手观察建议（操作上方分布式显存模拟器）</strong>：</p>
+<ul>
+<li><strong>实验 1（Mixtral 8×7B 级 47B 模型静态显存压力）</strong>：将参数量 $\Phi$ 调至 <code>47B</code>，数据并行卡数 $N_d = 8$。观察在 <code>Stage 0 (DDP)</code> 下单卡静态显存高达 <code>752.0 GB</code>；即使开启 <code>ZeRO-2</code>（仅分片优化器与梯度，保留全量参数），单卡仍需 <code>164.5 GB</code>（仅权重一项就占 <code>94.0 GB</code>，直接超出单张 80GB H100）；只有进一步切分参数（如引入 <strong>专家并行 EP=8</strong> 切分专家权重，或叠加 <strong>ZeRO-3</strong>）才能压入单卡显存边界。</li>
+<li><strong>实验 2（DeepSpeed-MoE 52B 模型跨多卡扩展）</strong>：将 $\Phi$ 调至 <code>52B</code>（对应后文 <code>1.3B+MoE-128</code> 基准模型），将 $N_d$ 从 <code>8</code> 递增至 <code>16</code>、<code>32</code>，对比不同 Stage 下参数/梯度/优化器的显存占比变化，体会「非专家参数走 DP/ZeRO + 专家参数走 EP」的混合分片必要性（详见 <a href="../lec15-zero/">Lecture 15 · ZeRO 显存优化</a>）。</li>
+</ul>
+<h3 id="34-负载均衡损失防止路由坍塌的数学机制">3.4 负载均衡损失：防止路由坍塌的数学机制</h3>
+<p>若仅用交叉熵语言建模损失训练 MoE，路由器极易陷入<strong>路由坍塌</strong>（Routing Collapse）的马太效应：初始化时略占优势的少数专家收到更多 Token $\to$ 获得更充分的梯度更新 $\to$ 损失下降更快 $\to$ 吸引几乎全部 Token，其余专家彻底「饿死」。这不仅导致总参数容量形同虚设，在专家并行下更会造成灾难性的<strong>木桶效应</strong>（热点 GPU 计算暴涨，其余 GPU 全部空等同步）。</p>
+<p>为此，MoE 训练引入可微的<strong>专家级负载均衡辅助损失</strong>（Expert-Level Balance Loss）：</p>
+<div class="formula-card">
+<div class="box-label">核心方程 · Switch Transformer 专家级负载均衡损失</div>
+<p>\[L_{\text{ExpBal}} = \alpha_1 M \sum_{i=1}^{M} f_i P_i\]</p>
+<p>其中 $M$ 为专家总数，$\alpha_1$ 为辅助损失权重系数（典型值 $10^{-2}$），对当前批次内 $T$ 个 Token：</p>
+<ul>
+<li><strong>实际分配比例</strong> $f_i$（不可微离散统计）：分派给专家 $i$ 的 Token 占比
+\[f_i = \frac{\#\text{tokens routed to expert } i}{\#\text{tokens}} = \frac{1}{T} \sum_{t=1}^{T} \mathbb{I}(\text{token } t \to \text{expert } i)\]</li>
+<li><strong>平均路由概率</strong> $P_i$（可微连续统计）：路由器分配给专家 $i$ 的平均路由权重 $s_{i,t}$
+\[P_i = \frac{1}{\#\text{tokens}} \sum_{t=1}^{T} s_{i,t}\]</li>
+</ul>
+</div>
+<details class="details-box"><summary>展开推导：证明均匀分配最小化 $L_{\text{ExpBal}}$，以及不可微 $f_i$ 如何产生有效梯度</summary><div class="details-body"><p><strong>1. 最优解与极端坍塌对比（以 Top-1 为例，此时 $\sum_{i=1}^M f_i = 1$ 且 $\sum_{i=1}^M P_i = 1$）</strong>：</p>
+<p>当路由器对每个 Token 趋向置信度分配时，$P_i$ 与 $f_i$ 高度正相关（近似 $f_i \approx P_i$）。由 <strong>Cauchy–Schwarz 不等式</strong>：</p>
+<p>\[\left(\sum_{i=1}^{M} 1 \cdot P_i\right)^2 \le \left(\sum_{i=1}^{M} 1^2\right)\left(\sum_{i=1}^{M} P_i^2\right) \implies \sum_{i=1}^{M} P_i^2 \ge \frac{1}{M}\left(\sum_{i=1}^{M} P_i\right)^2 = \frac{1}{M}\]</p>
+<p>等号成立当且仅当 $P_1 = P_2 = \dots = P_M = \frac{1}{M}$。代入 $L_{\text{ExpBal}} = \alpha_1 M \sum_{i=1}^M f_i P_i$：</p>
+<ul>
+<li><strong>完全均匀平衡</strong>（$f_i = P_i = \frac{1}{M}$）：
+\[L_{\text{ExpBal}}^{\text{balanced}} = \alpha_1 M \sum_{i=1}^{M} \frac{1}{M} \cdot \frac{1}{M} = \alpha_1 \quad (\text{与专家总数 } M \text{ 无关，便于调参})\]</li>
+<li><strong>完全路由坍塌</strong>（所有 Token 涌向专家 1，即 $f_1 = 1, P_1 = 1$，其余为 $0$）：
+\[L_{\text{ExpBal}}^{\text{collapsed}} = \alpha_1 M \cdot (1 \times 1) = \alpha_1 M \quad (\text{惩罚放大了整整 } M \text{ 倍！})\]</li>
+</ul>
+<p><strong>2. 反向传播的梯度方向</strong>：</p>
+<p>虽然 $f_i$ 包含离散指示函数 $\mathbb{I}(\cdot)$ 无法求导（在自动微分中视为常数权重 <code>stop_gradient</code>），但 $P_i = \frac{1}{T}\sum_t s_{i,t}$ 对路由器参数 $W$ 处处可微：</p>
+<p>\[\nabla_W L_{\text{ExpBal}} = \alpha_1 M \sum_{i=1}^{M} f_i \, \nabla_W P_i\]</p>
+<p>梯度的物理语义极其清晰：<strong>当前接收 Token 越多的专家（$f_i$ 越大），它在损失中给对应平均概率 $P_i$ 施加的负向惩罚权重就越重</strong>。梯度下降会精准压低过载专家的路由 logits，同时把概率质量挤向低负载专家，直至各专家负载收敛至均匀分布。</p>
+</div></details>
+<hr>
+<h2 id="四moe-高性能推理与-deepspeed-moe-全栈优化">四、MoE 高性能推理与 DeepSpeed-MoE 全栈优化</h2>
+<h3 id="41-moe-推理的性能瓶颈与系统设计目标">4.1 MoE 推理的性能瓶颈与系统设计目标</h3>
+<p>MoE 推理性能同时受限于三大核心硬件因素：</p>
+<ol>
+<li><strong>总体模型规模</strong>（Overall Model Size）：默认实现必须将<strong>全部专家常驻 GPU HBM 显存</strong>，显存容量需求随专家数线性膨胀；</li>
+<li><strong>激活专家数量</strong>（Activated Experts）：决定单步浮点计算量与实际需要从 HBM 流式读取的权重字节数；</li>
+<li><strong>集群总内存带宽</strong>（Overall Memory Bandwidth）：自回归 Decode 阶段批次较小时高度 <strong>Memory-Bound</strong>，延迟直接取决于从 HBM 读取活跃专家权重的速度。</li>
+</ol>
+<p>针对上述瓶颈，<strong>DeepSpeed-MoE</strong>（Rajbhandari et al., ICML 2022）确立了四条协同的推理系统设计准则：</p>
+<ol>
+<li><strong>最小化单设备关键数据路径，最大化集群可达成聚合显存带宽</strong>（Minimize critical data path per device, maximize achievable aggregate memory bandwidth）；</li>
+<li><strong>同路径 Token 分组路由</strong>：将共享同一关键数据路径（分配至同一专家）的输入 Token 聚合在一起处理，削减单卡重复访存并榨干每卡 HBM 带宽；</li>
+<li><strong>并行感知的通信调度优化</strong>（Parallelism-coordinated communication optimization）；</li>
+<li><strong>深度优化 Transformer 与 MoE 专用 CUDA 核函数</strong>，消除逐算子细碎开销。</li>
+</ol>
+<h3 id="42-专家并行与张量并行的四维协同拓扑">4.2 专家并行与张量并行的四维协同拓扑</h3>
+<p>当集群 GPU 总数大于单层专家数，或单个专家/注意力层在低延迟推理下需要更细粒度切分以聚合多卡 HBM 带宽时，单一 EP 维度不再够用。DeepSpeed-MoE 对 <strong>非专家参数（Attention）</strong> 与 <strong>专家参数（MLP）</strong> 实施<strong>解耦的多维并行切分</strong>（原讲义第 22 页，DeepSpeed-MoE Figure 7）：</p>
+<p>以 <strong>总计 16 张 GPU、每层 8 个专家</strong> 为例，系统将同一组 16 张 GPU 映射为两套正交的逻辑并行网格：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数子集</th>
+<th style="text-align:left">并行组合与切分度</th>
+<th style="text-align:left">GPU 物理映射方式</th>
+<th style="text-align:left">涉及的集合通信</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>非专家参数</strong>（Attention 等）</td>
+<td style="text-align:left"><strong>DP = 4 × TP = 4</strong>（Tensor-Slicing = 4）</td>
+<td style="text-align:left">16 卡分为 4 个数据并行组（<code>GPU 0–3</code>, <code>4–7</code>, <code>8–11</code>, <code>12–15</code>）；组内 4 卡按张量切片切分 Attention 权重（通常在节点内 NVLink 上）</td>
+<td style="text-align:left">仅 TP 组内执行 <strong>AllReduce</strong>；DP 组间<strong>无通信</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>专家参数</strong>（MLP Experts）</td>
+<td style="text-align:left"><strong>EP = 8 × ES = 2</strong>（Expert-Slicing = 2）</td>
+<td style="text-align:left">8 个专家跨 8 个 EP 槽位分布；每个专家再按张量切片切为 2 份跨卡存放（如 Expert 0 切分在 <code>GPU 0</code> 与 <code>GPU 8</code>，Expert 7 切分在 <code>GPU 7</code> 与 <code>GPU 15</code>）</td>
+<td style="text-align:left">EP 维度执行 <strong>All-to-All</strong>；ES 切片对间执行 <strong>AllGather</strong>（汇聚同一专家切片所需 Token）与 <strong>AllReduce</strong>（合并切片输出）</td>
+</tr>
+</tbody>
+</table></div>
+<p>验证设备总数守恒：$\text{DP} \times \text{TP} = 4 \times 4 = 16$，且 $\text{EP} \times \text{ES} = 8 \times 2 = 16$。通过将 1 个专家切到 2 张 GPU 上（Expert Slicing），该专家的权重读取获得了 $2\times$ 的聚合 HBM 带宽，从而压低单步关键路径延迟。</p>
+<h3 id="43-moe-专用核融合与层级-all-to-all-通信">4.3 MoE 专用核融合与层级 All-to-All 通信</h3>
+<p><strong>1. MoE 算子核优化（MoE Kernel 延迟降低 &gt; 6×）</strong></p>
+<p>原生 PyTorch 实现 MoE 门控与 Token 分发会触发数十次细碎小核（Softmax、TopK、One-Hot 掩码构造、Cumsum 计算槽位偏移、稀疏 Scatter/Gather、Einsum 矩阵乘），造成严重的 Kernel Launch 与 HBM 读写税（详见 <a href="../lec08-transformer-acc/">Lecture 08 · Transformer GPU 加速</a>）。DeepSpeed-MoE 采取两项定向优化：</p>
+<ul>
+<li><strong>融合门控核</strong>（Fused Gating Kernel）：将整个门控计算、Top-k 选择、容量截断与索引偏移计算合并为<strong>单个 CUDA Kernel</strong>；</li>
+<li><strong>稠密 Token–专家映射表</strong>（Dense Token-to-Expert Mapping Table）：用紧凑的 $O(T \cdot k)$ 稠密索引映射表彻底取代原有 $O(T \cdot E \cdot C)$ 的巨型稀疏 One-Hot 派发矩阵，大幅削减显存占用与无效零元素运算。</li>
+<li><strong>实测收益</strong>：MoE Kernel 相关延迟降低 <strong>6× 以上</strong>。</li>
+</ul>
+<p><strong>2. 优化 All-to-All 集合通信</strong></p>
+<p>朴素跨节点 All-to-All 要求集群内任意两张 EP 卡直接点对点通信，随着 EP 设备数 $P$ 增长，小消息数量激增且跨机 NIC 竞争加剧，<strong>通信延迟随设备数近似线性恶化</strong>。DeepSpeed-MoE 提出两项关键通信优化：</p>
+<ul>
+<li><strong>层级 All-to-All</strong>（Hierarchical All-to-All）：利用「节点内 NVLink 带宽远高于节点间 InfiniBand/RDMA」的物理层级特性，将单步全局 All-to-All 拆解为「节点内高带宽 Gather/重排 $\to$ 节点间大包合并传输 $\to$ 节点内局部 Scatter」，显著减少跨节点通信跳数并提升单次 RDMA 消息包粒度。</li>
+<li><strong>并行协同通信调度</strong>（Parallelism-Coordinated Communication Optimization）：感知模型当前的 TP/DP/EP 混合布局——由于同一 TP 组内的多张 GPU 在 Attention 结束后持有<strong>完全相同的完整 Token 激活副本</strong>，系统无需让每张卡重复向外部节点发送冗余副本，而是先按并行度协调本地切分与调度顺序，将跨节点 All-to-All 通信量按 TP 度成比例削减。</li>
+</ul>
+<h3 id="44-训练与推理端到端实测基准deepspeed-moe">4.4 训练与推理端到端实测基准（DeepSpeed-MoE）</h3>
+<p><strong>1. 预训练验证损失曲线与等质量吞吐（128 × A100 GPU）</strong></p>
+<p>DeepSpeed-MoE 在 0–300B Token 预训练轨迹上对比了稠密模型与 128 专家 MoE 模型的 Token-wise 验证损失：</p>
+<ul>
+<li><strong><code>350M + MoE-128</code></strong>（300B 处验证损失 $\approx 2.29$）不仅远超 <code>350M dense</code>（$\approx 2.60$），而且全面超越参数计算量大近 4 倍的 <strong><code>1.3B dense</code></strong>（$\approx 2.33$）；</li>
+<li><strong><code>1.3B + MoE-128</code></strong>（总参数 52B，300B 处验证损失 $\approx 2.12$）追平并略微超越 <strong><code>6.7B dense</code></strong>（$\approx 2.13$）。</li>
+</ul>
+<p>在 <strong>128 张 A100 GPU</strong> 上达到同等模型质量时，两者的训练吞吐与算力成本对比如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型（同等验证质量）</th>
+<th style="text-align:center">训练吞吐（Training samples / sec）</th>
+<th style="text-align:center">吞吐增益 / 训练成本削减</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>6.7B dense</strong></td>
+<td style="text-align:center">70</td>
+<td style="text-align:center"><code>1×</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>1.3B + MoE-128</strong>（总计 52B）</td>
+<td style="text-align:center"><strong>372</strong></td>
+<td style="text-align:center"><strong><code>5×</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>2. 大规模推理性能对比：52B 模型（<code>1.3B + MoE-128</code>）多卡扩展</strong></p>
+<p>下图对应原讲义第 26 页实测数据，对比原生 PyTorch 与 DeepSpeed-MoE 在 8 / 16 / 32 / 64 张 GPU 上部署 52B MoE 模型的推理延迟与单卡吞吐：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">集群规模</th>
+<th style="text-align:center">PyTorch 延迟（ms）</th>
+<th style="text-align:center">DeepSpeed-MoE 延迟（ms）</th>
+<th style="text-align:center">延迟加速比</th>
+<th style="text-align:center">PyTorch 单卡吞吐（tok/s/GPU）</th>
+<th style="text-align:center">DeepSpeed-MoE 单卡吞吐（tok/s/GPU）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>8 GPUs</strong></td>
+<td style="text-align:center">~66.0</td>
+<td style="text-align:center"><strong>~27.5</strong></td>
+<td style="text-align:center">~2.4×</td>
+<td style="text-align:center">~120</td>
+<td style="text-align:center"><strong>~295</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>16 GPUs</strong></td>
+<td style="text-align:center">~55.0</td>
+<td style="text-align:center"><strong>~19.0</strong></td>
+<td style="text-align:center">~2.9×</td>
+<td style="text-align:center">~145</td>
+<td style="text-align:center"><strong>~415</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>32 GPUs</strong></td>
+<td style="text-align:center">~52.5</td>
+<td style="text-align:center"><strong>~14.5</strong></td>
+<td style="text-align:center">~3.6×</td>
+<td style="text-align:center">~150</td>
+<td style="text-align:center"><strong>~545</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>64 GPUs</strong></td>
+<td style="text-align:center">~55.0</td>
+<td style="text-align:center"><strong>~12.8</strong></td>
+<td style="text-align:center"><strong>~4.3×</strong></td>
+<td style="text-align:center">~145</td>
+<td style="text-align:center"><strong>~620</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>关键观察</strong>：当 GPU 数从 8 扩至 64 时，原生 PyTorch 受限于未优化的 All-to-All 与碎片化核函数，在 32 卡后延迟反而反弹至 ~55ms、单卡吞吐停滞于 ~145 tok/s；而 DeepSpeed-MoE 通过多维切分与层级通信持续释放集群聚合带宽，单卡吞吐随卡数<strong>逆势跃升至 ~620 tok/s/GPU</strong>（集群总吞吐超线性扩展！）。</p>
+</blockquote>
+<div class="interactive-widget" data-widget="llmsys-quant-sim"></div>
+<p><strong>动手观察建议（操作上方权重显存与 HBM3 带宽吞吐模拟器）</strong>：</p>
+<ul>
+<li><strong>实验 1（MoE 推理「存全量、读激活」的双重约束）</strong>：模拟 52B MoE（<code>1.3B+MoE-128</code>）或 47B Mixtral 8×7B 在 FP16（<code>16-bit</code>）下的静态显存——先将参数量调至 <code>47B</code>、<code>16-bit</code>，观察全量权重占 <code>94.0 GB</code>（单张 80GB H100 放不下，必须 EP 或量化）；再将位宽拨至 <code>4-bit</code>（Group Size <code>128</code>），观察权重显存骤降至 <code>24.4 GB</code>（单卡轻松容纳全部 8 专家）。</li>
+<li><strong>实验 2（对比稠密 vs 稀疏激活的带宽极限）</strong>：保持 <code>16-bit</code>，将参数量从 <code>47B</code>（等价总参稠密模型，H100 B=1 理论极限 <code>35.6 tok/s</code>）拨动至 <code>13B</code>（Mixtral Top-2 单 Token 激活参数量，H100 B=1 理论极限跃升至 <code>128.8 tok/s</code>，提速 <strong>3.6×</strong>）——这正是 MoE 在同等总参数下推理远快于稠密模型的第一性硬件根源（量化细节见 <a href="../lec16-quantization1/">Lecture 16</a> 与 <a href="../lec17-quantization2/">Lecture 17</a>）。</li>
+</ul>
+<hr>
+<h2 id="五deepseekmoe-与-deepseek-v3670b架构深析">五、DeepSeekMoE 与 DeepSeek-V3（670B）架构深析</h2>
+<h3 id="51-deepseekmoe-两大核心创新dai-et-al-2024">5.1 DeepSeekMoE 两大核心创新（Dai et al., 2024）</h3>
+<p>在传统粗粒度 MoE（如 GShard 16 专家 Top-2）中，单个专家 FFN 维度宽大、内部被迫混杂多种无关知识，同时由于激活数 $k$ 极小，路由组合空间受限。<strong>DeepSeekMoE</strong> 引入了两项互补的结构革新：</p>
+<ol>
+<li><strong>细粒度专家切分</strong>（Fine-Grained Expert Segmentation）：在保持总专家参数量与单 Token 激活总计算量<strong>严格不变</strong>的前提下，将原本每个大 FFN 沿中间隐藏维切分为 $m$（讲义记作 $k$）个更窄的小专家——总专家数从 $N$ 增至 $mN$，每次路由激活的专家数同步从 $M$ 增至 $mM$。</li>
+<li><strong>共享专家隔离</strong>（Shared Expert Isolation）：显式划出 $N_s$ 个常驻激活的共享专家吸收通用语义，将剩余路由专家彻底解放出来专注高纯度领域/细粒度特化。</li>
+</ol>
+<details class="details-box"><summary>展开推导：细粒度切分如何以零额外 FLOPs 换取千万倍路由组合自由度？</summary><div class="details-body"><p>设原始粗粒度 MoE 拥有 $N = 16$ 个专家，每 Token 激活 $M = 2$ 个专家，单专家中间层宽度为 $d_{\text{ff}}$。现在沿中间层宽度按切分因子 $m = 4$ 细化：</p>
+<ul>
+<li><strong>新配置</strong>：总专家数 $N' = mN = 64$，每专家宽度 $d'_{\text{ff}} = d_{\text{ff}} / 4$，每 Token 激活数 $M' = mM = 8$。</li>
+<li><strong>参数量与 FLOPs 守恒检验</strong>：
+\[\text{总参数量：} 64 \times \frac{d_{\text{ff}}}{4} = 16 \, d_{\text{ff}} \quad (\text{不变}), \qquad \text{单 Token 激活计算量：} 8 \times \frac{d_{\text{ff}}}{4} = 2 \, d_{\text{ff}} \quad (\text{不变})\]</li>
+<li><strong>路由组合空间暴涨</strong>：
+<ul>
+<li>粗粒度组合数：$\binom{16}{2} = \mathbf{120}$ 种；</li>
+<li>细粒度组合数：$\binom{64}{8} = \frac{64!}{8!\,56!} = \mathbf{4{,}426{,}165{,}368}$ 种（提升超过 <strong>$3.68 \times 10^7$ 倍</strong>！）。</li>
+</ul>
+</li>
+</ul>
+<p>在 DeepSeek-V3 中，路由专家进一步细化至 $N_r = 256$、激活 $K_r = 8$，理论单层组合数高达 $\binom{256}{8} \approx 4.09 \times 10^{14}$，使每个 Token 都能以极高颗粒度动态拼装专属子网络。</p>
+</div></details>
+<h3 id="52-deepseek-v3670b完整架构规格与参数核算">5.2 DeepSeek-V3（670B）完整架构规格与参数核算</h3>
+<p>DeepSeek-V3 将 <strong>MLA</strong>（Multi-head Latent Attention，见 <a href="../lec05-llm-architecture/">Lecture 05</a>）与超细粒度 <strong>DeepSeekMoE</strong> 深度结合，采用 <strong>SwiGLU</strong> 作为每个专家的 FFN 算子：</p>
+<p>\[\text{FFN}_{\text{SwiGLU}}(x) = \big(\text{Swish}(x \cdot W_1) \odot (x \cdot W_2)\big) \cdot W_3\]</p>
+<p>讲义第 29 页给出的 DeepSeek-V3 完整生产级超参数配置如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">配置字段</th>
+<th style="text-align:center">参数取值</th>
+<th style="text-align:left">架构与系统含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>vocab_size</code></td>
+<td style="text-align:center"><code>129,280</code></td>
+<td style="text-align:left">词表大小</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>dim</code>（<code>dimension</code>）</td>
+<td style="text-align:center"><code>7,168</code></td>
+<td style="text-align:left">模型主干隐藏层维度 $d$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_layers</code></td>
+<td style="text-align:center"><code>61</code></td>
+<td style="text-align:left">Transformer 总层数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_dense_layers</code></td>
+<td style="text-align:center"><code>3</code></td>
+<td style="text-align:left">最底层前 3 层采用稠密 FFN（稳定底层浅层表征），后 <strong>58 层</strong>为 MoE 层</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_heads</code></td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:left">多头潜在注意力（MLA）头数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>inter_dim</code>（<code>dim ffn</code>）</td>
+<td style="text-align:center"><code>18,432</code></td>
+<td style="text-align:left">前 3 层稠密 SwiGLU FFN 的中间维度</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>moe_inter_dim</code>（<code>moe dim</code>）</td>
+<td style="text-align:center"><code>2,048</code></td>
+<td style="text-align:left">每个细粒度 MoE 专家的中间维度（恰好约为 $18432 / 9$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_shared_experts</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:left">每层固定激活的共享专家数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_routed_experts</code></td>
+<td style="text-align:center"><code>256</code></td>
+<td style="text-align:left">每层候选路由专家总数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_activated_experts</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:left">每个 Token 动态激活的路由专家数（$k=8$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_expert_groups</code></td>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:left">将 256 个路由专家划分为 8 个通信组（每组 32 个专家）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>n_limited_groups</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:left">每个 Token 最多只能从 <strong>4 个</strong>专家组中选择 Top-8，硬性封顶跨节点通信扇出</td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>展开推导：逐项核验 DeepSeek-V3 的 671B 总参数量与 37B 激活参数量</summary><div class="details-body"><p>直接基于上表超参数核算各模块参数（不含微小的 Norm 与 Router 偏置）：</p>
+<ol>
+<li><strong>词嵌入与输出 LM Head</strong>：
+\[\Phi_{\text{emb+head}} = 2 \times 129{,}280 \times 7{,}168 \approx \mathbf{1.85\text{B}}\]</li>
+<li><strong>前 3 层稠密 FFN</strong>（每层 SwiGLU 含 3 个 $7168 \times 18432$ 矩阵）：
+\[\Phi_{\text{dense\_ffn}} = 3 \times \big(3 \times 7{,}168 \times 18{,}432\big) \approx \mathbf{1.19\text{B}}\]</li>
+<li><strong>后 58 层 MoE 专家参数</strong>：
+<ul>
+<li>单个细粒度专家（<code>moe_dim = 2048</code>）参数量：$3 \times 7{,}168 \times 2{,}048 = 44{,}040{,}192 \approx 44.04\text{M}$。</li>
+<li>每层含 $1$ 个共享专家 + $256$ 个路由专家 = <strong>$257$ 个专家</strong>，单层专家参数：$257 \times 44.04\text{M} \approx 11.32\text{B}$。</li>
+<li>58 层 MoE 专家总参数：
+\[\Phi_{\text{moe\_total}} = 58 \times 11.32\text{B} \approx \mathbf{656.5\text{B}}\]</li>
+</ul>
+</li>
+<li><strong>61 层 MLA 注意力 + MTP 预测头</strong>：约 <strong>$11\text{B}$–$12\text{B}$</strong>。</li>
+<li><strong>总参数量与单 Token 激活参数量</strong>：
+<ul>
+<li><strong>总参数量</strong>：$1.85 + 1.19 + 656.5 + 11.5 \approx \mathbf{671\text{B}}$（讲义简称 <strong>670B</strong>）；</li>
+<li><strong>单 Token 激活的 MoE 专家参数</strong>（每层激活 $1$ 共享 + $8$ 路由 = $9$ 个专家）：$58 \times 9 \times 44.04\text{M} \approx \mathbf{22.99\text{B}}$；</li>
+<li><strong>全网单 Token 激活参数</strong>：$1.85 + 1.19 + 22.99 + 11.0 \approx \mathbf{37\text{B}}$（激活比例仅 <strong>5.5%</strong>！）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>系统巧思：为什么设 <code>n_expert_groups = 8</code> 且 <code>n_limited_groups = 4</code>？</strong>
+在多机集群中，256 个专家通常按组映射到 8 个物理节点（每节点 32 个专家）。若放任 Top-8 无约束选择，单个 Token 最坏需向全部 8 个节点广播 RDMA 数据包；强制限定每个 Token 最多命中 <strong>4 个组</strong>（先对每组内 Top 得分求和选出前 4 组，再在这 $4 \times 32 = 128$ 个专家中选 Top-8），直接将跨节点 All-to-All 通信扇出上限压减 <strong>50%</strong>，大幅降低长尾通信延迟。</p>
+</div></details>
+<h3 id="53-deepseekmoe-双层负载均衡与系统加速生态">5.3 DeepSeekMoE 双层负载均衡与系统加速生态</h3>
+<p><strong>1. 专家级与设备级双重均衡损失（原讲义第 30 页）</strong></p>
+<p>当单卡或单节点承载多个细粒度专家时，即便单个专家的负载偏差很小，同一设备上所有专家的同向偏差累加后仍会引发严重的<strong>设备级算力倾斜</strong>。DeepSeekMoE 为此构建了两级均衡约束：</p>
+<div class="formula-card">
+<div class="box-label">核心方程 · DeepSeekMoE 专家级与设备级负载均衡损失</div>
+<ol>
+<li><strong>专家级均衡损失</strong>（Expert-Level Balance Loss，推广至 Top-$K'$ 路由）：
+\[L_{\text{ExpBal}} = \alpha_1 \sum_{i=1}^{N'} f_i P_i, \qquad f_i = \frac{N'}{K'} \cdot \frac{\#\text{tokens to expert } i}{\#\text{tokens}}, \qquad P_i = \frac{1}{\#\text{tokens}} \sum_{t=1}^{\#\text{tokens}} s_{i,t}\]
+其中 $N' = \#\text{experts}$，$K' = \#\text{activated\_experts}$，$s_{i,t}$ 为第 $t$ 个 Token 对专家 $i$ 的路由权重。</li>
+<li><strong>设备级均衡损失</strong>（Device-Level Balance Loss，跨设备组平衡计算负载）：
+\[L_{\text{DevBal}} = \alpha_2 \sum_{j=1}^{D} f'_j P'_j, \qquad f'_j = \text{avg}_{i \in \mathcal{E}_j}(f_i), \qquad P'_j = \sum_{i \in \mathcal{E}_j} P_i\]
+其中 $D = \#\text{groups}$ 为设备组数，$\mathcal{E}_j$ 表示部署在第 $j$ 组设备上的专家集合。</li>
+</ol>
+</div>
+<blockquote>
+<p><strong>与 Switch Transformer 损失的数学统一</strong>：在 Switch Transformer（$K'=1$）中，将全局乘子 $M=N'$ 移入 $f_i$ 内部并除以 $K'$，即得 DeepSeekMoE 的归一化定义 $f_i$。在理想均衡状态下，每个专家分摊 $K'/N'$ 的 Token，故 $f_i \equiv 1$、$P_i = 1/N'$，使 $L_{\text{ExpBal}} = \alpha_1$ 与 $N', K'$ 解耦；同理对设备组，$f'_j = 1$ 且 $\sum_{j=1}^D P'_j = 1$，保证 $L_{\text{DevBal}} = \alpha_2$ 尺度恒定。</p>
+<p><strong>工程演进补充</strong>：在后续 DeepSeek-V3 训练中，团队进一步引入了<strong>无辅助损失负载均衡</strong>（Auxiliary-Loss-Free Load Balancing）——通过动态微调加在路由得分上的非梯度偏置 $b_i$（过载减 $\gamma$、欠载加 $\gamma$）实现均衡，避免大权重辅助损失干扰主语言模型梯度（仅保留极小权重的序列级均衡项防单序列极端偏斜）。</p>
+</blockquote>
+<p><strong>2. DeepSeek 开源 MoE 系统加速双翼（原讲义第 31 页）</strong></p>
+<ul>
+<li><strong>DeepEP</strong>（<a href="https://github.com/deepseek-ai/DeepEP">github.com/deepseek-ai/DeepEP</a>）：专为 MoE 与专家并行（EP）打造的底层集合通信库。提供两套针对性内核：面向训练与 Prefill 的<strong>高吞吐内核</strong>（同时榨干机内 NVLink 与机间 RDMA 带宽，原生支持 FP8 低精度 Dispatch 与通信–计算无阻塞重叠钩子），以及面向延迟敏感 Decode 阶段的<strong>纯 RDMA 低延迟内核</strong>（利用 IBGDA 让 GPU 核函数直接驱动网卡绕过 CPU 控制面）。</li>
+<li><strong>EPLB</strong>（Expert Parallelism Load Balancer，<a href="https://github.com/deepseek-ai/EPLB">github.com/deepseek-ai/EPLB</a>）：专家并行负载均衡器。针对真实生产流量中「热点专家负载随语料分布漂移」的难题，EPLB 通过<strong>冗余专家复制</strong>（Redundant Experts）策略，按历史统计热度将最繁忙的逻辑专家复制为多个物理副本并经由分层/全局装箱算法均衡放置到不同 GPU 上，在不改动模型权重的条件下消除推理尾延迟。</li>
+</ul>
+<hr>
+<h2 id="六工业级源码精读deepseek-v3-与-deepspeed-moe">六、工业级源码精读：DeepSeek-V3 与 DeepSpeed-MoE</h2>
+<h3 id="61-deepseek-v3-推理核心源码走读inferencemodelpy">6.1 DeepSeek-V3 推理核心源码走读（<code>inference/model.py</code>）</h3>
+<p>对应原讲义第 32 页的 <code>DeepSeek-V3/inference/model.py</code> 源码导读，下面提炼其核心三大组件 <strong><code>Gate</code>（分组限制路由器）</strong>、<strong><code>Expert</code>（SwiGLU 专家）</strong> 与 <strong><code>MoE</code>（共享 + 路由聚合与分布式归约）</strong> 的核心执行逻辑，与第 5.2 节超参数一一对应：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 参考：https://github.com/deepseek-ai/DeepSeek-V3/blob/main/inference/model.py</span>
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn <span class="hljs-keyword">as</span> nn
+<span class="hljs-keyword">import</span> torch.nn.functional <span class="hljs-keyword">as</span> F
+<span class="hljs-keyword">import</span> torch.distributed <span class="hljs-keyword">as</span> dist
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Gate</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, args</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.dim = args.dim                              <span class="hljs-comment"># 7168</span>
+        <span class="hljs-variable language_">self</span>.topk = args.n_activated_experts             <span class="hljs-comment"># 8</span>
+        <span class="hljs-variable language_">self</span>.n_groups = args.n_expert_groups             <span class="hljs-comment"># 8</span>
+        <span class="hljs-variable language_">self</span>.topk_groups = args.n_limited_groups         <span class="hljs-comment"># 4</span>
+        <span class="hljs-variable language_">self</span>.score_func = args.score_func                <span class="hljs-comment"># &quot;sigmoid&quot; (V3) 或 &quot;softmax&quot;</span>
+        <span class="hljs-variable language_">self</span>.route_scale = args.route_scale
+        <span class="hljs-variable language_">self</span>.weight = nn.Parameter(torch.empty(args.n_routed_experts, args.dim))
+        <span class="hljs-variable language_">self</span>.bias = nn.Parameter(torch.empty(args.n_routed_experts)) <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.dim == <span class="hljs-number">7168</span> <span class="hljs-keyword">else</span> <span class="hljs-literal">None</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>):
+        scores = F.linear(x, <span class="hljs-variable language_">self</span>.weight)                <span class="hljs-comment"># [T, 256]</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.score_func == <span class="hljs-string">&quot;softmax&quot;</span>:
+            scores = scores.softmax(dim=-<span class="hljs-number">1</span>, dtype=torch.float32)
+        <span class="hljs-keyword">else</span>:
+            scores = scores.sigmoid()
+        original_scores = scores                         <span class="hljs-comment"># 保留无偏置原始分数用于最终加权</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.bias <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+            scores = scores + <span class="hljs-variable language_">self</span>.bias                  <span class="hljs-comment"># 无辅助损失负载均衡偏置仅影响路由决策</span>
+
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.n_groups &gt; <span class="hljs-number">1</span>:
+            scores = scores.view(x.size(<span class="hljs-number">0</span>), <span class="hljs-variable language_">self</span>.n_groups, -<span class="hljs-number">1</span>)          <span class="hljs-comment"># [T, 8, 32]</span>
+            <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.bias <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+                group_scores = scores.amax(dim=-<span class="hljs-number">1</span>)
+            <span class="hljs-keyword">else</span>:
+                group_scores = scores.topk(<span class="hljs-number">2</span>, dim=-<span class="hljs-number">1</span>)[<span class="hljs-number">0</span>].<span class="hljs-built_in">sum</span>(dim=-<span class="hljs-number">1</span>)    <span class="hljs-comment"># 每组取前 2 之和作为组得分</span>
+            indices = group_scores.topk(<span class="hljs-variable language_">self</span>.topk_groups, dim=-<span class="hljs-number">1</span>)[<span class="hljs-number">1</span>]    <span class="hljs-comment"># 选出得分最高的 4 个组</span>
+            mask = scores.new_ones(x.size(<span class="hljs-number">0</span>), <span class="hljs-variable language_">self</span>.n_groups, dtype=<span class="hljs-built_in">bool</span>).scatter_(<span class="hljs-number">1</span>, indices, <span class="hljs-literal">False</span>)
+            scores = scores.masked_fill_(mask.unsqueeze(-<span class="hljs-number">1</span>), <span class="hljs-built_in">float</span>(<span class="hljs-string">&quot;-inf&quot;</span>)).flatten(<span class="hljs-number">1</span>)
+
+        indices = torch.topk(scores, <span class="hljs-variable language_">self</span>.topk, dim=-<span class="hljs-number">1</span>)[<span class="hljs-number">1</span>]              <span class="hljs-comment"># 在限定的 4 组共 128 专家中选 Top-8</span>
+        weights = original_scores.gather(<span class="hljs-number">1</span>, indices)                    <span class="hljs-comment"># 按原始得分提取路由权重</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.score_func == <span class="hljs-string">&quot;sigmoid&quot;</span>:
+            weights /= weights.<span class="hljs-built_in">sum</span>(dim=-<span class="hljs-number">1</span>, keepdim=<span class="hljs-literal">True</span>)                <span class="hljs-comment"># Top-8 内部归一化</span>
+        weights *= <span class="hljs-variable language_">self</span>.route_scale
+        <span class="hljs-keyword">return</span> weights.type_as(x), indices
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Expert</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, dim: <span class="hljs-built_in">int</span>, inter_dim: <span class="hljs-built_in">int</span></span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.w1 = nn.Linear(dim, inter_dim, bias=<span class="hljs-literal">False</span>)  <span class="hljs-comment"># Gate 投影 [7168 -&gt; 2048]</span>
+        <span class="hljs-variable language_">self</span>.w2 = nn.Linear(inter_dim, dim, bias=<span class="hljs-literal">False</span>)  <span class="hljs-comment"># Down 投影 [2048 -&gt; 7168]</span>
+        <span class="hljs-variable language_">self</span>.w3 = nn.Linear(dim, inter_dim, bias=<span class="hljs-literal">False</span>)  <span class="hljs-comment"># Up 投影   [7168 -&gt; 2048]</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>) -&gt; torch.Tensor:
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.w2(F.silu(<span class="hljs-variable language_">self</span>.w1(x)) * <span class="hljs-variable language_">self</span>.w3(x))  <span class="hljs-comment"># SwiGLU: (Swish(xW1) ⊙ xW3)W2</span>
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">MoE</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, args, world_size: <span class="hljs-built_in">int</span>, rank: <span class="hljs-built_in">int</span></span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.dim = args.dim
+        <span class="hljs-variable language_">self</span>.n_routed_experts = args.n_routed_experts
+        <span class="hljs-variable language_">self</span>.n_local_experts = args.n_routed_experts // world_size
+        <span class="hljs-variable language_">self</span>.experts_start_idx = rank * <span class="hljs-variable language_">self</span>.n_local_experts
+        <span class="hljs-variable language_">self</span>.experts_end_idx = <span class="hljs-variable language_">self</span>.experts_start_idx + <span class="hljs-variable language_">self</span>.n_local_experts
+        <span class="hljs-variable language_">self</span>.gate = Gate(args)
+        <span class="hljs-variable language_">self</span>.experts = nn.ModuleList([
+            Expert(args.dim, args.moe_inter_dim)
+            <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.experts_start_idx &lt;= i &lt; <span class="hljs-variable language_">self</span>.experts_end_idx <span class="hljs-keyword">else</span> <span class="hljs-literal">None</span>
+            <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.n_routed_experts)
+        ])
+        <span class="hljs-variable language_">self</span>.shared_experts = Expert(args.dim, args.n_shared_experts * args.moe_inter_dim)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>) -&gt; torch.Tensor:
+        shape = x.size()
+        x = x.view(-<span class="hljs-number">1</span>, <span class="hljs-variable language_">self</span>.dim)
+        weights, indices = <span class="hljs-variable language_">self</span>.gate(x)
+        y = torch.zeros_like(x)
+        counts = torch.bincount(indices.flatten(), minlength=<span class="hljs-variable language_">self</span>.n_routed_experts).tolist()
+        <span class="hljs-comment"># 仅计算落在本卡局部专家区间 [experts_start_idx, experts_end_idx) 内的 Token</span>
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.experts_start_idx, <span class="hljs-variable language_">self</span>.experts_end_idx):
+            <span class="hljs-keyword">if</span> counts[i] == <span class="hljs-number">0</span>:
+                <span class="hljs-keyword">continue</span>
+            expert = <span class="hljs-variable language_">self</span>.experts[i]
+            idx, top = torch.where(indices == i)
+            y[idx] += expert(x[idx]) * weights[idx, top, <span class="hljs-literal">None</span>]
+        z = <span class="hljs-variable language_">self</span>.shared_experts(x)                       <span class="hljs-comment"># 共享专家计算</span>
+        <span class="hljs-keyword">if</span> dist.is_initialized() <span class="hljs-keyword">and</span> dist.get_world_size() &gt; <span class="hljs-number">1</span>:
+            dist.all_reduce(y)                           <span class="hljs-comment"># 参考推理脚本以 AllReduce 汇总各卡部分和</span>
+        <span class="hljs-keyword">return</span> (y + z).view(shape)
+</code></pre>
+<blockquote>
+<p><strong>代码要点解析</strong>：注意 <code>DeepSeek-V3/inference/model.py</code> 为教学与基准参考推理实现，输入 <code>x</code> 在多卡间完整复制，每张卡仅筛选命中本地专家的 Token 算完局部结果 <code>y</code> 后执行 <code>dist.all_reduce(y)</code> 汇总；而在超大规模生产集群（如 64–320 卡 EP）中，会替换为 <strong>DeepEP All-to-All Dispatch/Combine</strong> 与 <strong>Grouped GEMM</strong>，彻底消除逐专家 Python <code>for</code> 循环与全量 <code>all_reduce</code> 通信冗余。</p>
+</blockquote>
+<h3 id="62-deepspeed-moe-源码级逐行拆解原讲义第-3336-页">6.2 DeepSpeed-MoE 源码级逐行拆解（原讲义第 33–36 页）</h3>
+<p><strong>1. 最小接入示例：三行代码把任意线性层升级为 MoE</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 来源：https://www.deepspeed.ai/tutorials/mixture-of-experts/</span>
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> deepspeed
+<span class="hljs-keyword">import</span> deepspeed.utils.groups <span class="hljs-keyword">as</span> groups
+<span class="hljs-keyword">from</span> deepspeed.moe.layer <span class="hljs-keyword">import</span> MoE
+
+WORLD_SIZE = <span class="hljs-number">4</span>        <span class="hljs-comment"># 全局共 4 张 GPU</span>
+EP_WORLD_SIZE = <span class="hljs-number">2</span>     <span class="hljs-comment"># 专家并行度 EP = 2</span>
+EXPERTS = <span class="hljs-number">8</span>           <span class="hljs-comment"># 本层共 8 个专家</span>
+
+fc3 = torch.nn.Linear(<span class="hljs-number">84</span>, <span class="hljs-number">84</span>)
+fc3 = MoE(hidden_size=<span class="hljs-number">84</span>, expert=<span class="hljs-variable language_">self</span>.fc3, num_experts=EXPERTS, ep_size=EP_WORLD_SIZE, k=<span class="hljs-number">1</span>)
+fc4 = torch.nn.Linear(<span class="hljs-number">84</span>, <span class="hljs-number">10</span>)
+</code></pre>
+<p><strong>并行度自动推导</strong>：在 <code>WORLD_SIZE = 4</code>、<code>EP_WORLD_SIZE = 2</code>、<code>EXPERTS = 8</code> 配置下：</p>
+<ul>
+<li><strong>每卡本地专家数</strong>：<code>num_local_experts = EXPERTS / EP_WORLD_SIZE = 8 / 2 = 4</code>（例如 <code>GPU 0</code> 与 <code>GPU 2</code> 持有专家 0–3，<code>GPU 1</code> 与 <code>GPU 3</code> 持有专家 4–7）；</li>
+<li><strong>专家数据并行度</strong>（Expert-DP）：<code>WORLD_SIZE / EP_WORLD_SIZE = 4 / 2 = 2</code>（同一份专家在 2 个不同 EP 组之间各有一份副本，反向传播时只需在对应的专家数据并行组内做梯度同步！）。</li>
+</ul>
+<p><strong>2. <code>class MoE(nn.Module)</code> 完整接口参数详解（<code>deepspeed/moe/layer.py</code>）</strong></p>
+<p>原讲义第 34 页完整展示了 <code>MoE</code> 类的全部 15 个构造参数，下表按职责分类整理其核心机制：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数名</th>
+<th style="text-align:center">默认值</th>
+<th style="text-align:left">作用与工程考量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>hidden_size</code></td>
+<td style="text-align:center">必填</td>
+<td style="text-align:left">模型隐藏维度（同时作为本 MoE 层的输入与输出维度）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>expert</code></td>
+<td style="text-align:center">必填</td>
+<td style="text-align:left">定义单个专家结构的 <code>nn.Module</code> 模板（如 MLP 或 <code>nn.Linear</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>num_experts</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:left">本层逻辑专家总数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>ep_size</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:left">专家并行通信组内的 Rank 数量（EP 并行度）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>k</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:left">Top-$k$ 门控数（DeepSpeed 默认门控原生支持 <code>k=1</code> 或 <code>k=2</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>capacity_factor</code></td>
+<td style="text-align:center"><code>1.0</code></td>
+<td style="text-align:left">训练期专家容量因子：单专家最大接收 Token 数 $C = \lceil \text{CF} \cdot \frac{k \cdot T}{N} \rceil$</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>eval_capacity_factor</code></td>
+<td style="text-align:center"><code>1.0</code></td>
+<td style="text-align:left">评估/推理期专家容量因子（通常调高以避免推理丢弃 Token）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>min_capacity</code></td>
+<td style="text-align:center"><code>4</code></td>
+<td style="text-align:left">无论 <code>capacity_factor</code> 多小，每专家保底分配的最小槽位数</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>use_residual</code></td>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:left">开启 <strong>Residual-MoE</strong>（共享专家 + 路由专家加权求和，见 arXiv:2201.05596）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>noisy_gate_policy</code></td>
+<td style="text-align:center"><code>None</code></td>
+<td style="text-align:left">门控噪声探索策略：<code>'Jitter'</code>（乘性抖动）、<code>'RSample'</code>（重参数化采样）或 <code>'None'</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>drop_tokens</code></td>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:left">超过容量上限 $C$ 时是否丢弃溢出 Token（设为 <code>False</code> 等价于无限容量，不丢 Token 但显存动态波动）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>use_rts</code></td>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:left">是否启用 <strong>Random Token Selection</strong>（随机而非按顺序丢弃溢出 Token，消除序列位置偏差）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>use_tutel</code></td>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:left">是否启用微软 <strong>Tutel</strong> 高性能融合 MoE 核与动态调度优化</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>enable_expert_tensor_parallelism</code></td>
+<td style="text-align:center"><code>False</code></td>
+<td style="text-align:left">是否对专家内部权重进一步开启张量并行（即前文 Expert Slicing）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>top2_2nd_expert_sampling</code></td>
+<td style="text-align:center"><code>True</code></td>
+<td style="text-align:left">在 <code>k=2</code> 时是否按概率随机采样第 2 个专家（来自 GShard，鼓励训练期探索）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>3. <code>MoE.__init__</code> 内部装配与 Residual-MoE 门控系数（原讲义第 35 页）</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 来源：https://github.com/microsoft/DeepSpeed/blob/master/deepspeed/moe/layer.py</span>
+experts = Experts(expert, <span class="hljs-variable language_">self</span>.num_local_experts, <span class="hljs-variable language_">self</span>.expert_group_name)
+<span class="hljs-variable language_">self</span>.deepspeed_moe = MOELayer(
+    TopKGate(hidden_size, num_experts, k, capacity_factor, eval_capacity_factor,
+             min_capacity, noisy_gate_policy, drop_tokens, use_rts, <span class="hljs-literal">None</span>,
+             top2_2nd_expert_sampling),
+    experts,
+    <span class="hljs-variable language_">self</span>.expert_group_name,
+    <span class="hljs-variable language_">self</span>.ep_size,
+    <span class="hljs-variable language_">self</span>.num_local_experts,
+    use_tutel=use_tutel
+)
+<span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.use_residual:
+    <span class="hljs-variable language_">self</span>.mlp = expert
+    <span class="hljs-comment"># coefficient 用于学习共享 MLP 与路由 MoE 输出之间的逐 Token 动态加权和</span>
+    <span class="hljs-variable language_">self</span>.coefficient = nn.Linear(hidden_size, <span class="hljs-number">2</span>)
+</code></pre>
+<blockquote>
+<p><strong>设计细节</strong>：当开启 <code>use_residual=True</code> 时，DeepSpeed-MoE 并非简单地将共享 MLP 与路由 MoE 直接相加，而是增加了一个轻量线性头 <code>self.coefficient = nn.Linear(hidden_size, 2)</code>，经 Softmax 生成两个动态系数 $(\beta_1, \beta_2)$，输出 $\beta_1 \cdot \text{MLP}_{\text{shared}}(h) + \beta_2 \cdot \text{MoE}_{\text{routed}}(h)$，允许每个 Token 自适应平衡「通用知识」与「专有知识」的比重。</p>
+</blockquote>
+<p><strong>4. <code>class Experts(nn.Module)</code> 与分布式梯度同步标记（原讲义第 36 页）</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 来源：https://github.com/microsoft/DeepSpeed/blob/master/deepspeed/moe/experts.py</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Experts</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, expert: nn.Module, num_local_experts: <span class="hljs-built_in">int</span> = <span class="hljs-number">1</span>,
+                 expert_group_name: <span class="hljs-type">Optional</span>[<span class="hljs-built_in">str</span>] = <span class="hljs-literal">None</span></span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-built_in">super</span>(Experts, <span class="hljs-variable language_">self</span>).__init__()
+
+        <span class="hljs-variable language_">self</span>.deepspeed_experts = nn.ModuleList(
+            [copy.deepcopy(expert) <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_local_experts)]
+        )
+        <span class="hljs-variable language_">self</span>.num_local_experts = num_local_experts
+
+        <span class="hljs-comment"># <span class="hljs-doctag">TODO:</span> revisit allreduce for moe.gate...</span>
+        <span class="hljs-keyword">for</span> expert <span class="hljs-keyword">in</span> <span class="hljs-variable language_">self</span>.deepspeed_experts:
+            <span class="hljs-comment"># <span class="hljs-doctag">TODO:</span> Create param groups to handle expert + data case (e.g. param.group = moe_group)</span>
+            <span class="hljs-keyword">for</span> param <span class="hljs-keyword">in</span> expert.parameters():
+                param.allreduce = <span class="hljs-literal">False</span>
+                param.group_name = expert_group_name
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; torch.Tensor:
+        chunks = inputs.chunk(<span class="hljs-variable language_">self</span>.num_local_experts, dim=<span class="hljs-number">1</span>)
+        expert_outputs: <span class="hljs-type">List</span>[torch.Tensor] = []
+
+        <span class="hljs-keyword">for</span> chunk, expert <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(chunks, <span class="hljs-variable language_">self</span>.deepspeed_experts):
+            out = expert(chunk)
+            <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(out, <span class="hljs-built_in">tuple</span>):
+                out = out[<span class="hljs-number">0</span>]  <span class="hljs-comment"># Ignore the bias term for now</span>
+            expert_outputs += [out]
+
+        <span class="hljs-keyword">return</span> torch.cat(expert_outputs, dim=<span class="hljs-number">1</span>)
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">源码核心机关 · 为什么必须设置 <code>param.allreduce = False</code>？</div>
+<p>在 <code>Experts.__init__</code> 中，这两行代码是整个分布式 MoE 训练正确性的命门：</p>
+<ol>
+<li><strong>为什么不能走全局 DDP AllReduce？</strong> 在全局数据并行组内，不同 EP Rank 上存放的是<strong>完全不同的专家</strong>（如 <code>GPU 0</code> 存 Expert 0，<code>GPU 1</code> 存 Expert 1）。如果反向传播时按默认 DDP 对所有 GPU 执行全局 AllReduce，就会把 Expert 0 的梯度与 Expert 1 的梯度混在一起求平均，彻底破坏参数语义！</li>
+<li><strong>正确的梯度同步域</strong>：设置 <code>param.allreduce = False</code> 阻止引擎将其纳入全局非专家 AllReduce，同时打上 <code>param.group_name = expert_group_name</code> 标签，指示 DeepSpeed 优化器仅在持有<strong>相同逻辑专家副本</strong>的「专家数据并行组」（大小为 <code>WORLD_SIZE / ep_size</code>）内同步该组梯度。</li>
+<li><strong>前向循环的性能瓶颈与演进</strong>：<code>forward</code> 中先将经过 All-to-All Dispatch 排好序的输入张量沿第 1 维（本地专家维）<code>chunk</code> 切分，再通过 Python <code>for</code> 循环串行调用每个本地专家并 <code>torch.cat</code> 拼回。当每卡持有大量细粒度专家（如 DeepSeek-V3 每卡 8–32 个专家）时，该串行循环会导致 GPU SM 利用率暴跌并引发高频核启动——生产系统（如 Megatron-Core、Tutel、DeepGEMM）因此使用 <strong>Grouped GEMM</strong> 单核并行批量执行所有本地专家的矩阵乘。</li>
+</ol>
+</div>
+<hr>
+<h2 id="七全讲总结延伸阅读与工程自检">七、全讲总结、延伸阅读与工程自检</h2>
+<div class="takeaway">
+<div class="box-label">MoE 模型与系统核心知识地图</div>
+<ol>
+<li><strong>MoE 架构范式</strong>：用多个专家 FFN + 路由门控替代单一稠密 FFN；从 Switch Transformer（Top-1）演进至 <strong>共享专家 + 路由专家</strong>（DeepSpeed-MoE / DeepSeekMoE）、<strong>细粒度专家切分</strong> 与 <strong>底层稠密 + 高层 MoE 混合堆叠</strong>（DeepSeek-V3 前 3 层稠密、后 58 层 MoE）。</li>
+<li><strong>分布式训练支柱</strong>：以 <strong>专家并行</strong>（GShard：切分专家、复制非专家）突破单卡显存墙，借由 <strong>Dispatch + Combine 双向 All-to-All</strong> 完成跨卡计算并维护本地 KV Cache；通过 <strong>专家级 + 设备级负载均衡损失</strong>（及 V3 动态偏置）防止路由坍塌与设备长尾。</li>
+<li><strong>高性能推理与源码工程</strong>：围绕「缩减关键路径、最大化集群聚合 HBM 带宽」，将 <strong>EP × ES × TP × DP 多维并行</strong>、<strong>融合门控核 + 稠密映射表</strong>（&gt;6× 降延迟）、<strong>层级 All-to-All</strong> 与 <strong>DeepEP / EPLB</strong> 组合落地，同时在分布式引擎中严格隔离专家参数的梯度同步域（<code>param.allreduce = False</code>）。</li>
+</ol>
+</div>
+<h3 id="延伸阅读与下节衔接">延伸阅读与下节衔接</h3>
+<ul>
+<li><strong>下节预习阅读</strong>（原讲义第 38 页）：Samyam Rajbhandari, Jeff Rasley, Olatunji Ruwase, Yuxiong He. <em>ZeRO: Memory Optimizations Toward Training Trillion Parameter Models</em>, SC 2020 —— 对应下一讲 <a href="../lec15-zero/">Lecture 15 · 分布式训练显存优化（DeepSpeed ZeRO）</a>。</li>
+<li><strong>核心参考文献</strong>（原讲义第 40 页及讲内引用）：
+<ul>
+<li>Lepikhin et al. (ICLR 2021). <em>GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding</em>.</li>
+<li>Fedus et al. (JMLR 2022). <em>Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity</em>.</li>
+<li>Zoph et al. (2022). <em>ST-MoE: Designing Stable and Transferable Sparse Expert Models</em>.</li>
+<li>Rajbhandari et al. (ICML 2022). <em>DeepSpeed-MoE: Advancing Mixture-of-Experts Inference and Training to Power Next-Generation AI Scale</em>.</li>
+<li>Dai, D. et al. (2024). <em>DeepSeekMoE: Towards Ultimate Expert Specialization in Mixture-of-Experts Language Models</em>.</li>
+</ul>
+</li>
+</ul>
+<h3 id="课后工程自检quiz">课后工程自检（Quiz）</h3>
+<details class="details-box"><summary>自检 1：假设某 MoE 模型每层有 16 个专家，训练集群共 32 张 GPU，配置为 <code>EP = 8</code>、<code>TP = 1</code>。请问：（1）每张 GPU 存放几个本地专家？（2）非专家参数（如 Attention）的梯度在多少张 GPU 间 AllReduce？（3）每个专家参数的梯度在多少张 GPU 间 AllReduce？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><strong>每卡本地专家数</strong>：$16 / \text{EP} = 16 / 8 = \mathbf{2}$ 个本地专家。</li>
+<li><strong>非专家参数梯度同步域</strong>：由于 <code>TP = 1</code>，非专家参数在全部 32 张 GPU 上完整复制，其梯度必须在<strong>全部 32 张 GPU</strong>（全局数据并行组）之间执行 AllReduce。</li>
+<li><strong>专家参数梯度同步域</strong>：整个集群被划分为 $32 / \text{EP} = 32 / 8 = \mathbf{4}$ 个等价的专家并行组（每组 8 卡完整覆盖 16 个专家）。因此同一逻辑专家在集群中共存在 4 份副本，其梯度仅需在对应的 <strong>4 张 GPU</strong>（Expert Data Parallel Group）内执行 AllReduce——这正是 DeepSpeed 中必须将专家参数标记 <code>param.allreduce = False</code> 并分配 <code>expert_group_name</code> 的直接原因。</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自检 2：在 DeepSeek-V3 中，如果取消分组限制路由（即将 <code>num_limited_groups</code> 从 4 放宽为 8），对单 Token 激活 FLOPs 和最坏情况跨节点通信有何影响？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ul>
+<li><strong>单 Token 激活 FLOPs 不变</strong>：由于最终依然是精确挑选 <code>n_activated_experts = 8</code> 个路由专家（外加 1 个共享专家），每个 Token 经过的 SwiGLU 矩阵乘法浮点计算量完全不变。</li>
+<li><strong>最坏跨节点通信扇出翻倍</strong>：当 8 个专家组分布在 8 个物理节点上时，<code>num_limited_groups = 4</code> 硬性保证每个 Token 至多发往 4 个节点；取消限制后，单个 Token 的 Top-8 可能分散落入全部 8 个节点，导致跨节点 RDMA 通信扇出上限扩大 <strong>2×</strong>，不仅拉高总跨机通信量，还大幅增加 All-to-All 等待最慢节点的长尾延迟。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自检 3：为什么在 MoE 推理中，即使单步只激活不到 10% 的参数（如 DeepSeek-V3 的 37B / 671B），单张 80GB H100 依然无法直接部署未量化的完整模型？这在系统上催生了哪些典型方案？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><strong>静态容量墙由总参数量决定</strong>：由于路由决策是<strong>动态且逐 Token 变化</strong>的，在同一批次或同一句生成的相邻步骤中，几乎所有 256 个专家都会被不同 Token 轮番命中，因此默认高性能部署必须将全部 671B 参数常驻显存（BF16 需约 $1.34\text{ TB}$，FP8 仍需约 $671\text{ GB}$），远超单卡 80GB HBM 容量。</li>
+<li><strong>三大主流系统解法</strong>：
+<ul>
+<li><strong>大规模多机专家并行（EP）</strong>：如 8 节点 64 卡或更大规模集群切分专家，配合 <strong>DeepEP</strong> 低延迟 RDMA 通信与 <strong>EPLB</strong> 热点专家复制（本讲核心）。</li>
+<li><strong>低比特权重量化</strong>：将专家权重压至 FP8 / INT4（<a href="../lec16-quantization1/">Lecture 16</a>–<a href="../lec17-quantization2/">Lecture 17</a>），同步缓解显存容量与 Decode 带宽压力。</li>
+<li><strong>CPU/GPU 异构卸载</strong>：将高频共享专家与注意力留在 GPU，将低频冷专家卸载至大容量主机 DRAM 并用 CPU AMX/AVX 指令异构计算（详见 <a href="../lec28-mooncake-ktransformers/">Lecture 28 · Mooncake 与 KTransformers</a>）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自检 4：在 Switch Transformer 负载均衡损失 $L_{\text{ExpBal}} = \alpha_1 M \sum_{i=1}^M f_i P_i$ 中，如果某工程师误把 $f_i$ 替换为可微的 $P_i$（即直接最小化 $\alpha_1 M \sum_i P_i^2$），会带来什么潜在问题？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<p>最小化 $\sum_i P_i^2$ 只能迫使<strong>软概率均值</strong> $P_i$ 趋近 $1/M$，却无法感知离散 <code>Top-k</code> 路由后的<strong>真实硬分配负载</strong> $f_i$。一个典型的退化反例是：假设对所有 Token，专家 1 的路由概率总是 $0.26$，而专家 2、3、4 总是 $0.25, 0.25, 0.24$——此时软概率极其接近均匀分布（$P_i \approx 0.25$，$\sum P_i^2 \approx 0.2502$ 几乎达到最小值！），但在 Top-1 硬路由下，<strong>100% 的 Token 全部涌入了专家 1</strong>（$f_1 = 1, f_2=f_3=f_4=0$），彻底发生路由坍塌。</p>
+<p>引入真实的离散统计量 $f_i$ 作为梯度系数 $\nabla_W L = \alpha_1 M \sum_i f_i \nabla_W P_i$，能确保只要实际硬分配发生倾斜（$f_1 = 1$），即便 $P_1$ 只比其他专家高出 $0.01$，也会遭到 $M$ 倍放大的定向惩罚，从而把真实 Token 负载拉回均衡点。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec13-model-parallel/"><span class="pager-dir">← 上一节 (L13)</span><span class="pager-title">L13 · 模型与流水线并行</span></a>
+        <a class="pager-card next" href="../lec15-zero/"><span class="pager-dir">下一节 (L15) →</span><span class="pager-title">L15 · ZeRO 显存优化</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一为什么需要稀疏架构稠密扩展的算力墙">一、为什么需要稀疏架构：稠密扩展的算力墙</a></li><li class="toc-h3"><a href="#11-稠密大模型的训练代价基线">1.1 稠密大模型的训练代价基线</a></li><li class="toc-h3"><a href="#12-条件计算与-moe-的核心系统收益">1.2 条件计算与 MoE 的核心系统收益</a></li><li class="toc-h2"><a href="#二transformer-moe-架构与路由数学原理">二、Transformer MoE 架构与路由数学原理</a></li><li class="toc-h3"><a href="#21-switch-transformer-与-top-k-门控路由">2.1 Switch Transformer 与 Top-k 门控路由</a></li><li class="toc-h3"><a href="#22-跨层动态路由与几何边界解释">2.2 跨层动态路由与几何边界解释</a></li><li class="toc-h3"><a href="#23-共享专家与路由专家shared-vs-routed-experts">2.3 共享专家与路由专家（Shared vs. Routed Experts）</a></li><li class="toc-h3"><a href="#24-参数量账本剖析为什么-mixtral-87b-是-47b-而非-56b">2.4 参数量账本剖析：为什么 Mixtral 8×7B 是 47B 而非 56B？</a></li><li class="toc-h3"><a href="#25-moe-的泛化行为与专家特化机制st-moe-实证">2.5 MoE 的泛化行为与专家特化机制（ST-MoE 实证）</a></li><li class="toc-h2"><a href="#三moe-分布式训练专家并行通信路径与负载均衡">三、MoE 分布式训练：专家并行、通信路径与负载均衡</a></li><li class="toc-h3"><a href="#31-专家并行gshard与四步前向流水">3.1 专家并行（GShard）与四步前向流水</a></li><li class="toc-h3"><a href="#32-token-计算路径kv-cache-局部性与层间交错">3.2 Token 计算路径、KV Cache 局部性与层间交错</a></li><li class="toc-h3"><a href="#33-静态显存墙测算为什么-moe-必须结合-ep-与-zero">3.3 静态显存墙测算：为什么 MoE 必须结合 EP 与 ZeRO？</a></li><li class="toc-h3"><a href="#34-负载均衡损失防止路由坍塌的数学机制">3.4 负载均衡损失：防止路由坍塌的数学机制</a></li><li class="toc-h2"><a href="#四moe-高性能推理与-deepspeed-moe-全栈优化">四、MoE 高性能推理与 DeepSpeed-MoE 全栈优化</a></li><li class="toc-h3"><a href="#41-moe-推理的性能瓶颈与系统设计目标">4.1 MoE 推理的性能瓶颈与系统设计目标</a></li><li class="toc-h3"><a href="#42-专家并行与张量并行的四维协同拓扑">4.2 专家并行与张量并行的四维协同拓扑</a></li><li class="toc-h3"><a href="#43-moe-专用核融合与层级-all-to-all-通信">4.3 MoE 专用核融合与层级 All-to-All 通信</a></li><li class="toc-h3"><a href="#44-训练与推理端到端实测基准deepspeed-moe">4.4 训练与推理端到端实测基准（DeepSpeed-MoE）</a></li><li class="toc-h2"><a href="#五deepseekmoe-与-deepseek-v3670b架构深析">五、DeepSeekMoE 与 DeepSeek-V3（670B）架构深析</a></li><li class="toc-h3"><a href="#51-deepseekmoe-两大核心创新dai-et-al-2024">5.1 DeepSeekMoE 两大核心创新（Dai et al., 2024）</a></li><li class="toc-h3"><a href="#52-deepseek-v3670b完整架构规格与参数核算">5.2 DeepSeek-V3（670B）完整架构规格与参数核算</a></li><li class="toc-h3"><a href="#53-deepseekmoe-双层负载均衡与系统加速生态">5.3 DeepSeekMoE 双层负载均衡与系统加速生态</a></li><li class="toc-h2"><a href="#六工业级源码精读deepseek-v3-与-deepspeed-moe">六、工业级源码精读：DeepSeek-V3 与 DeepSpeed-MoE</a></li><li class="toc-h3"><a href="#61-deepseek-v3-推理核心源码走读inferencemodelpy">6.1 DeepSeek-V3 推理核心源码走读（inference/model.py）</a></li><li class="toc-h3"><a href="#62-deepspeed-moe-源码级逐行拆解原讲义第-3336-页">6.2 DeepSpeed-MoE 源码级逐行拆解（原讲义第 33–36 页）</a></li><li class="toc-h2"><a href="#七全讲总结延伸阅读与工程自检">七、全讲总结、延伸阅读与工程自检</a></li><li class="toc-h3"><a href="#延伸阅读与下节衔接">延伸阅读与下节衔接</a></li><li class="toc-h3"><a href="#课后工程自检quiz">课后工程自检（Quiz）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

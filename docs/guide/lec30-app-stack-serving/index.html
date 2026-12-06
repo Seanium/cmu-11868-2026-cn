@@ -1,0 +1,1031 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 30：LLM 应用栈与生产级模型服务（Triton / LightLLM） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="TokenAttention、异步流式服务栈、路由网关与端到端系统工程" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec30-app-stack-serving/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/" class="active"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L30 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 30：LLM 应用栈与生产级模型服务（Triton / LightLLM）</h1>
+        <p class="chapter-subtitle">TokenAttention、异步流式服务栈、路由网关与端到端系统工程</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec30-app-stack-serving/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · LLM 应用栈三层全景</div>
+    <p>解构 a16z LLM App Stack 的数据预处理与向量检索、提示词编排与记忆管理、推理托管与 LLMOps 闭环，以及 AutoGPT 自主智能体执行循环。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · 生产级云端推理服务栈</div>
+    <p>对比 NVIDIA Triton + LightSeq/FasterTransformer/TensorRT-LLM、Hugging Face TGI 与 OpenLLM 的系统分层、动态批处理 Roofline 模型与部署实战。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · 端侧编译与本地部署（MLC LLM）</div>
+    <p>剖析基于 TVM 的三阶段编译流如何经权重量化、算子融合与静态内存规划生成原生端侧运行时，并量化 4-bit 量化对消费级硬件的带宽收益。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · LightLLM 极致吞吐架构</div>
+    <p>深入三进程异步流水线、Token 级零内碎片 Token Attention 与基于未来峰值占用定理的 Efficient Router 调度算法，复现 A800 吞吐消融实验。</p>
+  </div>
+</div>
+<p>本讲（CMU 11-868 Lecture 30，主讲：Lei Li）串联大模型从<strong>上层应用系统栈</strong>到<strong>底层推理服务引擎</strong>的完整工程版图：前半部分以 a16z 经典参考架构为骨架，拆解 RAG 检索、提示词编排、语义缓存、输出校验、LLMOps 数据飞轮与自主智能体（AutoGPT）的协同关系；后半部分横向剖析五大代表性推理服务框架——<strong>NVIDIA Triton + LightSeq / TensorRT-LLM / FasterTransformer</strong>、<strong>Text Generation Inference (TGI)</strong>、<strong>OpenLLM</strong>、<strong>MLC LLM</strong> 与 <strong>LightLLM</strong>——涵盖架构原理、数学建模、端到端部署代码与实测吞吐对比。关于课程其他章节深入剖析的推理引擎，可联动参阅 <a href="../lec08-transformer-acc/">Lecture 08 · LightSeq / LightSeq2</a>、<a href="../lec15-zero/">Lecture 15 · DeepSpeed ZeRO</a>、<a href="../lec20-pagedattention/">Lecture 20 · PagedAttention 与 vLLM</a>、<a href="../lec21-sglang-serving/">Lecture 21 · SGLang 推理系统</a>、<a href="../lec24-disaggregated-pd/">Lecture 24 · PD 分离推理架构</a>、<a href="../lec26-lmcache/">Lecture 26 · LMCache</a> 与 <a href="../lec29-distserve-hao-zhang/">Lecture 29 · DistServe</a>。</p>
+<hr>
+<h2 id="一llm-应用架构栈llm-app-stack">一、LLM 应用架构栈（LLM App Stack）</h2>
+<p>生产级大模型应用远不止「调用一次前向推理」。围绕基础模型，现代 LLM 应用演化出由<strong>四类数据流</strong>贯通的完整系统栈（源自 a16z <em>Emerging Architectures for LLM Applications</em>，Slide 3）：</p>
+<ul>
+<li><strong>上下文数据流（虚线箭头）</strong>：由开发者离线或准实时注入的私有知识库与业务上下文，用于限定模型输出边界。</li>
+<li><strong>提示词与少样本流（深灰实线）</strong>：系统指令（System Prompt）、模板与 Few-Shot 示例。</li>
+<li><strong>用户查询流（蓝色实线）</strong>：线上终端用户提交的实时 Query。</li>
+<li><strong>响应输出流（红色实线）</strong>：经缓存、校验与编排后返回给用户的最终输出。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-03.jpg" alt="讲义 Slide 3：a16z LLM App Stack 全景架构——展示数据管线、向量库、编排层、缓存/校验/LLMOps 中间件与底层模型托管之间的四类数据流" loading="lazy" /><figcaption>讲义 Slide 3：a16z LLM App Stack 全景架构——展示数据管线、向量库、编排层、缓存/校验/LLMOps 中间件与底层模型托管之间的四类数据流</figcaption></figure>
+<p>按请求生命周期与离线/在线边界，整个应用栈可清晰划分为三个核心层级（Slide 4）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">应用栈层级</th>
+<th style="text-align:left">运行阶段</th>
+<th style="text-align:left">核心组件与代表系统</th>
+<th style="text-align:left">解决的系统问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. Data Preprocessing / Embedding</strong></td>
+<td style="text-align:left">离线构建 + 在线检索</td>
+<td style="text-align:left">Data Pipelines（Databricks、Airflow、Unstructured）、Embedding Models（OpenAI、Cohere、Hugging Face、自定义 BERT）、Vector DB（Pinecone、Chroma、Faiss、Weaviate、pgvector）</td>
+<td style="text-align:left">将非结构化私有语料转化为可高速检索的稠密向量索引</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. Prompt Construction / Retrieval</strong></td>
+<td style="text-align:left">在线控制面</td>
+<td style="text-align:left">Playground（OpenAI、nat.dev、Humanloop）、Orchestration（LlamaIndex、LangChain、Python/DIY、ChatGPT）、APIs/Plugins（Serp、Wolfram、Zapier）</td>
+<td style="text-align:left">检索上下文、管理多轮对话记忆、编排多步链式调用与外部工具接口</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. Prompt Execution / Inference</strong></td>
+<td style="text-align:left">在线数据面 + 闭环迭代</td>
+<td style="text-align:left">LLM APIs &amp; Hosting（OpenAI、Anthropic、Hugging Face、Replicate；AWS/GCP/Azure/Coreweave；Databricks/Anyscale/Mosaic/Modal/Runpod）、LLM Cache（Redis、SQLite、GPTCache）、Validation（Guardrails、Rebuff、Guidance、LMQL）、Logging/LLMOps（W&amp;B、MLflow、PromptLayer、Helicone）、App Hosting（Vercel、Steamship、Streamlit、Anyscale、Modal）</td>
+<td style="text-align:left">以可控延迟、成本与安全边界执行推理，并沉淀生产日志驱动数据飞轮</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="1-数据预处理与向量嵌入层data-preprocessing-embedding">1. 数据预处理与向量嵌入层（Data Preprocessing / Embedding）</h3>
+<h4>数据管线（Data Pipelines · Slide 6）</h4>
+<p>私有知识通常散落在 PDF、HTML、数据库表、点击流与日志中。<strong>Data Pipelines</strong> 负责文档加载（Loaders）、格式解析（Parsers）与清洗切块（Preprocessing），典型工具包括 <strong>Databricks</strong>、<strong>Apache Airflow</strong> 与 <strong>Unstructured</strong>。以讲义 Slide 6 中的 Databricks Delta Live Tables 管线为例：订单数据（Order data）与点击流数据（Clickstream data）分别经由 Delta Live Tables 流水线完成清洗与会话化（Sessionized data），随后执行表连接（Join）与特征提取（Extract features），最终分流至持久化特征存储（Persist features）与模型训练/嵌入更新（Train model）。</p>
+<h4>嵌入模型（Embedding Models · Slide 7）</h4>
+<p>文本切块后需经嵌入模型映射为 $d$ 维稠密向量 $v \in \mathbb{R}^d$。不同技术路线在精度、成本与可控性上各有取舍：</p>
+<ul>
+<li><strong>OpenAI Embeddings</strong>：综合检索效果优秀且单价极低（Effective but cheap），适合快速落地通用语义检索。</li>
+<li><strong>Cohere Embeddings</strong>：深耕检索与多语言语义嵌入任务（Focus more on embeddings），在跨语种与重排场景表现突出。</li>
+<li><strong>Hugging Face 开源模型</strong>：支持本地私有化部署（如 BGE、E5、Sentence-Transformers 系列），零数据出境风险且可控边际成本。</li>
+<li><strong>自定义微调嵌入模型（Custom Embedding）</strong>：例如基于 <strong>BERT</strong> 在垂直领域（医疗、法律、代码库）的查询-文档正负样本对上执行对比学习微调，显著提升专业术语召回率。</li>
+</ul>
+<h4>向量数据库（Vector Databases · Slides 8–9）</h4>
+<p>向量数据库针对高维稠密嵌入的存储结构与近邻检索模式做了专门优化。其端到端工作流分为<strong>离线入库</strong>（<code>Content</code> → <code>Embedding Model</code> → <code>Vector Embedding [1.25, 0.76, ..., 0.34]</code> → <code>Indexing</code> → <code>Vector Database</code>）与<strong>在线查询</strong>（<code>Application Query</code> → <code>Embedding Model</code> → <code>Querying</code> → <code>Post-Processing</code> → <code>Query Result</code>）。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-08.jpg" alt="讲义 Slide 8：向量数据库工作流——左侧展示内容与查询经同一嵌入模型映射到向量空间执行近邻召回，右侧展示向量索引、存储、查询与后处理内部管线" loading="lazy" /><figcaption>讲义 Slide 8：向量数据库工作流——左侧展示内容与查询经同一嵌入模型映射到向量空间执行近邻召回，右侧展示向量索引、存储、查询与后处理内部管线</figcaption></figure>
+<p>讲义列举了四类主流向量检索系统（Slide 9，Slide 3 另提及 PostgreSQL 扩展 <strong>pgvector</strong>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">系统名称</th>
+<th style="text-align:left">定位与部署形态</th>
+<th style="text-align:left">核心特点与适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Pinecone</strong></td>
+<td style="text-align:left">全托管云原生服务（Fully cloud-hosted）</td>
+<td style="text-align:left">零运维弹性扩缩容，适合中小团队快速构建生产级 RAG</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Chroma</strong></td>
+<td style="text-align:left">轻量本地向量管理（Local vector management）</td>
+<td style="text-align:left">嵌入式开发体验极简，适合原型验证与单机/边缘检索</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Faiss</strong></td>
+<td style="text-align:left">Meta 开源向量检索算法库（Library by Meta）</td>
+<td style="text-align:left">C++/CUDA 底层极致优化（IVF、PQ、HNSW），适合自研高吞吐检索内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Weaviate</strong></td>
+<td style="text-align:left">开源云原生向量数据库（Open-source）</td>
+<td style="text-align:left">支持混合检索（BM25 + 向量）、GraphQL 接口与模块化向量化插件</td>
+</tr>
+</tbody>
+</table></div>
+<div class="formula-card">
+<div class="box-label">数学补充 · 稠密向量检索度量、显存账本与 ANN 复杂度</div>
+<p>设知识库包含 $N$ 条文档切片，每条经嵌入模型映射为 $d$ 维向量 $v_i \in \mathbb{R}^d$，用户查询映射为 $q \in \mathbb{R}^d$。向量库最常用的三种相似度/距离度量为：</p>
+<p>\[\text{Cosine}(q, v_i) = \frac{q^\top v_i}{\|q\|_2 \|v_i\|_2}, \qquad \text{IP}(q, v_i) = q^\top v_i, \qquad d_{L_2}^2(q, v_i) = \|q - v_i\|_2^2 = \|q\|_2^2 + \|v_i\|_2^2 - 2 q^\top v_i\]</p>
+<p>当所有向量预先执行 $L_2$ 归一化（$\|q\|_2 = \|v_i\|_2 = 1$）时，三者排序严格等价：$\arg\max_i \text{Cosine}(q, v_i) = \arg\max_i (q^\top v_i) = \arg\min_i \|q - v_i\|_2^2$。</p>
+<ul>
+<li><strong>暴力精确检索（Flat Index）</strong>：单次 Top-$k$ 查询需执行 $N$ 次内积，算力复杂度为 $O(N \cdot d)$；原始 FP32 向量集常驻内存需 $4 N d$ 字节（例如 $N = 10^7, d = 1536$ 时仅原始向量即占 $61.44\text{ GB}$）。</li>
+<li><strong>近似最近邻索引（ANN）</strong>：
+<ul>
+<li><strong>IVF-PQ（倒排文件 + 乘积量化）</strong>：将空间划分为 $n_{\text{list}}$ 个聚类中心，查询仅扫描最近的 $n_{\text{probe}}$ 个簇，计算量降至 $O\big(\frac{n_{\text{probe}}}{n_{\text{list}}} N d\big)$；同时将 $d$ 维向量拆为 $m$ 段各以 $8\text{ bit}$ 码本编码，内存压缩至约 $N \cdot m$ 字节（压缩率可达 $16\times$–$64\times$）。</li>
+<li><strong>HNSW（分层可导航小世界图）</strong>：基于多层跳表式近邻图执行贪心路由，查询复杂度降至 $O(d \cdot \log N)$，在高召回率（$>95\%$）下保持毫秒级尾延迟。</li>
+</ul>
+</li>
+</ul>
+</div>
+<h3 id="2-提示词构建与编排层prompt-construction-retrieval-slides-1012">2. 提示词构建与编排层（Prompt Construction / Retrieval · Slides 10–12）</h3>
+<p>单次 Prompt 难以完成复杂业务逻辑。<strong>编排层</strong>（Orchestration / Prompt Optimization &amp; Engineering）位于整个应用栈的交通枢纽位置（Slide 10–11），向上承接应用入口与 Playground 迭代产物，向下协调嵌入模型、向量库、外部 API/插件与推理网关。其五大核心职责如下（Slide 11）：</p>
+<ol>
+<li><strong>抽象提示词链式调用细节</strong>（Abstract away prompt chaining）：将多步拆解、条件分支与循环调用封装为可复用流水线；</li>
+<li><strong>对接外部 API 与工具插件</strong>（Interface with external APIs）：打通搜索引擎（Serp）、计算引擎（Wolfram）、自动化工作流（Zapier）与企业内部数据库；</li>
+<li><strong>从向量数据库检索上下文</strong>（Retrieve contextual data from vector databases）：完成 Query 改写、Top-$k$ 召回与上下文拼接；</li>
+<li><strong>维护跨轮次调用记忆</strong>（Maintain memory across multiple LLM calls）：管理滑动窗口、摘要压缩或持久化会话状态；</li>
+<li><strong>生成最终提交给 LLM 的提示词序列</strong>（Output a prompt or a series of prompts to submit to an LLM），并统筹资源管理与监控。</li>
+</ol>
+<p>代表框架呈现清晰的「专用 vs. 通用」分工（Slide 12）：</p>
+<ul>
+<li><strong>LlamaIndex</strong>：专为<strong>搜索与检索增强型应用</strong>（Search &amp; Retrieval / RAG）设计，围绕文档索引结构（向量索引、树索引、关键词表索引）与查询引擎提供精细抽象。</li>
+<li><strong>LangChain</strong>：面向广泛 LLM 应用场景的<strong>通用编排框架</strong>，提供链（Chains）、记忆（Memory）、代理（Agents）与丰富外部工具集成生态。</li>
+</ul>
+<h3 id="3-提示词执行中间件与托管层prompt-execution-inference-slides-1317">3. 提示词执行、中间件与托管层（Prompt Execution / Inference · Slides 13–17）</h3>
+<h4>模型接口与基础设施托管（LLM APIs &amp; Hosting · Slides 14–15）</h4>
+<p>在推理执行层，团队首先需要在「调用托管 API」与「自建/半托管开源模型」之间权衡：</p>
+<ul>
+<li><strong>LLM APIs（Slide 14）</strong>：
+<ul>
+<li><strong>闭源商业 API（Proprietary APIs）</strong>：如 <strong>OpenAI</strong>、<strong>Anthropic</strong>，前沿模型能力最强、零 GPU 运维门槛，但受限于数据合规、单价与配额；讲义特别提示 <strong>ChatGPT</strong> 面向生产系统时可能面临<strong>不可靠的延迟抖动</strong>（Unreliable latency for production）。</li>
+<li><strong>开源模型托管 API（Open APIs）</strong>：如 <strong>Hugging Face Inference API</strong>、<strong>Replicate</strong>，按调用计费使用开源权重。</li>
+</ul>
+</li>
+<li><strong>LLM Hosting（Slide 15）</strong>：
+<ul>
+<li><strong>通用云厂商（General Cloud）</strong>：<strong>AWS</strong>、<strong>GCP</strong>、<strong>Azure</strong>（Slide 3 另含专业 GPU 云 <strong>CoreWeave</strong>），提供底层虚拟机/GPU 节点，灵活性最高但推理运维栈需自建。</li>
+<li><strong>观点化/垂直 AI 云（Opinionated Cloud）</strong>：<strong>Databricks</strong>、<strong>Anyscale</strong>、<strong>MosaicML</strong>（Slide 3 另含 <strong>Modal</strong>、<strong>Runpod</strong>），围绕大模型微调与推理提供开箱即用的弹性集群与编排能力。</li>
+</ul>
+</li>
+</ul>
+<h4>三大关键运行时中间件：缓存、校验与日志（Slides 15–16）</h4>
+<p>在编排层与底层推理集群之间，生产系统通常串联三类横切中间件：</p>
+<ol>
+<li><strong>LLM Cache（应用层缓存 · Slide 15）</strong>：代表工具包括 <strong>Redis</strong>、<strong>SQLite</strong> 与 <strong>GPTCache</strong>。对完全相同的 Prompt 可直接哈希命中返回；更进一步的 <strong>GPTCache</strong> 引入<strong>语义缓存</strong>——计算新查询的嵌入向量 $q$，若与缓存中历史查询 $q'$ 满足 $\cos(q, q') \ge \tau$（相似度阈值），则直接复用历史生成文本，将百毫秒级 GPU 推理压缩至毫秒级查表。
+<ul>
+<li><strong>架构区分</strong>：应用层 LLM Cache 缓存的是<strong>完整输入-输出文本对</strong>（绕过整个 LLM 推理）；而底层的 <strong>KV Cache / RadixAttention / LMCache</strong> 缓存的是<strong>Transformer 中间注意力键值对</strong>（加速共享前缀的 Prefill，仍为每个独立后缀执行完整生成，详见 <a href="../lec21-sglang-serving/">Lecture 21</a> 与 <a href="../lec26-lmcache/">Lecture 26</a>）。</li>
+</ul>
+</li>
+<li><strong>Validation（输入输出校验 · Slide 15）</strong>：代表工具包括 <strong>Guardrails</strong>、<strong>Rebuff</strong>、<strong>Guidance</strong>（Slide 3 另含 <strong>LMQL</strong>）。承担两类防御职责：一是输入侧防提示词注入与越狱（如 Rebuff）；二是输出侧结构化约束与事实/安全校验（如 Guardrails 校验 JSON Schema 并触发重试，Guidance/LMQL 通过受限解码在采样层直接保证语法合法性）。</li>
+<li><strong>Logging / LLMOps（可观测性与数据飞轮 · Slide 16）</strong>：代表工具包括 <strong>Weights &amp; Biases (W&amp;B)</strong>、<strong>MLflow</strong>、<strong>PromptLayer</strong>（Slide 3 另含 <strong>Helicone</strong>）。持续记录每次调用的 Prompt 版本、检索片段、模型参数、Token 延迟与人工/自动反馈。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-16.jpg" alt="讲义 Slide 16：Logging/LLMOps 驱动的任务准确率演进曲线——横轴为工程复杂度与投入，纵轴为任务准确率，对比大基础模型与小基础模型从 Zero-Shot 到微调/RLHF 的收益轨迹" loading="lazy" /><figcaption>讲义 Slide 16：Logging/LLMOps 驱动的任务准确率演进曲线——横轴为工程复杂度与投入，纵轴为任务准确率，对比大基础模型与小基础模型从 Zero-Shot 到微调/RLHF 的收益轨迹</figcaption></figure>
+<p>Slide 16 的演进曲线揭示了 LLM 工程化的核心规律：</p>
+<ul>
+<li><strong>大基础模型（Big base model，蓝线）</strong>：在 <code>zero-shot prompts</code> 阶段即可凭借提示词工程实现陡峭的准确率跃升，经由 <code>few-shot prompts</code> 与 <code>retrieval-augmented few-shot prompting (RAG)</code> 稳步逼近高可用区，最终借助 <strong>Logging 沉淀的数据引擎（Data Engine）</strong> 进入 <code>finetuning / RLHF</code> 阶段冲刺近 100% 任务准确率。</li>
+<li><strong>小基础模型（Small base model，红线）</strong>：在 <code>zero-shot</code> 几乎无法可用，但随着 RAG 注入外部知识与领域微调（Finetuning）数据积累，准确率同样可持续爬升——这正是许多团队「先用大模型 + Prompt/RAG 验证业务并收集高质量生产日志，再蒸馏/微调专属小模型以降低在线推理成本」的工程理论依据。</li>
+</ul>
+<h4>应用层托管（App Hosting · Slide 17）</h4>
+<p>面向前端交互与胶水逻辑的部署，讲义区分了三类平台：</p>
+<ul>
+<li><strong>Vercel</strong>：云原生前端与 Serverless 边缘托管方案（Cloud-native solution），原生适配流式 SSE 输出；</li>
+<li><strong>Steamship</strong>：面向 AI 应用的端到端全托管后端（End-to-end hosting）；</li>
+<li><strong>Anyscale 与 Modal</strong>：将 <strong>GPU 模型服务与 Python 业务代码统一托管在同一平台</strong>（Host models and Python code in one place），消除跨云网络跳数（Slide 3 另含快速原型框架 <strong>Streamlit</strong>）。</li>
+</ul>
+<h3 id="4-自主-ai-智能体闭环autonomous-ai-agents-slide-18">4. 自主 AI 智能体闭环（Autonomous AI Agents · Slide 18）</h3>
+<p>应用栈演进的更进一步，是让大模型从「单轮问答工具」升级为「自主规划与执行系统」：<strong>能否让 AI 自主完成任意复杂任务？</strong> 讲义以 <strong>AutoGPT</strong> 为例展示了自主智能体机制（Autonomous AI Mechanism）：核心范式是<strong>让 LLM 自行决定下一步动作，并将工具执行结果持续回填进 Prompt 上下文</strong>，从而以迭代、增量的方式逼近最终目标。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-18.jpg" alt="讲义 Slide 18：AutoGPT 自主 AI 智能体执行闭环——人类设定目标后，Agent 在任务规划排序、调用 LLM/互联网/外部工具执行与结果评估之间持续迭代直至目标达成" loading="lazy" /><figcaption>讲义 Slide 18：AutoGPT 自主 AI 智能体执行闭环——人类设定目标后，Agent 在任务规划排序、调用 LLM/互联网/外部工具执行与结果评估之间持续迭代直至目标达成</figcaption></figure>
+<p>整个闭环包含四个状态节点：</p>
+<ol>
+<li><strong>Setting Goals（设定目标）</strong>：由人类用户给出高层任务目标；</li>
+<li><strong>Defining &amp; Sequencing Tasks（任务拆解与排序）</strong>：Agent 调用基础模型（如 GPT-4）生成并维护待办子任务队列；</li>
+<li><strong>Task Execution（任务执行）</strong>：调度底层能力层——双向调用 <strong>LLM（推理与代码生成）</strong>、<strong>Internet（检索与网页交互）</strong> 与 <strong>Other Tools（本地文件系统、API、代码解释器）</strong>；</li>
+<li><strong>Evaluation（结果评估）</strong>：检验当前状态是否满足终止条件；若 <code>Goals not complete</code>，将执行观测写回 Prompt 并循环至步骤 2；若 <code>Goals complete</code>，则交付最终产物。</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">系统视角 · 为什么应用栈与 Agent 循环直接倒逼底层 Serving 革新？</div>
+<p>一旦业务从单轮 QA 进入 <strong>RAG + 编排链 + AutoGPT 自主循环</strong>，到达底层推理服务器的流量特征会发生质变：</p>
+<ol>
+<li><strong>请求倍率放大</strong>：单个用户任务触发 5–50 次串行/并行 LLM 调用，系统对每步延迟（TTFT / TPOT）极度敏感；</li>
+<li><strong>变长与长尾分布加剧</strong>：每次工具返回长度高度随机，传统静态批处理会产生严重的填充（Padding）与尾等待气泡；</li>
+<li><strong>高并发下的显存碎片危机</strong>：Agent 迭代中 Prompt 随历史观测单调增长，KV Cache 成为吞吐第一瓶颈。</li>
+</ol>
+<p>这直接引出本讲第二部分的核心命题：<strong>生产级 LLM Serving 框架如何在吞吐、延迟、显存利用率与跨硬件部署之间达成最优平衡？</strong></p>
+</div>
+<hr>
+<h2 id="二llm-推理服务框架全景与-triton-服务栈">二、LLM 推理服务框架全景与 Triton 服务栈</h2>
+<p>本讲重点剖析五大推理服务框架：<strong>NVIDIA Triton + LightSeq / TensorRT-LLM（含 FasterTransformer）</strong>、<strong>Text Generation Inference (TGI)</strong>、<strong>OpenLLM</strong>、<strong>MLC LLM</strong> 与 <strong>LightLLM</strong>（Slide 20；vLLM 与 DeepSpeed 见课程其他专题讲义）。</p>
+<h3 id="1-先正名两个triton的本质区别slide-21">1. 先正名：两个「Triton」的本质区别（Slide 21）</h3>
+<p>大模型系统工程中极易混淆两个同名项目，必须严格区分其架构层次：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">名称</th>
+<th style="text-align:left">发起方</th>
+<th style="text-align:left">所属系统层次</th>
+<th style="text-align:left">核心功能定位</th>
+<th style="text-align:left">在本讲中的角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Triton Inference Server</strong></td>
+<td style="text-align:left"><strong>NVIDIA</strong></td>
+<td style="text-align:left"><strong>模型服务框架层</strong>（Serving Server）</td>
+<td style="text-align:left">开源推理服务中间件，负责 HTTP/gRPC 接入、动态批处理、多模型并发调度与后端生命周期管理</td>
+<td style="text-align:left">本节主角，与 LightSeq / TensorRT-LLM / FasterTransformer 组成完整 LLM 服务栈</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Triton (Language &amp; Compiler)</strong></td>
+<td style="text-align:left"><strong>OpenAI</strong></td>
+<td style="text-align:left"><strong>底层 GPU 内核编译层</strong>（Kernel Compiler）</td>
+<td style="text-align:left">类 Python 语法的 GPU 领域专用语言与编译器，用于编写高性能自定义深度学习算子内核</td>
+<td style="text-align:left">后文 <strong>LightLLM</strong> 中 Token Attention 自定义 GPU 算子即基于 OpenAI Triton 编写（见 Slide 48 依赖 <code>triton==2.0.0.dev20221202</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-nvidia-triton-核心能力与动态批处理slides-2223">2. NVIDIA Triton 核心能力与动态批处理（Slides 22–23）</h3>
+<p><strong>NVIDIA Triton Inference Server</strong> 定位为通用生产级推理服务底座，具备三大基础特性（Slide 22）：</p>
+<ul>
+<li><strong>多深度学习框架支持</strong>：统一托管 TensorFlow、PyTorch、ONNX Runtime、TensorRT 及自定义 C++/Python 后端；</li>
+<li><strong>多查询模式优化</strong>：同时面向实时在线推理（Real-time）、离线批量推理（Batch）与流式生成（Streaming）提供调度优化；</li>
+<li><strong>多环境部署能力</strong>：同一套服务接口可部署于公有云 GPU 集群乃至边缘嵌入式设备（如 Jetson）。</li>
+</ul>
+<p>其最具代表性的吞吐优化机制是服务端<strong>动态批处理（Dynamic Batching · Slide 23）</strong>：来自桌面端、移动端、平板等异构客户端的异步请求到达 Triton 后，先进入 <code>Dynamic Batcher</code> 缓冲队列，在最大等待时延窗口或目标批大小（如图示 <code>batch size 8</code>）触发时被自动拼装为单个批次送入 GPU 并行执行。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-23.jpg" alt="讲义 Slide 23：NVIDIA Triton 动态批处理——Dynamic Batcher 将多终端异步到达的独立请求汇聚为 batch size = 8 的张量批次后统一送入 GPU 执行" loading="lazy" /><figcaption>讲义 Slide 23：NVIDIA Triton 动态批处理——Dynamic Batcher 将多终端异步到达的独立请求汇聚为 batch size = 8 的张量批次后统一送入 GPU 执行</figcaption></figure>
+<div class="formula-card">
+<div class="box-label">数学展开 · 为什么动态批处理能显著提升 Decode 吞吐？（Roofline 第一性原理）</div>
+<p>考虑自回归解码阶段的一个典型线性投影层 $Y = X W$，其中批量输入 $X \in \mathbb{R}^{B \times d}$，权重 $W \in \mathbb{R}^{d \times d}$（采用 FP16/BF16，每参数 $2\text{ Bytes}$）。</p>
+<ol>
+<li><strong>单步浮点计算量（FLOPs）</strong>：矩阵乘法包含 $B d^2$ 次乘加，总计算量为：
+\[\text{FLOPs}(B) = 2 B d^2\]</li>
+<li><strong>HBM 显存访存量（Bytes）</strong>：读取权重 $W$ 需 $2 d^2$ 字节，读写激活 $X, Y$ 需 $4 B d$ 字节，总访存量为：
+\[\text{Bytes}(B) = 2 d^2 + 4 B d\]</li>
+<li><strong>计算访存比（Arithmetic Intensity, AI）</strong>：当批大小远小于隐藏维度（$B \ll d$，例如 $B \le 64, d = 4096$）时，权重搬运占绝对主导：
+\[I(B) = \frac{2 B d^2}{2 d^2 + 4 B d} = \frac{B}{1 + 2B/d} \approx B \;\text{ FLOP/Byte}\]</li>
+</ol>
+<p>以 NVIDIA H100 SXM 为例，FP16 Tensor Core 峰值算力 $F_{\text{peak}} = 989\text{ TFLOPS}$，HBM3 带宽 $\beta_{\text{HBM}} = 3.35\text{ TB/s}$，硬件脊点（Ridge Point）为：</p>
+<p>\[I_{\text{ridge}} = \frac{F_{\text{peak}}}{\beta_{\text{HBM}}} = \frac{989 \times 10^{12}}{3.35 \times 10^{12}} \approx 295\text{ FLOP/Byte}\]</p>
+<ul>
+<li>当 $B = 1$ 时，$I(1) \approx 1 \ll 295$，GPU 超过 <strong>99.6% 的算力处于等待权重的空转状态</strong>。</li>
+<li>在 <strong>Memory-Bound 区间（$B < I_{\text{ridge}}$）</strong> 内，单步延迟近似恒定为读取权重的时间 $T_{\text{step}}(B) \approx \frac{2 d^2}{\beta_{\text{HBM}}}$，因此系统总吞吐 $\text{Throughput}(B) = \frac{B}{T_{\text{step}}(B)}$ 几乎随 $B$ <strong>线性放大</strong>！</li>
+<li><strong>工程权衡</strong>：动态批处理通过引入极小的攒批等待时间 $T_{\text{wait}}$ 换取批大小 $B$ 增大；其上限受两个物理边界约束——一是端到端延迟 SLO，二是 GPU HBM 中 <strong>KV Cache 可容纳的最大并发批大小 $B_{\max}$</strong>。</li>
+</ul>
+</div>
+<h3 id="3-triton-lightseq-tensorrt-llm-协同架构slide-24">3. Triton + LightSeq / TensorRT-LLM 协同架构（Slide 24）</h3>
+<p>Triton 本身不包含大模型专用的融合注意力、KV Cache 管理或张量并行核函数。因此，在生产级 LLM 服务中，<strong>Triton 必须与底层高性能推理执行引擎组合使用</strong>，例如字节跳动的 <strong>LightSeq</strong>（见 <a href="../lec08-transformer-acc/">Lecture 08</a>）或 NVIDIA 官方的 <strong>FasterTransformer / TensorRT-LLM</strong>（Slide 24）。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-24.jpg" alt="讲义 Slide 24：NVIDIA Triton + LightSeq / TensorRT-LLM 服务栈——Triton 充当外层 Serving System 负责请求排队与组批，底层 LightSeq / TensorRT-LLM 作为 Execution Engine 执行批量自回归推理（引自 Orca, OSDI 2022 Fig. 2）" loading="lazy" /><figcaption>讲义 Slide 24：NVIDIA Triton + LightSeq / TensorRT-LLM 服务栈——Triton 充当外层 Serving System 负责请求排队与组批，底层 LightSeq / TensorRT-LLM 作为 Execution Engine 执行批量自回归推理（引自 Orca, OSDI 2022 Fig. 2）</figcaption></figure>
+<p>讲义引用 Orca（OSDI 2022）经典图 2 刻画了两层的四步协作流：</p>
+<ol>
+<li><strong>入队与调度（①）</strong>：客户端请求经 <code>Endpoint</code> 进入 <code>Request Queue</code>，<code>Scheduler</code> 从队列取出多条请求（如 $x_1$: <code>&quot;I think&quot;</code>，$x_2$: <code>&quot;I love&quot;</code>）组成一个批次；</li>
+<li><strong>批量派发（②）</strong>：Serving System（Triton）将批输入下发至 <code>Execution Engine</code>（LightSeq / TensorRT-LLM）；</li>
+<li><strong>批量自回归执行（③）</strong>：执行引擎在 GPU 上以融合算子完成该批次的生成计算；</li>
+<li><strong>结果回传（④）</strong>：生成结果（$x_1$: <code>&quot;this is great&quot;</code>，$x_2$: <code>&quot;you&quot;</code>）返回至 <code>Scheduler</code> 并经 <code>Endpoint</code> 输出响应。</li>
+</ol>
+<blockquote>
+<p><strong>架构演进注记</strong>：在早期的请求级（Request-level）动态批处理中，即使 $x_2$ 仅生成 1 个词 <code>&quot;you&quot;</code> 就提前结束，也必须等待同批次的 $x_1$ 生成全部 3 个词 <code>&quot;this is great&quot;</code> 后才能统一返回并接纳新请求，造成显著的尾等待与算力空洞。这也正是后续 <strong>Orca 迭代级调度（Continuous Batching）</strong>、TensorRT-LLM 的 <strong>In-flight Batching</strong> 以及 TGI / vLLM / LightLLM 得以大幅超越早期 Triton + FasterTransformer 的根本原因。</p>
+</blockquote>
+<h3 id="4-实战部署nvidia-triton-fastertransformerslides-2526">4. 实战部署：NVIDIA Triton + FasterTransformer（Slides 25–26）</h3>
+<p>以下完整保留讲义 Slide 25–26 提供的 <strong>GPT-J-6B 双卡张量并行（TP=2）</strong> 容器化部署与 HTTP 客户端查询全流程。</p>
+<h4>服务端构建与启动（Docker + FasterTransformer Backend · Slide 25）</h4>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># Step 1: Clone fastertransformer_backend from the Triton GitHub repository</span>
+git <span class="hljs-built_in">clone</span> https://github.com/triton-inference-server/fastertransformer_backend.git
+<span class="hljs-built_in">cd</span> fastertransformer_backend &amp;&amp; git checkout -b t5_gptj_blog remotes/origin/dev/t5_gptj_blog
+
+<span class="hljs-comment"># Step 2: Build Docker container with Triton and FasterTransformer libraries</span>
+docker build --<span class="hljs-built_in">rm</span> --build-arg TRITON_VERSION=22.03 -t triton_with_ft:22.03 \
+             -f docker/Dockerfile .
+<span class="hljs-built_in">cd</span> ../
+docker run -it --<span class="hljs-built_in">rm</span> --gpus=all --shm-size=4G -v $(<span class="hljs-built_in">pwd</span>):/ft_workspace \
+           -p 8888:8888 triton_with_ft:22.03 bash
+apt install jupyter-lab &amp;&amp; jupyter lab --ip 0.0.0.0
+
+<span class="hljs-comment"># Steps 3 and 4: Clone FasterTransformer source codes and build the library</span>
+git <span class="hljs-built_in">clone</span> https://github.com/NVIDIA/FasterTransformer.git
+<span class="hljs-built_in">mkdir</span> -p FasterTransformer/build &amp;&amp; <span class="hljs-built_in">cd</span> FasterTransformer/build
+git submodule init &amp;&amp; git submodule update
+cmake -DSM=xx -DCMAKE_BUILD_TYPE=Release -DBUILD_PYT=ON -DBUILD_MULTI_GPU=ON ..
+make -j32
+
+<span class="hljs-comment"># Step 5 (GPT-J): Download and prepare weights of the GPT-J model</span>
+wget https://mystic.the-eye.eu/public/AI/GPT-J-6B/step_383500_slim.tar.zstd
+tar -axf step_383500_slim.tar.zstd -C ./models/
+
+<span class="hljs-comment"># Step 6 (GPT-J): Convert weights into FT format</span>
+python3 ./FasterTransformer/examples/pytorch/gptj/utils/gptj_ckpt_convert.py \
+        --output-dir ./models/j6b_ckpt \
+        --ckpt-dir ./step_383500/ \
+        --n-inference-gpus 2
+
+<span class="hljs-comment"># Step 7 (GPT-J): Kernel-autotuning for the GPT-J inference</span>
+./FasterTransformer/build/bin/gpt_gemm 8 1 32 12 128 6144 51200 1 2
+
+<span class="hljs-comment"># Step 8 (GPT-J): Prepare the Triton config and serve the model</span>
+CUDA_VISIBLE_DEVICES=0,1 /opt/tritonserver/bin/tritonserver --model-repository=./triton-model-store/gptj/ &amp;
+</code></pre>
+<details class="details-box"><summary>参数拆解：Step 7 中 gpt_gemm 的 9 个自动调优参数含义</summary><div class="details-body"><p>FasterTransformer 在启动推理前通过 <code>gpt_gemm</code> 离线基准测试不同 cuBLAS / cuBLASLt 矩阵乘算法并生成 <code>gemm_config.in</code> 供运行时查表。命令行中的 9 个位置参数依次对应：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">参数值</th>
+<th style="text-align:left">参数名</th>
+<th style="text-align:left">工程含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>8</code></td>
+<td style="text-align:left"><code>batch_size</code></td>
+<td style="text-align:left">调优目标批大小 $B = 8$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:left"><code>beam_width</code></td>
+<td style="text-align:left">束搜索宽度（<code>1</code> 表示贪心/核采样）</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>32</code></td>
+<td style="text-align:left"><code>max_input_len</code></td>
+<td style="text-align:left">典型输入序列长度</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>12</code></td>
+<td style="text-align:left"><code>head_num</code></td>
+<td style="text-align:left">注意力头数（说明：GPT-J-6B 原始头数为 16、单头 256，此处为博客配置示例参数）</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:left"><code>size_per_head</code></td>
+<td style="text-align:left">单注意力头维度 $d_h$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>6144</code></td>
+<td style="text-align:left"><code>inter_size</code></td>
+<td style="text-align:left">FFN 中间层隐藏维度</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>51200</code></td>
+<td style="text-align:left"><code>vocab_size</code></td>
+<td style="text-align:left">词表大小 $V$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:left"><code>data_type</code></td>
+<td style="text-align:left">数值精度枚举（<code>0</code>: FP32, <code>1</code>: FP16, <code>2</code>: BF16）</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>2</code></td>
+<td style="text-align:left"><code>tensor_para_size</code></td>
+<td style="text-align:left">张量并行卡数 $\text{TP} = 2$（与 Step 6 <code>--n-inference-gpus 2</code> 及 Step 8 <code>CUDA_VISIBLE_DEVICES=0,1</code> 严格一致）</td>
+</tr>
+</tbody>
+</table></div>
+</div></details>
+<h4>客户端发起推理请求（Slide 26）</h4>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Import libraries</span>
+<span class="hljs-keyword">import</span> tritonclient.http <span class="hljs-keyword">as</span> httpclient
+
+<span class="hljs-comment"># Initialize client</span>
+client = httpclient.InferenceServerClient(<span class="hljs-string">&quot;localhost:8000&quot;</span>,
+                                          concurrency=<span class="hljs-number">1</span>,
+                                          verbose=<span class="hljs-literal">False</span>)
+<span class="hljs-comment"># ... (construct InferInput tensors &amp; metadata)</span>
+
+<span class="hljs-comment"># Sending request</span>
+result = client.infer(MODEL_GPTJ_FASTERTRANSFORMER, <span class="hljs-string">&quot;Funniest joke ever:&quot;</span>)
+<span class="hljs-built_in">print</span>(result.as_numpy(<span class="hljs-string">&quot;OUTPUT_0&quot;</span>))
+</code></pre>
+<p>可以看到，Triton + FasterTransformer 虽然性能底座扎实，但工程链路极重（手动编译 C++/CUDA、指定 GPU 架构 <code>-DSM=xx</code>、离线权重转换、手动 GEMM 调优、手写 Triton <code>config.pbtxt</code>），直接催生了更面向 LLM 开箱即用的新一代服务框架。</p>
+<hr>
+<h2 id="三开箱即用的云端框架tgi-与-openllm">三、开箱即用的云端框架：TGI 与 OpenLLM</h2>
+<h3 id="1-hugging-face-text-generation-inferencetgi-slides-2729">1. Hugging Face Text Generation Inference（TGI · Slides 27–29）</h3>
+<p><strong>TGI</strong> 是 Hugging Face 面向生产级大语言模型打造的高性能推理服务器，核心设计聚焦三大维度（Slide 27）：</p>
+<ol>
+<li><strong>底层注意力与生态深度整合</strong>：原生集成 <strong>FlashAttention</strong>（见 <a href="../lec19-flashattention/">Lecture 19</a>）与 <strong>PagedAttention</strong>（见 <a href="../lec20-pagedattention/">Lecture 20</a>）优化 Transformer 推理，开箱支持 Hugging Face Hub 绝大多数开源大模型；</li>
+<li><strong>生产级可观测性</strong>：内置 <strong>OpenTelemetry</strong> 分布式链路追踪与 <strong>Prometheus</strong> 实时指标监控（队列长度、首字延迟、单 Token 生成耗时、GPU 批利用率）；</li>
+<li><strong>灵活的推理与压缩控制</strong>：支持运行时精度调节、多种量化方案（INT8 / GPTQ / AWQ 等）与丰富的解码采样参数。</li>
+</ol>
+<h4>架构设计：Rust 网关 + gRPC + 多卡张量并行（Slide 28）</h4>
+<p>TGI 采用了极为经典的「<strong>高并发 Rust 控制面 + 多进程 Python/CUDA 计算面</strong>」异构分离架构：</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-28.jpg" alt="讲义 Slide 28：Text Generation Inference 架构——前端 Rust Web Server 负责 /generate 路由、请求缓冲与连续批处理，通过 gRPC 扇出至多个由 NCCL/RCCL 互联的张量并行 Python Model Shards" loading="lazy" /><figcaption>讲义 Slide 28：Text Generation Inference 架构——前端 Rust Web Server 负责 /generate 路由、请求缓冲与连续批处理，通过 gRPC 扇出至多个由 NCCL/RCCL 互联的张量并行 Python Model Shards</figcaption></figure>
+<ul>
+<li><strong>Rust Web Server（路由与连续组批层）</strong>：所有客户端并发 <code>/generate</code> 请求均由高性能异步 <strong>Rust</strong> 进程承接，写入 <code>Buffer</code> 并由 <code>Batcher</code> 执行连续批处理调度与 Tokenizer 预处理——彻底规避 Python 全局解释器锁（GIL）在高并发网络 I/O 和请求队列操作上的延迟瓶颈。</li>
+<li><strong>gRPC 通信桥梁</strong>：Rust <code>Batcher</code> 组装好每一轮迭代的批次指令后，通过低开销 <strong>gRPC</strong> 并行广播给后端各个计算分片。</li>
+<li><strong>Python Model Shards（张量并行执行层）</strong>：每个 GPU/加速器绑定一个独立 Model Shard 进程，跨卡采用 <strong>Tensor Parallelism（张量并行）</strong> 并借助 <strong>NCCL</strong>（或 AMD <strong>RCCL</strong> 等集合通信库）完成层内同步；底层硬件广泛兼容 <strong>NVIDIA GPUs</strong>、<strong>AMD GPUs</strong>、<strong>AWS Inferentia2</strong> 与 <strong>Intel Gaudi2</strong>。</li>
+</ul>
+<h4>完整部署与客户端调用代码（Slide 29）</h4>
+<p>对比 Triton + FasterTransformer 的 8 步手工编译，TGI 将部署压缩为单条 Docker 命令：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># Run web server using docker</span>
+<span class="hljs-built_in">mkdir</span> data
+docker run --gpus all --shm-size 1g -p 8080:80 \
+  -v data:/data ghcr.io/huggingface/text-generation-inference:0.9 \
+  --model-id huggyllama/llama-13b \
+  --num-shard 1
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Make queries (pip install text-generation)</span>
+<span class="hljs-keyword">from</span> text_generation <span class="hljs-keyword">import</span> Client
+
+client = Client(<span class="hljs-string">&quot;http://127.0.0.1:8080&quot;</span>)
+prompt = <span class="hljs-string">&quot;Funniest joke ever:&quot;</span>
+<span class="hljs-built_in">print</span>(client.generate(prompt, max_new_tokens=<span class="hljs-number">17</span>, temperature=<span class="hljs-number">0.95</span>).generated_text)
+</code></pre>
+<blockquote>
+<p>注：讲义 Slide 29 截图第 6 行 <code>max_new_tokens=17 temperature=0.95</code> 原文遗漏了逗号，上方代码已补全合法 Python 语法逗号。</p>
+</blockquote>
+<h3 id="2-openllmslides-3031">2. OpenLLM（Slides 30–31）</h3>
+<p><strong>OpenLLM</strong>（由 BentoML 团队开源）定位于<strong>应用组合友好型</strong>开源大模型服务平台（Slide 30）：</p>
+<ul>
+<li><strong>强组合能力（Composability）</strong>：允许开发者将 LLM 与其他模型及应用编排框架（<strong>LangChain</strong>、<strong>LlamaIndex</strong>、<strong>Hugging Face</strong>）无缝组合为复合 AI 服务；</li>
+<li><strong>自带模型与微调支持</strong>：支持加载自定义权重（Bring Your Own LLM）与微调适配器（如 LoRA）；</li>
+<li><strong>活跃演进的开源生态</strong>：提供极简 CLI 启动、统一 HTTP/gRPC 接口与 BentoML 打包部署流。</li>
+</ul>
+<h4>完整启动与客户端调用代码（Slide 31）</h4>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># Run web server</span>
+pip install openllm scipy
+openllm start llama --model-id huggyllama/llama-13b \
+  --max-new-tokens 200 \
+  --temperature 0.95 \
+  --api-workers 1 \
+  --workers-per-resource 1
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Make queries</span>
+<span class="hljs-keyword">import</span> openllm
+
+client = openllm.client.HTTPClient(<span class="hljs-string">&#x27;http://localhost:3000&#x27;</span>)
+<span class="hljs-built_in">print</span>(client.query(<span class="hljs-string">&quot;Funniest joke ever:&quot;</span>))
+</code></pre>
+<hr>
+<h2 id="四端侧编译与本地推理mlc-llmslides-3235">四、端侧编译与本地推理：MLC LLM（Slides 32–35）</h2>
+<p>与面向数据中心 GPU 集群的 Triton / TGI / LightLLM 不同，<strong>MLC LLM</strong>（Machine Learning Compilation for Large Language Models，由陈天奇团队基于 Apache TVM Unity 打造）聚焦一个截然不同的战场：<strong>通过机器学习编译栈，让大语言模型原生、高效地运行在消费级本地设备与异构终端上</strong>（Slide 32）。</p>
+<h3 id="1-三阶段编译流水线与跨平台原生运行时slides-3233">1. 三阶段编译流水线与跨平台原生运行时（Slides 32–33）</h3>
+<p>为了摆脱 Python 与沉重深度学习框架依赖，MLC LLM 将模型部署解耦为清晰的三阶段编译流程（Slide 33）：</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-33.jpg" alt="讲义 Slide 33：MLC LLM 三阶段架构——模型定义经编译器执行权重量化、算子融合与内存规划后，产出 model lib + quantized weights + chat config，交付四大原生平台运行时" loading="lazy" /><figcaption>讲义 Slide 33：MLC LLM 三阶段架构——模型定义经编译器执行权重量化、算子融合与内存规划后，产出 model lib + quantized weights + chat config，交付四大原生平台运行时</figcaption></figure>
+<ol>
+<li><strong>① Model definition（模型定义）</strong>：从 Hugging Face 等来源以统一的高层计算图描述主流开源架构（Llama、Vicuna 等）。</li>
+<li><strong>② Model compilation（编译优化）</strong>：由 TVM 编译栈离线执行三类核心优化 Pass：
+<ul>
+<li><strong>权重量化（Weight Quantization）</strong>：如 INT4/INT3 分组量化，将数十 GB 权重压入手机/笔记本内存与带宽预算；</li>
+<li><strong>算子融合（Operator Fusion）</strong>：将反量化（Dequantize）与 GEMV/GEMM 核函数融合，避免将解压后的 FP16 权重写回片外内存；</li>
+<li><strong>静态内存规划（Memory Planning）</strong>：在编译期完成中间激活缓冲区的生命周期分析与原地复用，最小化峰值内存占用。</li>
+<li><strong>编译产出</strong>：包含 <code>compiler output</code>（目标硬件专属的共享库 <code>model lib</code> + 量化压缩后的 <code>weights</code>）与 <code>spec</code>（对话模板与分词配置 <code>chat config</code>）。</li>
+</ul>
+</li>
+<li><strong>③ Platform-native runtimes（平台原生运行时）</strong>：针对四大目标生态生成轻量原生包与绑定：
+<ul>
+<li><strong>Android（<code>MLCChat.apk</code>）</strong>：Java / Kotlin 接口，底层对接高通骁龙 Adreno GPU（OpenCL / Vulkan）；</li>
+<li><strong>iOS（<code>MLCChat.app</code>）</strong>：Swift 接口，底层对接 Apple Silicon（A/M 系列芯片 Metal GPU）；</li>
+<li><strong>Command Line（<code>mlc_chat_cli</code>）</strong>：C++ 原生命令行运行时，覆盖 NVIDIA CUDA、AMD ROCm/Vulkan 与桌面 GPU；</li>
+<li><strong>Web browsers（<code>WebLLM</code>）</strong>：JavaScript 接口，编译为 <strong>WebGPU</strong> 着色器与 <strong>WebAssembly（WASM）</strong>，直接在浏览器沙箱内零后端服务器运行大模型。</li>
+</ul>
+</li>
+</ol>
+<div class="interactive-widget" data-widget="llmsys-quant-sim"></div>
+<p><strong>动手观察建议（操作上方量化显存与带宽模拟器）</strong>：</p>
+<ul>
+<li><strong>实验 1（端侧落地可行性边界）</strong>：将模型参数量调至 <code>7B</code>（消费级终端主力尺寸），把权重位宽从 <code>16-bit</code> 降为 <code>4-bit</code>（Group Size <code>128</code>）。观察权重显存如何从 <code>14.0 GB</code> 锐减至 <code>3.6 GB</code>（有效位宽 <code>4.16 bits/param</code>，压缩比 <code>3.85×</code>）——这正是 7B 模型得以塞进 6–8 GB 内存手机或 16 GB 统一内存 MacBook 并留足系统与 KV Cache 空间的物理前提（量化理论详见 <a href="../lec16-quantization1/">Lecture 16</a> 与 <a href="../lec17-quantization2/">Lecture 17</a>）。</li>
+<li><strong>实验 2（单流解码带宽加速）</strong>：因为端侧推理绝大多数时间处于 $B = 1$ 的严格 Memory-Bound 区间，单流解码吞吐上限 $\text{TPS}_{\max} \approx \frac{\text{Memory Bandwidth}}{M_{\text{weights}}}$ 直接与权重量化压缩比成正比。把 <code>70B</code> 从 <code>16-bit</code> 切到 <code>4-bit</code> 时，单卡权重显存从 <code>140.0 GB</code>（无法单卡放下）降至 <code>36.4 GB</code>，H100 理论单流极限也从 <code>23.9 tok/s</code> 跃升至 <code>92.1 tok/s</code>。</li>
+</ul>
+<h3 id="2-本地端侧-llm-的四大核心优势slide-34">2. 本地端侧 LLM 的四大核心优势（Slide 34）</h3>
+<p>讲义 Slide 34 从系统架构层面归纳了本地化部署不可替代的四大价值：</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-34.jpg" alt="讲义 Slide 34：本地端侧 LLM 四大核心优势——个性化隐私隔离、离线与混合云端协同、游戏/应用原生内嵌与去中心化算力协同" loading="lazy" /><figcaption>讲义 Slide 34：本地端侧 LLM 四大核心优势——个性化隐私隔离、离线与混合云端协同、游戏/应用原生内嵌与去中心化算力协同</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">核心优势</th>
+<th style="text-align:left">系统拓扑与运行机制</th>
+<th style="text-align:left">工程价值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Personalization（个性化与数据主权）</strong></td>
+<td style="text-align:left">用户私有模型（<code>My LLM</code>）与 <code>Personal data</code> 严格驻留本地设备，仅按需与云端 <code>Foundation Models</code> / <code>Common Data</code> 交互</td>
+<td style="text-align:left">私有文档、邮件与聊天记录零出端，满足金融/医疗/个人隐私强合规要求</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Offline Support（离线可用与云端协同）</strong></td>
+<td style="text-align:left">终端将 <code>offline / lightweight requests</code> 路由至 <code>Local Models</code>，仅在联网且任务复杂时上送 <code>Cloud Bigger Models</code></td>
+<td style="text-align:left">弱网/断网环境持续可用，同时大幅削减高频简单请求的云端 Token 账单</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Specialization &amp; App Embedding（应用内嵌与领域特化）</strong></td>
+<td style="text-align:left">在游戏主机/PC 上将 <code>Game</code> 进程与本地 <code>Story specialized LLM Dialog Model</code> 直接链接</td>
+<td style="text-align:left">消除跨公网 RTT 抖动，赋能动态 NPC 对话与离线创意工具</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Decentralization（去中心化算力协同）</strong></td>
+<td style="text-align:left">大量消费级设备通过点对点拓扑共享闲置算力</td>
+<td style="text-align:left">降低对超大规模中心化 GPU 数据中心的单一依赖</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="3-完整部署与-openai-兼容客户端代码slide-35">3. 完整部署与 OpenAI 兼容客户端代码（Slide 35）</h3>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 1. Make sure that you have python &gt;= 3.9</span>
+<span class="hljs-comment"># 2. You have to run it using conda:</span>
+conda create -n mlc-chat-venv -c mlc-ai -c conda-forge mlc-chat-nightly
+conda activate mlc-chat-venv
+
+<span class="hljs-comment"># 3. Then install package:</span>
+pip install --pre --force-reinstall mlc-ai-nightly-cu118 \
+  mlc-chat-nightly-cu118 \
+  -f https://mlc.ai/wheels
+
+<span class="hljs-comment"># 4. Download the model weights from HuggingFace and binary libraries:</span>
+git lfs install &amp;&amp; <span class="hljs-built_in">mkdir</span> -p dist/prebuilt &amp;&amp; \
+  git <span class="hljs-built_in">clone</span> https://github.com/mlc-ai/binary-mlc-llm-libs.git dist/prebuilt/lib &amp;&amp; \
+  <span class="hljs-built_in">cd</span> dist/prebuilt &amp;&amp; \
+  git <span class="hljs-built_in">clone</span> https://huggingface.co/huggyllama/llama-13b dist/ &amp;&amp; \
+  <span class="hljs-built_in">cd</span> ../..
+
+<span class="hljs-comment"># 5. Run server:</span>
+python -m mlc_chat.rest --device-name cuda --artifact-path dist
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Make queries (OpenAI Chat Completions compatible endpoint)</span>
+<span class="hljs-keyword">import</span> requests
+
+payload = {
+    <span class="hljs-string">&quot;model&quot;</span>: <span class="hljs-string">&quot;lama-30b&quot;</span>,
+    <span class="hljs-string">&quot;messages&quot;</span>: [{<span class="hljs-string">&quot;role&quot;</span>: <span class="hljs-string">&quot;user&quot;</span>, <span class="hljs-string">&quot;content&quot;</span>: <span class="hljs-string">&quot;Funniest joke ever:&quot;</span>}],
+    <span class="hljs-string">&quot;stream&quot;</span>: <span class="hljs-literal">False</span>
+}
+r = requests.post(<span class="hljs-string">&quot;http://127.0.0.1:8000/v1/chat/completions&quot;</span>, json=payload)
+<span class="hljs-built_in">print</span>(r.json()[<span class="hljs-string">&#x27;choices&#x27;</span>][<span class="hljs-number">0</span>][<span class="hljs-string">&#x27;message&#x27;</span>][<span class="hljs-string">&#x27;content&#x27;</span>])
+</code></pre>
+<blockquote>
+<p>注：上方客户端代码完整保留讲义 Slide 35 截图内容；实际运行第 4 步下载的 <code>llama-13b</code> 时，需将 <code>payload[&quot;model&quot;]</code> 对齐为本地 <code>dist/</code> 目录下实际加载的模型名称。</p>
+</blockquote>
+<hr>
+<h2 id="五lightllm-深度剖析异步流水线token-attention-与-efficient-router">五、LightLLM 深度剖析：异步流水线、Token Attention 与 Efficient Router</h2>
+<p><strong>LightLLM</strong>（商汤 ModelTC 开源）是本讲在系统原理层面着墨最深的推理服务引擎（Slides 36–48）。它通过三项紧密咬合的协同创新，在同等 A800 硬件上实现了数倍于早期 TGI 与 vLLM-0.2.1 的端到端吞吐（Slide 36）：</p>
+<ol>
+<li><strong>三进程异步协作（Tri-process Asynchronous Collaboration）</strong>：将分词、模型前向推理与反分词解耦至独立进程异步并行，压榨 GPU 利用率；</li>
+<li><strong>Token Attention</strong>：将 KV Cache 显存管理粒度推进至<strong>单个 Token 级别</strong>，实现严格零内部碎片；</li>
+<li><strong>Efficient Router</strong>：与 Token Attention 协同的调度器，基于对未来各时刻峰值 Token 占用的精确预测执行动态合批，在杜绝 OOM 的同时最大化并发批大小。</li>
+</ol>
+<h3 id="1-三进程异步协作架构slide-37">1. 三进程异步协作架构（Slide 37）</h3>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-37.jpg" alt="讲义 Slide 37：LightLLM 异步服务框架——httpserver（接收请求与分词）、Router + model backend with Token Attention（批调度与多卡 RPC 推理）、detokenization（流式反分词）三阶段完全异步解耦" loading="lazy" /><figcaption>讲义 Slide 37：LightLLM 异步服务框架——httpserver（接收请求与分词）、Router + model backend with Token Attention（批调度与多卡 RPC 推理）、detokenization（流式反分词）三阶段完全异步解耦</figcaption></figure>
+<p>在传统单进程 Python 服务中，CPU 执行 Tokenizer / Detokenizer 编解码与 HTTP 序列化会阻塞下一次 GPU Kernel 发射。LightLLM 将请求生命周期切分为三条异步流水线阶段：</p>
+<ul>
+<li><strong><code>httpserver</code> 进程</strong>：承接外部 HTTP 请求，异步完成输入文本的分词（Tokenization），将 <code>tokenized requests</code> 推入队列发往 <code>Router</code>；同时接收来自 <code>detokenization</code> 的 <code>output text</code> 流式回传给客户端。</li>
+<li><strong><code>Router</code> + <code>model backend with Token Attention</code></strong>：<code>Router</code> 作为中心调度器维护等待队列与运行批次，通过多路并发 <code>rpc</code> 驱动多卡张量并行（TP）的 <code>model backend</code> 执行 Prefill 与 Decode，每生成一个 <code>next token id</code> 立即异步推向 <code>detokenization</code>，自身无缝进入下一轮调度。</li>
+<li><strong><code>detokenization</code> 进程</strong>：独立负责将增量生成的 <code>next token id</code> 转为 UTF-8 文本片段并回推 <code>httpserver</code>。</li>
+</ul>
+<blockquote>
+<p><strong>跨讲义对比</strong>：这一「前端 HTTP/Tokenizer — 中心 Router/Scheduler — 后端多卡 Worker — 异步 Detokenizer」三进程解耦范式，后来也被 SGLang（见 <a href="../lec21-sglang-serving/">Lecture 21</a>）与现代 vLLM V1 架构广泛继承，成为高吞吐 Python 推理引擎的事实标准。</p>
+</blockquote>
+<h3 id="2-token-attention单-token-粒度的零碎片-kv-cacheslides-3842">2. Token Attention：单 Token 粒度的零碎片 KV Cache（Slides 38–42）</h3>
+<p>回顾 <a href="../lec20-pagedattention/">Lecture 20 · PagedAttention</a>：vLLM 将物理 KV Cache 划分为固定大小的<strong>块（Block，通常 $B = 16$ 个 Token）</strong>，消除了外部碎片，但每条活跃序列的最后一个未填满物理块平均仍会浪费 $\frac{B - 1}{2}$ 个 Token 槽位。</p>
+<p>LightLLM 的 <strong>Token Attention</strong> 直接将物理分配粒度精细化到 <strong>$B = 1$（单 Token 级）</strong>，维护两个核心数据结构：</p>
+<ul>
+<li><strong>Pre-allocated Token Cache（预分配 Token 显存池）</strong>：服务启动时根据用户配置的 <code>--max_total_token_num</code>（记为 $N_{\text{total}}$），在 GPU HBM 中一次性预分配一块可容纳 $N_{\text{total}}$ 个 Token 全部层 $K, V$ 张量的连续显存池，槽位编号为 <code>0, 1, ..., n-1</code>（避免运行期反复调用 <code>cudaMalloc</code> 导致碎片与停顿）。</li>
+<li><strong>Token Table（Token 映射表）</strong>：记录当前批次中每条序列的每个逻辑 Token 存放在显存池中的物理槽位索引（<code>Token id</code>）。</li>
+</ul>
+<h4>五步生命周期演进（Slides 38–42）</h4>
+<p>以讲义中 <code>Seq1: &quot;The capital of China is&quot;</code>（5 tokens）、<code>Seq2: &quot;Shanghai is&quot;</code>（2 tokens）与后续到达的 <code>Seq3: &quot;Who are you&quot;</code>（3 tokens）为例，完整追踪 Token Attention 的五步状态转移：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">步骤（Slide）</th>
+<th style="text-align:left">触发操作</th>
+<th style="text-align:left">Token Table 映射变化</th>
+<th style="text-align:left">Pre-allocated Token Cache 物理槽位状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Step 1（Slide 38）</strong></td>
+<td style="text-align:left"><code>Init the Memory Cache</code></td>
+<td style="text-align:left">空表（全 <code>-</code>）</td>
+<td style="text-align:left">一次性预分配 <code>token 0 ~ token n</code> 空闲槽位池</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 2（Slide 39）</strong></td>
+<td style="text-align:left"><code>Store the input's KV cache</code>（Prefill 阶段）</td>
+<td style="text-align:left"><code>Seq1</code> 写入 5 行：<code>The→0, capital→1, of→2, China→3, is→n-1</code>；<code>Seq2</code> 写入 2 行：<code>Shanghai→4, is→n-2</code></td>
+<td style="text-align:left"><code>Seq1</code> 与 <code>Seq2</code> 的 KV 按需分散写入任意空闲槽位（无需连续），<strong>内部碎片严格为 0</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 3（Slide 40）</strong></td>
+<td style="text-align:left"><code>Decoding and store new cache</code>（Decode 阶段）</td>
+<td style="text-align:left"><code>Seq1</code> 生成 <code>&quot;Beijing&quot;→5</code>；<code>Seq2</code> 生成 <code>&quot;a&quot;→6</code>；追加至 Token Table 尾部</td>
+<td style="text-align:left">仅从空闲池精准申请 2 个单 Token 槽位（<code>5</code> 与 <code>6</code>），经 OpenAI Triton 自定义 Attention 核通过 Token Table 间接访存完成注意力计算</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 4（Slide 41）</strong></td>
+<td style="text-align:left"><code>Free finished input Seq 1</code>（请求结束释放）</td>
+<td style="text-align:left">清空 <code>Seq1</code> 全部 6 行映射；仅保留 <code>Seq2</code>（<code>Shang→4, is→n-2, a→6</code>）</td>
+<td style="text-align:left"><code>Seq1</code> 占用的 <code>0, 1, 2, 3, n-1, 5</code> 六个槽位<strong>立即归还空闲池</strong>，无需任何显存搬迁整理</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 5（Slide 42）</strong></td>
+<td style="text-align:left"><code>Merge a new seq3</code>（动态合批新请求）</td>
+<td style="text-align:left">新请求 <code>Seq3: &quot;Who are you&quot;</code> 复用刚释放的槽位：<code>Who→0, are→1, you→2</code>，与运行中的 <code>Seq2</code> 合并执行</td>
+<td style="text-align:left">槽位 <code>0, 1, 2</code> 零拷贝立刻复用，空闲槽位利用率逼近 100%</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-39.jpg" alt="讲义 Slide 39：Token Attention Step 2——Prefill 阶段将 Seq1 与 Seq2 的输入 Token KV 非连续写入 Pre-allocated Token Cache 并在 Token Table 建立逐 Token 映射" loading="lazy" /><figcaption>讲义 Slide 39：Token Attention Step 2——Prefill 阶段将 Seq1 与 Seq2 的输入 Token KV 非连续写入 Pre-allocated Token Cache 并在 Token Table 建立逐 Token 映射</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-41.jpg" alt="讲义 Slide 41：Token Attention Step 4——Seq1 生成完毕后立即释放其占用的离散物理槽位（0, 1, 2, 3, n-1, 5），运行中的 Seq2 保持原地不动" loading="lazy" /><figcaption>讲义 Slide 41：Token Attention Step 4——Seq1 生成完毕后立即释放其占用的离散物理槽位（0, 1, 2, 3, n-1, 5），运行中的 Seq2 保持原地不动</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-42.jpg" alt="讲义 Slide 42：Token Attention Step 5——新到达的 Seq3 (&quot;Who are you&quot;) 立即复用刚释放的 0, 1, 2 号槽位并与 Seq2 动态合批" loading="lazy" /><figcaption>讲义 Slide 42：Token Attention Step 5——新到达的 Seq3 (&quot;Who are you&quot;) 立即复用刚释放的 0, 1, 2 号槽位并与 Seq2 动态合批</figcaption></figure>
+<div class="formula-card">
+<div class="box-label">定量对比 · Token Attention（B=1）vs. PagedAttention（B=16）与 --max_total_token_num 估算</div>
+<p>对于层数为 $L$、每层 KV 头数为 $n_{\text{kv}}$、单头维度为 $d_h$、元素字节宽度为 $b$ 的模型，单个 Token 的 KV Cache 占用为：</p>
+<p>\[M_{\text{KV/tok}} = 2 \cdot L \cdot n_{\text{kv}} \cdot d_h \cdot b\]</p>
+<p>设单卡（或 TP 切分后每卡）可用于 KV Cache 的剩余显存预算为 $M_{\text{avail}}$，则 LightLLM 启动参数 <code>--max_total_token_num</code> 的物理上限为：</p>
+<p>\[N_{\text{total}} = \left\lfloor \frac{M_{\text{avail}}}{M_{\text{KV/tok}} / \text{TP}} \right\rfloor\]</p>
+<p>以 Slide 48 的 <strong>LLaMA-7B（FP16, $L=32, n_{\text{kv}}=32, d_h=128, b=2, \text{TP}=1$）</strong> 为例：</p>
+<ul>
+<li>单 Token KV 显存：$M_{\text{KV/tok}} = 2 \times 32 \times 32 \times 128 \times 2 = 524{,}288\text{ Bytes} = 0.5\text{ MB/tok}$。</li>
+<li>当 <code>--max_total_token_num 120000</code> 时，总 KV 显存池占 $120{,}000 \times 0.5\text{ MB} \approx 58.6\text{ GB}$——加上约 <code>13.5 GB</code> 模型权重与激活开销，恰好吃满单张 <strong>80 GB A800/A100</strong> 的全部 HBM 空间！</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">PagedAttention（典型块大小 $B=16$）</th>
+<th style="text-align:left">Token Attention（粒度 $B=1$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>单序列期望内部碎片</strong></td>
+<td style="text-align:left">$\frac{B - 1}{2} = 7.5\text{ tokens/req}$</td>
+<td style="text-align:left"><strong>$0\text{ tokens/req}$（严格零内部碎片）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>元数据结构大小</strong></td>
+<td style="text-align:left">每 $B$ 个 Token 存 1 个块指针：$O(L / B)$</td>
+<td style="text-align:left">每 Token 存 1 个 <code>int32</code> 索引：$O(L)$（仅 4 B/tok，相对 512 KB/tok 占比 $< 0.0008\%$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPU 访存局部性</strong></td>
+<td style="text-align:left">块内 16 个 Token 物理连续，利于合并访存与向量化加载</td>
+<td style="text-align:left">逐 Token 间接查表，需精心设计 <strong>OpenAI Triton</strong> 融合核函数掩盖非连续地址索引开销</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<div class="interactive-widget" data-widget="llmsys-kv-paged"></div>
+<p><strong>动手观察建议（操作上方 KV 显存预算模拟器）</strong>：</p>
+<ul>
+<li><strong>实验 1（复现 Slide 48 的 A800-80G 配置）</strong>：将 GQA KV Heads 调至 <code>32</code>（对应 MHA 架构的 LLaMA-7B），可用 KV 显存调至 <code>60 GB</code>，平均序列长度 <code>512</code>。观察单 Token KV 开销恰好为 <code>512 KB/tok</code>（即 $0.5\text{ MB/tok}$），总可容纳 Token 数约 $60\text{ GB} / 0.5\text{ MB} \approx 122{,}880$，与 Slide 48 命令行中 <code>--max_total_token_num 120000</code> 严丝合缝；此时观察 16-token 块产生的内部碎片率（约 <code>1.56%</code>），当短请求并发更高时碎片比例还会上升，而 Token Attention 可将其彻底归零。</li>
+<li><strong>实验 2（MHA 到 GQA 的并发跃升）</strong>：保持可用 KV 显存 <code>60 GB</code> 与序列长度 <code>4096</code>，把 KV Heads 从 <code>32</code>（LLaMA-1 7B）拉低到 <code>8</code>（LLaMA-3 8B GQA），观察最大并发请求数如何直接暴涨 $4\times$——这就是同等显存池下，架构层 GQA 与系统层 Token Attention 叠加带来的乘数效应。</li>
+</ul>
+<h3 id="3-efficient-router基于未来峰值占用的无-oom-动态合批slides-4346">3. Efficient Router：基于未来峰值占用的无 OOM 动态合批（Slides 43–46）</h3>
+<p>拥有了零碎片的单 Token 显存池后，调度器（<code>Router</code>）面临的核心决策是：<strong>当前运行批次已有若干条正在解码的请求，此时等待队列里来了一条新请求 <code>new req</code>——究竟能不能把它合并进来？</strong></p>
+<ul>
+<li><strong>如果策略过于保守</strong>（例如直接把所有请求的「当前长度 + 最大允许生成长度」相加作为门槛）：大量尚未用完的显存被白白闲置，并发批大小偏低，GPU 算力吃不满；</li>
+<li><strong>如果策略过于激进</strong>（只检查当前这一步有没有空闲槽位）：合并瞬间虽未爆显存，但几步 Decode 之后，所有请求同时生长，瞬间触发 OOM，被迫中断回撤（Swap/Recompute），吞吐断崖式下跌。</li>
+</ul>
+<p><strong>LightLLM Efficient Router</strong> 给出了一个极其优雅的<strong>精确峰值预测解法</strong>：利用不同请求<strong>在不同未来时刻错峰结束并释放显存</strong>的客观规律，精准计算出未来整个生命周期内的最大瞬时 Token 需求 $N_{\text{peak}}$。</p>
+<h4>图解推演（精确复现 Slides 43–46 网格算例）</h4>
+<p>在 Slides 43–46 中，横轴为未来解码时间轴（关键节点 <code>Time 0 → Time 1 → Time 2 → Time 3</code>），纵轴为批次中的 5 条请求（4 条正在运行的黄色请求 + 1 条待合批的绿色 <code>new req</code>）；每个方格代表一个 Token 槽位单位，<strong>黄/绿格</strong>表示已生成并占据 KV Cache 的 Token，<strong>浅蓝格</strong>表示该请求达到最大长度前还可能继续生成的剩余 Token。</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-43.jpg" alt="讲义 Slide 43：Efficient Router Time 0 状态——4 条运行中请求（黄）与 1 条候选新请求 new req（绿）的当前占用及未来最大剩余步数（浅蓝），按结束时刻对齐到 Time 1/2/3" loading="lazy" /><figcaption>讲义 Slide 43：Efficient Router Time 0 状态——4 条运行中请求（黄）与 1 条候选新请求 new req（绿）的当前占用及未来最大剩余步数（浅蓝），按结束时刻对齐到 Time 1/2/3</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-44.jpg" alt="讲义 Slide 44：Efficient Router Time 1 状态——推进 2 步后，底部 2 条请求即将结束前的瞬时总占用达到全周期峰值 31 个单位" loading="lazy" /><figcaption>讲义 Slide 44：Efficient Router Time 1 状态——推进 2 步后，底部 2 条请求即将结束前的瞬时总占用达到全周期峰值 31 个单位</figcaption></figure>
+<p>逐一统计四个关键时间断面的 Token 占用总量：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">关键时间节点（Slide）</th>
+<th style="text-align:left">存活请求与各自占用长度</th>
+<th style="text-align:center">瞬时总 Token 占用 $N(t)$</th>
+<th style="text-align:left">关键状态变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Time 0（Slide 43）</strong></td>
+<td style="text-align:left">第 1 行 $5$、新请求 $4$、第 3 行 $5$、第 4 行 $3$、第 5 行 $4$</td>
+<td style="text-align:center"><strong>$21$</strong></td>
+<td style="text-align:left">合批初始状态（各行剩余上限 $r_i$ 依次为 $4, 3, 3, 2, 2$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Time 1（Slide 44）</strong></td>
+<td style="text-align:left">全部 5 条请求各增长 $+2$：$7 + 6 + 7 + 5 + 6$</td>
+<td style="text-align:center"><strong>$31$（全局峰值）</strong></td>
+<td style="text-align:left">第 4、5 行抵达终点，本步结束后立刻释放 $5 + 6 = 11$ 个槽位</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Time 2（Slide 45）</strong></td>
+<td style="text-align:left">仅剩前 3 行，各自再增长 $+1$：$8 + 7 + 8$</td>
+<td style="text-align:center"><strong>$23$</strong></td>
+<td style="text-align:left">新请求（第 2 行）与第 3 行抵达终点，随后释放 $7 + 8 = 15$ 个槽位</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Time 3（Slide 46）</strong></td>
+<td style="text-align:left">仅剩第 1 行，再增长 $+1$：$9$</td>
+<td style="text-align:center"><strong>$9$</strong></td>
+<td style="text-align:left">最后一条长请求完成，批次全部清空</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>惊人的结论</strong>：</p>
+<ul>
+<li><strong>朴素最坏静态预留</strong>（把每条请求的最大总长直接相加）：$9 + 7 + 8 + 5 + 6 = \mathbf{35}$ 个槽位；</li>
+<li><strong>Efficient Router 精确未来峰值</strong>：$\max(21, 31, 23, 9) = \mathbf{31}$ 个槽位！</li>
+</ul>
+<p>只要显存池总容量 $N_{\text{total}} \ge 31$（即使 $N_{\text{total}} < 35$），<code>Router</code> 就能<strong>在严格保证零 OOM 的数学前提下安全接纳 <code>new req</code></strong>，比保守策略额外榨取出显著的并发批容量！</p>
+<details class="details-box"><summary>完整数学证明：为什么未来峰值必然只出现在请求结束边界？O(m log m) 准入算法推导</summary><div class="details-body"><p>设当前运行批次与待准入候选请求共同构成集合 $\mathcal{B} = \{1, 2, \dots, m\}$。在当前时刻 $t = 0$，第 $i$ 条请求已占用的 KV Token 数为 $l_i \ge 1$，距离其最大允许输出长度的剩余步数为 $r_i \ge 0$。</p>
+<p>假设最坏情况（所有请求均未提前命中 <code>[EOS]</code>，而是完整生成至上限 $r_i$ 后在 $t = r_i$ 步结束并释放全部 $l_i + r_i$ 个槽位）。则在任意未来整数步 $t \in [0, \max_i r_i]$，第 $i$ 条请求处于活跃状态当且仅当 $r_i \ge t$，此时全系统总占用 Token 数为：</p>
+<p>\[N(t) = \sum_{i \in \mathcal{B}:\, r_i \ge t} (l_i + t)\]</p>
+<p><strong>定理（峰值边界性）</strong>：将所有请求按剩余最大步数升序排列 $0 \le r_{(1)} \le r_{(2)} \le \dots \le r_{(m)}$（记 $r_{(0)} = 0$）。则函数 $N(t)$ 在全局 $[0, r_{(m)}]$ 上的最大值必然在离散边界集合 $\{r_{(0)}, r_{(1)}, \dots, r_{(m)}\}$ 中取得。</p>
+<p><strong>证明</strong>：考虑任意相邻两结束时刻之间的半开区间 $t \in (r_{(k-1)}, r_{(k)}]$（当 $r_{(k-1)} < r_{(k)}$ 时）。在该区间内，没有任何请求结束，活跃请求集合 $\mathcal{A}_k = \{i \in \mathcal{B} : r_i \ge r_{(k)}\}$ 保持恒定且非空（$|\mathcal{A}_k| \ge 1$）。因此：</p>
+<p>\[N(t) = \sum_{i \in \mathcal{A}_k} l_i + t \cdot |\mathcal{A}_k|\]</p>
+<p>它是关于 $t$ 的<strong>严格单调递增线性函数</strong>（斜率为正整数 $|\mathcal{A}_k| \ge 1$），故其在该区间上的最大值必在右端点 $t = r_{(k)}$ 处取到！而在穿过 $r_{(k)}$ 进入下一区间时，所有满足 $r_i = r_{(k)}$ 的请求完成并释放显存，$N(t)$ 发生向下跳变。由此得证：</p>
+<p>\[N_{\text{peak}} = \max_{0 \le t \le r_{(m)}} N(t) = \max_{k \in \{0, 1, \dots, m\}} \left[ \left(\sum_{i:\, r_i \ge r_{(k)}} l_i\right) + r_{(k)} \cdot \big|\{i \in \mathcal{B} : r_i \ge r_{(k)}\}\big| \right]\]</p>
+<p><strong>高效准入算法（复杂度 $O(m \log m)$）</strong>：</p>
+<ol>
+<li>将候选集合按 $r_i$ <strong>降序</strong>排列：$r_{[1]} \ge r_{[2]} \ge \dots \ge r_{[m]}$（耗时 $O(m \log m)$）。</li>
+<li>初始化累积当前长度 $S_l = 0$，最大峰值 $N_{\text{peak}} = \sum_{i=1}^m l_i$（对应 $t = 0$）。</li>
+<li>从 $j = 1$ 到 $m$ 顺序扫描：令 $S_l \leftarrow S_l + l_{[j]}$；当 $j$ 走到某个相同 $r$ 值的最后一个元素时，当前恰好有 $j$ 条请求满足 $r_i \ge r_{[j]}$，更新：
+\[N_{\text{peak}} \leftarrow \max\big(N_{\text{peak}},\; S_l + j \cdot r_{[j]}\big)\]</li>
+<li><strong>OOM-Free 准入判定</strong>：当且仅当 $N_{\text{peak}} \le N_{\text{total}}$ 时批准合批。</li>
+</ol>
+<p>对于典型并发量 $m \le 256$，上述算法在 CPU 上耗时仅<strong>数微秒</strong>，完全可被异步流水线隐藏；此外，在生产实践中若用户指定的 <code>max_new_tokens</code> 极度宽松，LightLLM 还支持引入安全系数（<code>router_max_new_token_len</code> 或基于历史输出分布的保守比例因子）替代极端最坏 $r_i$，进一步放大有效吞吐。</p>
+</div></details>
+<h3 id="4-性能基准与消融实验剖析slide-47">4. 性能基准与消融实验剖析（Slide 47）</h3>
+<p>讲义 Slide 47 给出了 LightLLM 在 NVIDIA <strong>A800-80G</strong> 平台上的端到端吞吐对比与核心模块消融实验，完整数据如下：</p>
+<figure class="book-figure"><img src="../../assets/slides/lec30-app-stack-serving/slide-47.jpg" alt="讲义 Slide 47：LightLLM 吞吐基准与消融实验——左图对比 NV Triton + FasterTransformer、TGI、vLLM-0.2.1 与 LightLLM 在三组模型配置下的吞吐；右图量化 TokenAttention 与 Efficient Router 各自的吞吐贡献" loading="lazy" /><figcaption>讲义 Slide 47：LightLLM 吞吐基准与消融实验——左图对比 NV Triton + FasterTransformer、TGI、vLLM-0.2.1 与 LightLLM 在三组模型配置下的吞吐；右图量化 TokenAttention 与 Efficient Router 各自的吞吐贡献</figcaption></figure>
+<h4>实验一：四大框架端到端吞吐对比（Throughput, requests/s）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与硬件配置</th>
+<th style="text-align:center">NV Triton + FasterTransformer</th>
+<th style="text-align:center">TGI</th>
+<th style="text-align:center">vLLM-0.2.1</th>
+<th style="text-align:center">LightLLM</th>
+<th style="text-align:left">LightLLM 加速比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>BLOOM-7B</strong> (<code>1 × A800-80G</code>)</td>
+<td style="text-align:center"><code>2.43</code></td>
+<td style="text-align:center"><code>1.33</code></td>
+<td style="text-align:center"><code>7.05</code></td>
+<td style="text-align:center"><strong><code>9.95</code></strong></td>
+<td style="text-align:left"><code>7.48×</code> TGI / <code>4.09×</code> Triton+FT / <code>1.41×</code> vLLM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLaMA-7B</strong> (<code>1 × A800-80G</code>)</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center"><code>2.70</code></td>
+<td style="text-align:center"><code>5.38</code></td>
+<td style="text-align:center"><strong><code>10.33</code></strong></td>
+<td style="text-align:left"><code>3.83×</code> TGI / <code>1.92×</code> vLLM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLaMA-65B</strong> (<code>8 × A800-80G</code>)</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center"><code>2.86</code></td>
+<td style="text-align:center"><code>2.48</code></td>
+<td style="text-align:center"><strong><code>7.31</code></strong></td>
+<td style="text-align:left"><code>2.56×</code> TGI / <code>2.95×</code> vLLM</td>
+</tr>
+</tbody>
+</table></div>
+<h4>实验二：核心优化消融分析（基于 TGI 基线逐步叠加）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与硬件配置</th>
+<th style="text-align:center">TGI（基线）</th>
+<th style="text-align:center">TGI + TokenAttention</th>
+<th style="text-align:center">TGI + TokenAttention + Efficient Router</th>
+<th style="text-align:left">各阶段边际增益剖析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>LLaMA-7B</strong> (<code>1 × A800-80G</code>)</td>
+<td style="text-align:center"><code>2.70</code></td>
+<td style="text-align:center"><code>10.33</code>（<code>3.83×</code>）</td>
+<td style="text-align:center"><strong><code>10.85</code></strong>（<code>4.02×</code>）</td>
+<td style="text-align:left">TokenAttention 贡献 <code>+282.6%</code> 跃升；Efficient Router 叠加贡献 <code>+5.0%</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLaMA-65B</strong> (<code>8 × A800-80G</code>)</td>
+<td style="text-align:center"><code>2.86</code></td>
+<td style="text-align:center"><code>8.22</code>（<code>2.87×</code>）</td>
+<td style="text-align:center"><strong><code>8.53</code></strong>（<code>2.98×</code>）</td>
+<td style="text-align:left">TokenAttention 贡献 <code>+187.4%</code> 跃升；Efficient Router 叠加贡献 <code>+3.8%</code></td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">实验归因 · 从数据中读懂三大系统瓶颈</div>
+<ol>
+<li><strong>为什么 TokenAttention 贡献了最核心的 2.87×–3.83× 吞吐跃升？</strong> 在早期 TGI 中，显存碎片与保守预分配严重限制了 GPU 上可同时驻留的活跃批大小 $B$。正如第二节 Roofline 推导所揭示的，在 Decode Memory-Bound 区间内，吞吐几乎与 $B$ 成正比；TokenAttention 将 KV 碎片压至零，直接把最大并发批大小放大数倍。</li>
+<li><strong>为什么 Efficient Router 进一步带来 +3.8% 至 +5.0% 的净增益？</strong> 在显存池已满载的稳态下，Efficient Router 靠错峰释放定理在不触发 OOM 抢占回撤的前提下额外挤出约 10%–15% 的并发余量，直接转化为纯吞吐提升。</li>
+<li><strong>为什么在 8 卡 LLaMA-65B 上，vLLM-0.2.1（2.48 req/s）反而低于 TGI（2.86 req/s），而 LightLLM 冲上 7.31 req/s？</strong> 早期 vLLM-0.2.1 采用重度基于 Ray 的多卡同步调度架构，在 8 卡张量并行下每步 Decode 的控制面同步与 Python 调度开销占据可观比例；LightLLM 通过轻量化多进程异步 RPC 与三进程解耦流水线将跨卡协调开销压至极低，从而在多卡大模型上维持 <code>2.95×</code> 领先优势。</li>
+</ol>
+</div>
+<h3 id="5-完整部署与客户端调用代码slide-48">5. 完整部署与客户端调用代码（Slide 48）</h3>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># Run web server using docker</span>
+pip install -r requirements.txt
+docker pull ghcr.io/modeltc/lightllm:main
+docker run -it --gpus all -p 8080:8080 \
+  --shm-size 1g -v your_local_path:/data/ \
+  ghcr.io/modeltc/lightllm:main /bin/bash
+python setup.py install
+pip install triton==2.0.0.dev20221202
+python -m lightllm.server.api_server --model_dir /path/llama-7B \
+  --host 0.0.0.0 \
+  --port 8080 \
+  --tp 1 \
+  --max_total_token_num 120000
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Make queries</span>
+<span class="hljs-keyword">import</span> time
+<span class="hljs-keyword">import</span> requests
+<span class="hljs-keyword">import</span> json
+
+url = <span class="hljs-string">&#x27;http://localhost:8080/generate&#x27;</span>
+headers = {<span class="hljs-string">&#x27;Content-Type&#x27;</span>: <span class="hljs-string">&#x27;application/json&#x27;</span>}
+data = {
+    <span class="hljs-string">&#x27;inputs&#x27;</span>: <span class="hljs-string">&#x27;Funniest joke ever:&#x27;</span>,
+    <span class="hljs-string">&quot;parameters&quot;</span>: {
+        <span class="hljs-string">&#x27;do_sample&#x27;</span>: <span class="hljs-literal">False</span>,
+        <span class="hljs-string">&#x27;ignore_eos&#x27;</span>: <span class="hljs-literal">False</span>,
+        <span class="hljs-string">&#x27;max_new_tokens&#x27;</span>: <span class="hljs-number">1024</span>,
+    }
+}
+response = requests.post(url, headers=headers, data=json.dumps(data))
+<span class="hljs-keyword">if</span> response.status_code == <span class="hljs-number">200</span>:
+    <span class="hljs-built_in">print</span>(response.json())
+<span class="hljs-keyword">else</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&#x27;Error:&#x27;</span>, response.status_code, response.text)
+</code></pre>
+<hr>
+<h2 id="六五大-llm-服务框架横向选型矩阵与工程自测">六、五大 LLM 服务框架横向选型矩阵与工程自测</h2>
+<h3 id="1-横向架构选型对比">1. 横向架构选型对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">框架</th>
+<th style="text-align:left">核心技术栈与执行后端</th>
+<th style="text-align:left">批处理与 KV 显存管理</th>
+<th style="text-align:left">核心优势</th>
+<th style="text-align:left">典型部署场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>NVIDIA Triton + LightSeq / TensorRT-LLM</strong></td>
+<td style="text-align:left">C++ Triton Server + CUDA/TensorRT-LLM（或 FasterTransformer / LightSeq）</td>
+<td style="text-align:left">动态批处理 / In-flight Batching + Paged KV（TensorRT-LLM）</td>
+<td style="text-align:left">极致硬件算子优化、多框架统一服务标准、云边通吃</td>
+<td style="text-align:left">对单卡极限延迟/吞吐有严苛要求、具备深厚 CUDA/C++ 运维团队的大型生产集群</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Hugging Face TGI</strong></td>
+<td style="text-align:left">Rust Web Server + gRPC + Python TP Shards（NCCL/RCCL）</td>
+<td style="text-align:left">连续批处理 + FlashAttention + PagedAttention</td>
+<td style="text-align:left">Docker 一键部署、原生 HF 生态、OpenTelemetry/Prometheus 监控完备、多芯片支持（NVIDIA/AMD/Inferentia2/Gaudi2）</td>
+<td style="text-align:left">中大型企业快速上线标准化开源 LLM 推理服务</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>OpenLLM</strong></td>
+<td style="text-align:left">Python + BentoML 服务运行时</td>
+<td style="text-align:left">封装多后端推理引擎 + LoRA 适配</td>
+<td style="text-align:left">极简 CLI、与 LangChain/LlamaIndex 强组合能力、方便自带微调模型上线</td>
+<td style="text-align:left">快速构建多模型编排应用与微调模型原型服务</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MLC LLM</strong></td>
+<td style="text-align:left">Apache TVM Unity 编译栈 + 平台原生运行时（C++/Swift/Kotlin/JS）</td>
+<td style="text-align:left">编译期权重量化 + 算子融合 + 静态内存规划</td>
+<td style="text-align:left">摆脱 Python 依赖、原生运行于手机/PC/浏览器（WebGPU）与异构消费级芯片</td>
+<td style="text-align:left">隐私敏感本地助手、离线边缘推理、游戏内嵌 NPC 对话</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LightLLM</strong></td>
+<td style="text-align:left">三进程异步（HTTP/Router/Detok）+ OpenAI Triton 核函数</td>
+<td style="text-align:left">Token Attention（$B=1$ 零内碎片）+ Efficient Router 峰值预测动态合批</td>
+<td style="text-align:left">极高并发吞吐、零内部碎片、多卡异步轻量调度、代码简洁易二次开发</td>
+<td style="text-align:left">超高并发在线文本生成、需要极限压榨 GPU HBM 与吞吐的云端服务</td>
+</tr>
+</tbody>
+</table></div>
+<div class="takeaway">
+<p><strong>全讲核心工程法则总结</strong>：</p>
+<ol>
+<li><strong>应用栈分层解耦</strong>：离线数据管线 + 向量库解决「知识时效性」，编排层解决「多步任务流与工具调用」，缓存/校验/LLMOps 解决「成本、安全与数据飞轮迭代」。</li>
+<li><strong>Decode 吞吐第一定律</strong>：在 $B \ll I_{\text{ridge}}$ 的访存受限区间，提升单卡吞吐的核心抓手始终是<strong>扩大有效批大小 $B$</strong>（云端靠零碎片 KV Cache 与动态合批）或<strong>压缩权重搬运字节数</strong>（端侧靠 4-bit 分组量化与编译期算子融合）。</li>
+<li><strong>显存管理与调度必须协同设计</strong>：单靠精细的 KV Cache 管理（Token Attention / PagedAttention）只能消除空间碎片；唯有配合面向未来时间线的精确准入调度（Efficient Router）与无 GIL 阻塞的异步流水线，才能把显存余量稳定转化为无 OOM、低抖动的生产吞吐。</li>
+</ol>
+</div>
+<h3 id="2-工程自测题quiz">2. 工程自测题（Quiz）</h3>
+<details class="problem-details">
+<summary>自测 1：团队计划上线一个基于 7B 开源模型的企业知识库问答系统。请对照 LLM App Stack 指出「应用层 GPTCache」「向量数据库」与「底层 Token Attention KV Cache」三者各自缓存什么数据、命中后分别跳过哪部分计算？</summary>
+<div class="details-body">
+<ol>
+<li><strong>向量数据库（如 Pinecone / Faiss / Weaviate）</strong>：存储<strong>离线知识库文档切片的稠密嵌入向量</strong>与原文元数据；查询时跳过对海量文档的在线前向编码与线性扫描，直接以 ANN 索引召回 Top-$k$ 上下文片段拼接进 Prompt。</li>
+<li><strong>应用层 GPTCache（LLM Cache）</strong>：存储<strong>历史用户查询嵌入与最终完整回答文本的映射</strong>；当新 Query 与历史 Query 的语义相似度 $\cos(q, q') \ge \tau$ 时直接返回缓存回答，<strong>完全跳过底层 LLM 的 Prefill 与 Decode 推理</strong>。</li>
+<li><strong>底层 Token Attention KV Cache</strong>：存储<strong>当前活跃请求的每一层 Transformer 历史 Token 的 Key/Value 张量</strong>；每生成一个新 Token 时跳过对历史所有 Token 的 $K, V$ 重算，将单步注意力计算复杂度从 $O(t^2 d)$ 降至 $O(t d)$。</li>
+</ol>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测 2：某服务使用 LightLLM 在单张 80 GB GPU 上部署 LLaMA-3-8B（FP16，L=32 层，GQA n_kv=8，d_h=128）。假设模型权重加框架激活共占用 18 GB 显存，求可设置的 --max_total_token_num 理论上限；若改用旧架构 LLaMA-1-7B（MHA n_kv=32），该上限变化多少倍？</summary>
+<div class="details-body">
+<ol>
+<li><strong>可用 KV 显存预算</strong>：$M_{\text{avail}} = 80 - 18 = 62\text{ GB} = 62 \times 1024\text{ MB} = 63{,}488\text{ MB}$。</li>
+<li><strong>LLaMA-3-8B（GQA, $n_{\text{kv}} = 8$）单 Token KV 开销</strong>：
+\[M_{\text{KV/tok}} = 2 \times 32 \times 8 \times 128 \times 2\text{ Bytes} = 131{,}072\text{ Bytes} = 0.125\text{ MB/tok}\]
+理论最大 Token 槽位数：
+\[N_{\text{total}} = \left\lfloor \frac{63{,}488}{0.125} \right\rfloor = 507{,}904\text{ tokens}\]</li>
+<li><strong>LLaMA-1-7B（MHA, $n_{\text{kv}} = 32$）</strong>：$n_{\text{kv}}$ 扩大为 $4\times$，单 Token KV 开销变为 $0.5\text{ MB/tok}$，同等 $62\text{ GB}$ 剩余显存下上限缩减为 <strong>$1/4$</strong>（约 $126{,}976\text{ tokens}$，这正对应 Slide 48 生产配置中的 <code>--max_total_token_num 120000</code>）。</li>
+</ol>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测 3：在 LightLLM Efficient Router 中，假设当前显存池总容量为 N_total = 40，运行中已有 3 条请求：(l1=6, r1=5)、(l2=8, r2=2)、(l3=7, r3=2)。此时新请求 (l4=5, r4=3) 到达，请严格计算未来峰值占用 N_peak，并判断 Efficient Router 与「朴素最大总长预留法」分别会做出什么准入决策。</summary>
+<div class="details-body">
+<p>将 4 条请求按剩余最大步数 $r_i$ 升序排列：</p>
+<ul>
+<li>$t = 0$：$N(0) = 6 + 8 + 7 + 5 = 26$</li>
+<li>$t = 2$（请求 2、3 结束前，全部 4 条存活，各 $+2$）：$N(2) = (6+2) + (8+2) + (7+2) + (5+2) = 26 + 4 \times 2 = \mathbf{34}$</li>
+<li>$t = 3$（请求 2、3 已释放，仅请求 1、4 存活，各 $+3$）：$N(3) = (6+3) + (5+3) = 17$</li>
+<li>$t = 5$（仅请求 1 存活，$+5$）：$N(5) = 6 + 5 = 11$</li>
+</ul>
+<p>因此：</p>
+<ul>
+<li><strong>Efficient Router 精确峰值</strong>：$N_{\text{peak}} = \max(26, 34, 17, 11) = 34 \le 40 \implies$ <strong>批准合批</strong>，且数学保证整个未来周期绝不会 OOM。</li>
+<li><strong>朴素最大总长预留法</strong>：$\sum_{i=1}^4 (l_i + r_i) = (6+5) + (8+2) + (7+2) + (5+3) = 11 + 10 + 9 + 8 = 38 \le 40$（本例勉强放行）；但若新请求变为 $(l_4=8, r_4=3)$，朴素预留需 $41 > 40$ 而<strong>拒绝</strong>，而 Efficient Router 峰值仅 $34 + 3 = 37 \le 40$ 仍可<strong>安全放行</strong>。</li>
+</ul>
+</div>
+</details>
+<details class="problem-details">
+<summary>自测 4：为什么 TGI 使用 Rust 编写 Web Server / Batcher、LightLLM 采用三进程异步拆解，而 MLC LLM 却要在编译期把模型彻底编成 C++/Swift/WebGPU 原生库？这三类架构选择分别对应什么核心硬件/运行时瓶颈？</summary>
+<div class="details-body">
+<ul>
+<li><strong>TGI（Rust 控制面 + Python 计算面）与 LightLLM（三进程异步解耦）</strong>：面向<strong>高并发数据中心多卡 GPU 集群</strong>。核心瓶颈在于 Python GIL 会让并发 HTTP 接入、JSON 解析、Tokenizer/Detokenizer 阻塞下一次 GPU Kernel 发射，导致昂贵的 H100/A800 在步间空转。因此通过 Rust 或多进程 IPC 将 CPU 控制面与 GPU 计算面彻底并行化。</li>
+<li><strong>MLC LLM（全编译期原生库 + 零 Python 运行时）</strong>：面向<strong>消费级端侧异构设备（手机、浏览器、PC）</strong>。此类环境通常并发仅为 $B = 1$（不存在高并发网关瓶颈），真正的瓶颈是<strong>严苛的内存容量限制、极低的片外带宽、缺失 Python/PyTorch 运行时环境以及高度碎片化的底层图形 API（Metal / Vulkan / OpenCL / WebGPU）</strong>。通过编译期 4-bit 权重量化、反量化算子融合与静态内存规划生成轻量原生二进制库，是端侧落地的唯一高效路径。</li>
+</ul>
+</div>
+</details>
+<hr>
+<h2 id="七参考文献slide-49">七、参考文献（Slide 49）</h2>
+<ol>
+<li>Andreessen Horowitz (a16z). <em>Emerging Architectures for LLM Applications</em>. https://a16z.com/emerging-architectures-for-llm-applications/</li>
+<li>Superwise AI. <em>Considerations &amp; Best Practices for LLM Architectures</em>. https://superwise.ai/blog/considerations-best-practices-for-llm-architectures/</li>
+<li>Chip Huyen (2023). <em>Building LLM applications for production</em>. https://huyenchip.com/2023/04/11/llm-engineering.html</li>
+<li>Better Programming. <em>Frameworks for Serving LLMs</em>. https://betterprogramming.pub/frameworks-for-serving-llms-60b7f7b23407</li>
+<li>NVIDIA Developer Blog. <em>Fast and Scalable AI Model Deployment with NVIDIA Triton Inference Server</em>. https://developer.nvidia.com/blog/fast-and-scalable-ai-model-deployment-with-nvidia-triton-inference-server/</li>
+<li>Hugging Face. <em>Text Generation Inference (TGI) Documentation</em>. https://huggingface.co/docs/text-generation-inference/en/index</li>
+<li>Databricks. <em>Databricks Workflows &amp; Delta Live Tables Documentation</em>. https://docs.databricks.com/en/workflows/index.html</li>
+<li>KDnuggets (2023). <em>Why Vector Databases are Important for LLMs</em>. https://www.kdnuggets.com/2023/06/vector-databases-important-llms.html</li>
+<li>Spot Intelligence (2023). <em>LLM Orchestration Frameworks</em>. https://spotintelligence.com/2023/11/17/llm-orchestration-frameworks/</li>
+<li>Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim, &amp; Byung-Gon Chun (2022). <em>Orca: A Distributed Serving System for Transformer-Based Generative Models</em>. In 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI '22), pp. 521–538.</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec29-distserve-hao-zhang/"><span class="pager-dir">← 上一节 (L29)</span><span class="pager-title">L29 · DistServe（特邀）</span></a>
+        <a class="pager-card next" href="../hw1-cuda/"><span class="pager-dir">下一节 (HW1) →</span><span class="pager-title">HW1 · CUDA 编程</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一llm-应用架构栈llm-app-stack">一、LLM 应用架构栈（LLM App Stack）</a></li><li class="toc-h3"><a href="#1-数据预处理与向量嵌入层data-preprocessing-embedding">1. 数据预处理与向量嵌入层（Data Preprocessing / Embedding）</a></li><li class="toc-h3"><a href="#2-提示词构建与编排层prompt-construction-retrieval-slides-1012">2. 提示词构建与编排层（Prompt Construction / Retrieval · Slides 10–12）</a></li><li class="toc-h3"><a href="#3-提示词执行中间件与托管层prompt-execution-inference-slides-1317">3. 提示词执行、中间件与托管层（Prompt Execution / Inference · Slides 13–17）</a></li><li class="toc-h3"><a href="#4-自主-ai-智能体闭环autonomous-ai-agents-slide-18">4. 自主 AI 智能体闭环（Autonomous AI Agents · Slide 18）</a></li><li class="toc-h2"><a href="#二llm-推理服务框架全景与-triton-服务栈">二、LLM 推理服务框架全景与 Triton 服务栈</a></li><li class="toc-h3"><a href="#1-先正名两个triton的本质区别slide-21">1. 先正名：两个「Triton」的本质区别（Slide 21）</a></li><li class="toc-h3"><a href="#2-nvidia-triton-核心能力与动态批处理slides-2223">2. NVIDIA Triton 核心能力与动态批处理（Slides 22–23）</a></li><li class="toc-h3"><a href="#3-triton-lightseq-tensorrt-llm-协同架构slide-24">3. Triton + LightSeq / TensorRT-LLM 协同架构（Slide 24）</a></li><li class="toc-h3"><a href="#4-实战部署nvidia-triton-fastertransformerslides-2526">4. 实战部署：NVIDIA Triton + FasterTransformer（Slides 25–26）</a></li><li class="toc-h2"><a href="#三开箱即用的云端框架tgi-与-openllm">三、开箱即用的云端框架：TGI 与 OpenLLM</a></li><li class="toc-h3"><a href="#1-hugging-face-text-generation-inferencetgi-slides-2729">1. Hugging Face Text Generation Inference（TGI · Slides 27–29）</a></li><li class="toc-h3"><a href="#2-openllmslides-3031">2. OpenLLM（Slides 30–31）</a></li><li class="toc-h2"><a href="#四端侧编译与本地推理mlc-llmslides-3235">四、端侧编译与本地推理：MLC LLM（Slides 32–35）</a></li><li class="toc-h3"><a href="#1-三阶段编译流水线与跨平台原生运行时slides-3233">1. 三阶段编译流水线与跨平台原生运行时（Slides 32–33）</a></li><li class="toc-h3"><a href="#2-本地端侧-llm-的四大核心优势slide-34">2. 本地端侧 LLM 的四大核心优势（Slide 34）</a></li><li class="toc-h3"><a href="#3-完整部署与-openai-兼容客户端代码slide-35">3. 完整部署与 OpenAI 兼容客户端代码（Slide 35）</a></li><li class="toc-h2"><a href="#五lightllm-深度剖析异步流水线token-attention-与-efficient-router">五、LightLLM 深度剖析：异步流水线、Token Attention 与 Efficient Router</a></li><li class="toc-h3"><a href="#1-三进程异步协作架构slide-37">1. 三进程异步协作架构（Slide 37）</a></li><li class="toc-h3"><a href="#2-token-attention单-token-粒度的零碎片-kv-cacheslides-3842">2. Token Attention：单 Token 粒度的零碎片 KV Cache（Slides 38–42）</a></li><li class="toc-h3"><a href="#3-efficient-router基于未来峰值占用的无-oom-动态合批slides-4346">3. Efficient Router：基于未来峰值占用的无 OOM 动态合批（Slides 43–46）</a></li><li class="toc-h3"><a href="#4-性能基准与消融实验剖析slide-47">4. 性能基准与消融实验剖析（Slide 47）</a></li><li class="toc-h3"><a href="#5-完整部署与客户端调用代码slide-48">5. 完整部署与客户端调用代码（Slide 48）</a></li><li class="toc-h2"><a href="#六五大-llm-服务框架横向选型矩阵与工程自测">六、五大 LLM 服务框架横向选型矩阵与工程自测</a></li><li class="toc-h3"><a href="#1-横向架构选型对比">1. 横向架构选型对比</a></li><li class="toc-h3"><a href="#2-工程自测题quiz">2. 工程自测题（Quiz）</a></li><li class="toc-h2"><a href="#七参考文献slide-49">七、参考文献（Slide 49）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

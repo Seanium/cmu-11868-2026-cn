@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 15：分布式训练显存优化（DeepSpeed ZeRO） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="训练显存账本、ZeRO Stage 1/2/3、Offload、激活重计算与通信开销分析" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec15-zero/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/" class="active"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L15 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 15：分布式训练显存优化（DeepSpeed ZeRO）</h1>
+        <p class="chapter-subtitle">训练显存账本、ZeRO Stage 1/2/3、Offload、激活重计算与通信开销分析</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec15-zero/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 混合精度显存账本</div>
+    <p>量化拆解 DDP 单卡显存构成（$16N$ / $20N$ 静态状态 + 激活 + 临时缓冲与碎片），揭示优化器状态占据 75%–80% 显存的结构性冗余。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · ZeRO-1/2/3 三级分片</div>
+    <p>沿优化器状态（$P_{os}$）、梯度（$P_{os+g}$）、参数（$P_{os+g+p}$）逐级切分冗余，逐拍追踪 NCCL ReduceScatter、Reduce、AllGather 与 Broadcast 生命周期。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · 通信量与显存定量界</div>
+    <p>从 Ring 集合通信第一性原理推导 ZeRO-1/2 零额外通信（$2\Psi$）与 ZeRO-3 $1.5\times$ 通信（$3\Psi$）的精确代价，并结合交互模拟器验证千亿级切分拐点。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · ZeRO-R、ZeRO++ 与 3D 并行</div>
+    <p>整合分区激活重计算、定长缓冲区、显存碎片整理、ZeRO++ 低比特量化/分层通信，以及 ZeRO + PP + TP 三维并行拓扑映射。</p>
+  </div>
+</div>
+<p>本讲聚焦大规模分布式训练中的核心显存瓶颈，以 <strong>DeepSpeed ZeRO</strong>（Rajbhandari et al., SC 2020）及其通信演进 <strong>ZeRO++</strong>（Wang et al., ICLR 2024）为主线，系统拆解如何在保持数据并行高计算效率的同时，将模型状态显存冗余消除至线性可扩（$1/K$）。前序集合通信与数据并行基础见 <a href="../lec12-data-parallel/">Lecture 12 · 分布式数据并行 DDP</a>，张量与流水线并行见 <a href="../lec13-model-parallel/">Lecture 13 · 模型并行训练</a>，单卡动态显存复用见 <a href="../lec08-transformer-acc/">Lecture 08 · GPU 上的 Transformer 加速</a>，配套分布式训练实验见 <a href="../hw5-distributed/">Assignment 5 · 分布式训练</a>。</p>
+<hr>
+<h2 id="一分布式训练的效率-显存困境">一、分布式训练的效率-显存困境</h2>
+<h3 id="1-数据并行ddp与模型并行mp的根本权衡">1. 数据并行（DDP）与模型并行（MP）的根本权衡</h3>
+<p>在多卡分布式训练中，标准数据并行（Distributed Data Parallel, DDP）将训练数据按批维度切分给各个计算节点，每次迭代严格执行四步闭环：</p>
+<pre><code class="hljs language-text">Data ──(1. Partition)──▶ [Worker 0 | Worker 1 | Worker 2 | Worker 3]
+                                │ (2. Forward + Backward: 计算各自 local grad)
+                                ▼
+                     [local grad 0..3]
+                                │ (3. AllReduce: 聚合计算全局平均梯度)
+                                ▼
+                     [param update 0..3]  (4. 各卡独立更新本地完整参数与优化器状态)
+</code></pre>
+<p>与之相对，模型并行（Model Parallelism）将模型本身的计算与显存拆分到多张 GPU 上，典型形式包括按层切分的<strong>流水线并行</strong>（Pipeline Parallelism, PP）与按算子矩阵行列切分的<strong>张量并行</strong>（Tensor Parallelism, TP）。两类并行范式在硬件效率与显存效率上呈现尖锐互补：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">并行范式</th>
+<th style="text-align:left">核心优势</th>
+<th style="text-align:left">核心短板</th>
+<th style="text-align:left">实测瓶颈证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>模型并行</strong>（TP / PP）</td>
+<td style="text-align:left"><strong>显存效率高</strong>：参数、梯度与优化器状态天然分摊至多卡</td>
+<td style="text-align:left"><strong>计算/通信效率低</strong>：层内 AllReduce 或跨阶段激活通信频繁，易受跨机互联带宽拖累</td>
+<td style="text-align:left">使用 Megatron-LM 跨节点训练 <strong>40B</strong> 模型时，仅能达到硬件峰值算力的 <strong>5%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>数据并行</strong>（DDP）</td>
+<td style="text-align:left"><strong>计算/通信效率高</strong>：前反向完全独立，梯度同步粒度粗且易于与反向计算重叠</td>
+<td style="text-align:left"><strong>显存效率极低</strong>：每张 GPU 都冗余保存一整份完整模型状态</td>
+<td style="text-align:left">单卡无法容纳百亿/千亿参数模型的静态状态，训练直接触发 OOM</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">核心问题定义</div>
+<p>分布式训练显存优化的核心目标是：<strong>保留 DDP 的计算图独立性与高算力利用率，同时消除各卡之间完全重复的模型状态存储</strong>，使原本只能靠跨节点模型并行勉强运行的百亿至万亿参数模型，能够在数据并行维度上实现显存容量随卡数 $K$ 线性扩展。</p>
+</div>
+<hr>
+<h2 id="二混合精度-ddp-的显存构成与定量账本">二、混合精度 DDP 的显存构成与定量账本</h2>
+<h3 id="1-混合精度-adam-训练的逐项显存拆解">1. 混合精度 Adam 训练的逐项显存拆解</h3>
+<p>现代大语言模型训练普遍采用 <strong>FP16/BF16 计算 + FP32 参数更新</strong> 的混合精度范式。设模型总参数量为 $N$（部分文献记作 $\Phi$），批大小为 $b$，序列长度为 $\text{len}$，层数为 $n_{\text{layer}}$，隐藏维度为 $d$。</p>
+<p>在标准 <strong>Adam</strong> 优化器下，参数 $x_t$、一阶动量 $m_t$ 与二阶原始矩（方差估计）$v_t$ 的第 $t+1$ 步更新规则为：</p>
+<div class="formula-card">
+<div class="box-label">Adam 优化器更新方程</div>
+<p>\[
+\begin{aligned}
+m_{t+1} &= \beta_1 m_t + (1 - \beta_1)\nabla \ell(x_t) \\
+v_{t+1} &= \beta_2 v_t + (1 - \beta_2)\bigl(\nabla \ell(x_t)\bigr)^2 \\
+\hat{m}_{t+1} &= \frac{m_{t+1}}{1 - \beta_1^{t+1}}, \qquad \hat{v}_{t+1} = \frac{v_{t+1}}{1 - \beta_2^{t+1}} \\
+x_{t+1} &= x_t - \frac{\eta}{\sqrt{\hat{v}_{t+1}} + \epsilon}\,\hat{m}_{t+1}
+\end{aligned}
+\]</p>
+<blockquote>
+<p><strong>勘误注记</strong>：课程第 6 页幻灯片在 $m_{t+1}$ 一式中误将加号写为减号 $m_{t+1} = \beta_1 m_t - (1 - \beta_1)\nabla\ell(x_t)$；由于末行参数更新已执行减法 $x_{t+1} = x_t - \dots \hat{m}_{t+1}$，标准梯度下降方向要求 $m_{t+1}$ 沿 $+\nabla\ell(x_t)$ 做指数移动平均。</p>
+</blockquote>
+</div>
+<p>为何混合精度训练不能直接用 FP16 维护优化器状态？根源在于 FP16 仅有 <strong>10 位尾数</strong>（机器精度 $\approx 2^{-10} \approx 9.77 \times 10^{-4}$）和 <strong>5 位指数</strong>（最小正规数 $2^{-14} \approx 6.1 \times 10^{-5}$）：当学习率 $\eta \sim 10^{-4}$ 时，单步更新量 $\Delta x = \eta \hat{m}_{t+1}/(\sqrt{\hat{v}_{t+1}} + \epsilon)$ 往往远小于权重本身 $x_t$ 的最后一位精度（ULP），在 FP16 下相加会直接发生<strong>精度吞噬（Swamping / Underflow）</strong>，导致参数停滞不更新。因此，优化器必须在 <strong>FP32（4 字节/参数）</strong> 下维护主权重副本与动量/方差状态。</p>
+<p>由此，单卡在混合精度 DDP 下需要存储的显存可分为<strong>模型状态</strong>（Model States）与<strong>剩余状态</strong>（Residual States）两大类：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">显存类别</th>
+<th style="text-align:left">具体组成</th>
+<th style="text-align:center">精度</th>
+<th style="text-align:left">单卡字节公式（参数量 $N$）</th>
+<th style="text-align:center">占静态状态比例（$M=16$ / $M=12$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>模型参数（Parameters）</strong></td>
+<td style="text-align:left">前反向计算所用低精度权重</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:left">$2N$</td>
+<td style="text-align:center">10.0% / 12.5%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>反向梯度（Gradients）</strong></td>
+<td style="text-align:left">反向传播生成的低精度局部梯度</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:left">$2N$</td>
+<td style="text-align:center">10.0% / 12.5%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>优化器状态（Optimizer States）</strong></td>
+<td style="text-align:left">FP32 主参数（$4N$）、FP32 一阶动量 $m$（$4N$）、FP32 二阶方差 $v$（$4N$）；若保留独立 FP32 梯度副本则再加 $4N$</td>
+<td style="text-align:center">FP32</td>
+<td style="text-align:left">$M \cdot N$（$M = 16$ 或 $12$）</td>
+<td style="text-align:center"><strong>80.0% / 75.0%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>前向激活（Activations）</strong></td>
+<td style="text-align:left">各层前向保存的中间隐藏状态（供反向求导）</td>
+<td style="text-align:center">FP16</td>
+<td style="text-align:left">简化主项 $2 \cdot b \cdot \text{len} \cdot n_{\text{layer}} \cdot d$（实际含注意力与 FFN 中间张量）</td>
+<td style="text-align:center">随 $b, \text{len}$ 动态增长</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>临时缓冲区（Temporary Buffers）</strong></td>
+<td style="text-align:left">AllReduce 或梯度范数计算前展平融合的连续张量缓冲</td>
+<td style="text-align:center">FP16/FP32</td>
+<td style="text-align:left">取决于单次融合规模</td>
+<td style="text-align:center">峰值突刺</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存碎片（Fragmentation）</strong></td>
+<td style="text-align:left">长短生命周期张量交错分配导致的不可用空洞</td>
+<td style="text-align:center">—</td>
+<td style="text-align:left">极端情况下可达总显存的 <strong>30%</strong></td>
+<td style="text-align:center">隐性浪费</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">两种常见口径统一：$20N$（$M=16$）与 $16N$（$M=12$）为何相差 $4N$？</div>
+<p>阅读讲义与原始论文时，容易遇到两个略有差异的静态显存系数，二者完全源于<strong>是否长期驻留一份独立的 FP32 梯度副本</strong>：</p>
+<ul>
+<li><strong>讲义 $20N$ 口径（$M = 16$，对应 Slide 6 / 11 / 12）</strong>：优化器状态计入 FP32 参数（$4N$）+ <strong>FP32 梯度（$4N$）</strong> + FP32 动量（$4N$）+ FP32 方差（$4N$）= $16N$，加上 FP16 参数（$2N$）与 FP16 梯度（$2N$），总计 <strong>$20N + \text{act}$</strong>。许多分布式框架在开启梯度累加（Gradient Accumulation）时会常驻 FP32 梯度缓存以防低精度累加溢出，正对应此口径。</li>
+<li><strong>ZeRO 原论文 $16N$ 口径（$M = 12$，对应 Slide 17 / 71 基准表与下方模拟器）</strong>：优化器仅常驻 FP32 主参数、动量与方差三项（$12N$），反向梯度以 FP16 存储并在优化器核函数内即时转为 FP32 消费，总计 <strong>$16N + \text{act}$</strong>。</li>
+<li><strong>广义表达（Slide 64）</strong>：记优化器单参数占用 $M$ 字节（典型取 $M \in \{8, 12, 16\}$；如不维护 FP32 主权重或轻量优化器时 $M=8$），则单卡静态显存统一写为 <strong>$(4 + M)N$</strong>。</li>
+</ul>
+</div>
+<h3 id="2-16-层-transformer-冗余视图与典型大模型实算">2. 16 层 Transformer 冗余视图与典型大模型实算</h3>
+<p>考虑一个 16 层 Transformer 在 2 张 GPU（<code>GPU0</code> 处理 <code>Data0</code>，<code>GPU1</code> 处理 <code>Data1</code>）上运行标准 DDP。若将每层的各部分显存绘制为网格单元，两张卡的显存布局完全镜像重复：</p>
+<pre><code class="hljs language-text">GPU 0 (Data 0)                                  GPU 1 (Data 1)
+[Layer 01 ... Layer 16]  ── FP16 Parameters     [Layer 01 ... Layer 16]  ── FP16 Parameters
+[Layer 01 ... Layer 16]  ── FP16 Gradients      [Layer 01 ... Layer 16]  ── FP16 Gradients
+[Layer 01 ... Layer 16]  ── FP32 Gradients      [Layer 01 ... Layer 16]  ── FP32 Gradients
+[Layer 01 ... Layer 16]  ── FP32 Variance       [Layer 01 ... Layer 16]  ── FP32 Variance
+[Layer 01 ... Layer 16]  ── FP32 Momentum       [Layer 01 ... Layer 16]  ── FP32 Momentum
+[Layer 01 ... Layer 16]  ── FP32 Parameters     [Layer 01 ... Layer 16]  ── FP32 Parameters
+  ▲ 绿区（FP32 优化器状态）占单卡静态显存的 75%–80%，且在 K 张卡上完全重复存储 K 份！
+</code></pre>
+<p>代入两个真实大语言模型参数规模，仅<strong>静态模型状态</strong>（尚未计入前向激活、临时缓冲区与碎片）就已远超单卡显存容量：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">参数量 $N$</th>
+<th style="text-align:center">FP16 参数（$2N$）</th>
+<th style="text-align:center">FP16 梯度（$2N$）</th>
+<th style="text-align:center">优化器状态（$16N$ / $12N$）</th>
+<th style="text-align:center">单卡静态总显存（$20N$ 口径 / $16N$ 口径）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>LLaMA-3 8B</strong></td>
+<td style="text-align:center">$8 \times 10^9$</td>
+<td style="text-align:center">16 GB</td>
+<td style="text-align:center">16 GB</td>
+<td style="text-align:center"><strong>128 GB</strong> / 96 GB</td>
+<td style="text-align:center"><strong>160 GB</strong> / 128 GB</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 175B</strong></td>
+<td style="text-align:center">$175 \times 10^9$</td>
+<td style="text-align:center">350 GB</td>
+<td style="text-align:center">350 GB</td>
+<td style="text-align:center"><strong>2,800 GB</strong> / 2,100 GB</td>
+<td style="text-align:center"><strong>3,500 GB</strong> / 2,800 GB</td>
+</tr>
+</tbody>
+</table></div>
+<p>此外，实际训练中还必须警惕两项<strong>非模型状态隐性开销</strong>：</p>
+<ol>
+<li><strong>临时缓冲区（Temporary Buffers）</strong>：为提高通信带宽利用率，梯度 AllReduce 或全局梯度范数裁剪（Gradient Norm Clipping）通常将所有层的梯度拼接到一个扁平的连续缓冲（Flattened Buffer）中统一处理；对于 175B 模型，一次全量扁平化缓冲本身就可能瞬间吃掉数百 GB 显存。</li>
+<li><strong>显存碎片（Memory Fragmentation）</strong>：频繁分配与释放不同大小的短期张量（如前向激活、临时梯度），会与长期驻留张量（参数、优化器状态）交错排列，导致即便总空闲显存充足，仍因缺乏足够大的连续显存块而触发 OOM——极端情况下碎片浪费可达 <strong>30%</strong>。</li>
+</ol>
+<hr>
+<h2 id="三显存优化技术路线与-zero-三级分片">三、显存优化技术路线与 ZeRO 三级分片</h2>
+<h3 id="1-四类主流显存优化路线对比">1. 四类主流显存优化路线对比</h3>
+<p>在深入 ZeRO 之前，先定位分布式训练显存压缩的四条正交工程路线：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">优化路线</th>
+<th style="text-align:left">核心机制</th>
+<th style="text-align:left">显存收益</th>
+<th style="text-align:left">主要代价与局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>ZeRO 状态分片</strong></td>
+<td style="text-align:left">跨数据并行卡切分优化器状态、梯度与参数</td>
+<td style="text-align:left">静态显存最高降低 <strong>$K\times$</strong>（如 7.5B 模型在 4 卡上从 <strong>120 GB → 30 GB</strong>）</td>
+<td style="text-align:left">Stage 1/2 零额外通信；Stage 3 通信量升至 DDP 的 $1.5\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>激活显存压缩</strong></td>
+<td style="text-align:left">激活重计算（Activation Checkpointing）与激活量化/压缩</td>
+<td style="text-align:left">将激活显存从 $O(n_{\text{layer}})$ 降至 $O(\sqrt{n_{\text{layer}}})$ 或更低</td>
+<td style="text-align:left">重计算引入约 $33\%$ 额外前向计算开销</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>CPU 卸载（CPU Offload）</strong></td>
+<td style="text-align:left">将优化器状态或参数卸载至主机内存，按需通过 PCIe 搬运</td>
+<td style="text-align:left">突破单机 GPU 显存上限</td>
+<td style="text-align:left"><strong>CPU–GPU–CPU 往返传输可能占据高达 50% 的训练时间</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存高效优化器</strong></td>
+<td style="text-align:left">维护更粗粒度的参数与梯度统计量（如 Adafactor 行列分解、8-bit Adam）</td>
+<td style="text-align:left">直接缩小系数 $M$</td>
+<td style="text-align:left">可能引入超参敏感度变化或轻微收敛折损</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>ZeRO</strong>（Zero Redundancy Optimizer，实现于微软 <strong>DeepSpeed</strong>，并在 PyTorch 中演化为 <strong>FSDP</strong>）的核心思想是：<strong>在数据并行 $K$ 张卡之间，按 $P_{os}$（优化器状态）→ $P_{os+g}$（梯度）→ $P_{os+g+p}$（参数）三个阶段逐步消除完全重复的状态副本</strong>。</p>
+<hr>
+<h3 id="2-zero-stage-1pos切分优化器状态">2. ZeRO Stage 1（$P_{os}$）：切分优化器状态</h3>
+<h4>设计洞察</h4>
+<p>在标准 DDP 中，所有 $K$ 张卡做完 <code>AllReduce</code> 后拿到完全相同的全局平均梯度，随后每张卡都在本地重复执行一模一样的 Adam 更新。既然优化器状态占静态显存的 $75\%$–$80\%$，完全可以将参数索引划分为 $K$ 个互不相交的分区，<strong>每张 GPU 只存储并更新属于自己那 $1/K$ 分区的优化器状态</strong>，更新完成后再把新的 FP16 参数同步回其他卡。</p>
+<h4>逐拍执行流程（以 $K = 2$ 卡、16 层 Transformer 为例）</h4>
+<p>设 <code>GPU0</code> 负责前 8 层的优化器状态分区，<code>GPU1</code> 负责后 8 层的优化器状态分区。两张卡仍各自持有完整的 16 层 FP16 参数与 FP16 梯度缓冲：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">步序</th>
+<th style="text-align:left">阶段与操作</th>
+<th style="text-align:left"><code>GPU0</code> 行为</th>
+<th style="text-align:left"><code>GPU1</code> 行为</th>
+<th style="text-align:center">涉及集合通信原语</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>1</strong></td>
+<td style="text-align:left"><strong>前向传播（Forward）</strong></td>
+<td style="text-align:left">用完整 FP16 参数处理 <code>Data0</code>，逐层生成激活与 <code>Loss0</code></td>
+<td style="text-align:left">用完整 FP16 参数处理 <code>Data1</code>，逐层生成激活与 <code>Loss1</code></td>
+<td style="text-align:center">无</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>2</strong></td>
+<td style="text-align:left"><strong>反向传播（Backward）</strong></td>
+<td style="text-align:left">从 <code>Loss0</code> 反向逐层计算全部 16 层的本地 FP16 梯度</td>
+<td style="text-align:left">从 <code>Loss1</code> 反向逐层计算全部 16 层的本地 FP16 梯度</td>
+<td style="text-align:center">无</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>3</strong></td>
+<td style="text-align:left"><strong>梯度归约散射</strong></td>
+<td style="text-align:left">收集 <code>GPU1</code> 的前 8 层梯度并求均值，写入本地前 8 层 <strong>FP32 全局梯度</strong></td>
+<td style="text-align:left">收集 <code>GPU0</code> 的后 8 层梯度并求均值，写入本地后 8 层 <strong>FP32 全局梯度</strong></td>
+<td style="text-align:center"><strong><code>ncclReduceScatter</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4</strong></td>
+<td style="text-align:left"><strong>局部优化器更新</strong></td>
+<td style="text-align:left">仅对前 8 层依次更新 FP32 方差 → FP32 动量 → FP32 主参数</td>
+<td style="text-align:left">仅对后 8 层依次更新 FP32 方差 → FP32 动量 → FP32 主参数</td>
+<td style="text-align:center">无</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>5</strong></td>
+<td style="text-align:left"><strong>权重降精度回写</strong></td>
+<td style="text-align:left">将更新后的前 8 层 FP32 参数拷贝转为 FP16 参数</td>
+<td style="text-align:left">将更新后的后 8 层 FP32 参数拷贝转为 FP16 参数</td>
+<td style="text-align:center">无</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>6</strong></td>
+<td style="text-align:left"><strong>参数全收集</strong></td>
+<td style="text-align:left">广播自己更新好的前 8 层 FP16 权重，并接收后 8 层新权重</td>
+<td style="text-align:left">广播自己更新好的后 8 层 FP16 权重，并接收前 8 层新权重</td>
+<td style="text-align:center"><strong><code>ncclAllGather</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="hljs language-text">ZeRO-1 单步闭环通信视角（与 DDP AllReduce 完全同构）：
+  本地全量 FP16 梯度 ──▶ [ncclReduceScatter] ──▶ 各卡仅持 1/K 全局梯度
+                                                      │ (各卡仅更新 1/K 的 FP32 优化器状态与主权重)
+                                                      ▼
+  全卡完整新 FP16 权重 ◀── [ncclAllGather]  ◀── 各卡仅持 1/K 更新后 FP16 权重
+</code></pre>
+<h4>显存公式</h4>
+<p>\[
+M_{\text{ZeRO-1}} = 2N + 2N + \frac{M \cdot N}{K} = 4N + \frac{M \cdot N}{K}
+\]
+当 $K$ 足够大时，单卡静态显存趋近于 $4N$：在 $M=12$ 口径下最高压缩 <strong>$4\times$</strong>（$16N \to 4N$）；在 $M=16$ 口径下最高压缩 <strong>$5\times$</strong>（$20N \to 4N$）。</p>
+<hr>
+<h3 id="3-zero-stage-2posg进一步切分梯度">3. ZeRO Stage 2（$P_{os+g}$）：进一步切分梯度</h3>
+<h4>设计洞察</h4>
+<p>在 ZeRO-1 中，每张卡在反向传播期间仍然保留了全部 $N$ 个参数的 FP16 梯度，直到反向彻底结束才做 <code>ReduceScatter</code>。但仔细观察反向传播的<strong>严格逆序依赖</strong>：当反向传播刚算完最后几层的梯度时，这些梯度对于不负责该分区的 GPU 而言，一旦通过归约发送给负责该分区的目标 GPU，<strong>就再也没有任何用处了</strong>，无需等到整张网络反传完毕，可以<strong>立即释放</strong>！</p>
+<h4>逐拍执行流程（以 $K = 4$ 卡、分区 $M_0, M_1, M_2, M_3$ 为例）</h4>
+<p>将全部模型层由浅至深分为 4 个连续分区 $M_0, M_1, M_2, M_3$，分别由 <code>GPU0, GPU1, GPU2, GPU3</code> 永久持有其优化器状态与归约后的梯度：</p>
+<ol>
+<li><strong>反传至最深分区 $M_3$</strong>：<code>GPU0, 1, 2</code> 开辟临时缓冲计算 $M_3$ 的本地梯度；</li>
+<li><strong>归约 $M_3$</strong>：<code>GPU0, 1, 2</code> 执行 <strong><code>ncclReduce</code></strong>，将 $M_3$ 梯度归约求和并发送至负责人 <code>GPU3</code>；</li>
+<li><strong>即时释放 $M_3$</strong>：<code>GPU0, 1, 2</code> <strong>立即删除</strong>本地 $M_3$ 临时梯度，仅 <code>GPU3</code> 持久保留 $M_3$ 全局梯度；</li>
+<li><strong>反传至 $M_2$</strong>：<code>GPU0, 1, 3</code> 在临时缓冲中计算 $M_2$ 本地梯度 → 执行 <strong><code>ncclReduce</code></strong> 发送至负责人 <code>GPU2</code> → <code>GPU0, 1, 3</code> <strong>立即删除</strong> $M_2$ 临时梯度，仅 <code>GPU2</code> 保留；</li>
+<li><strong>依次推进至 $M_1$ 与 $M_0$</strong>：分别归约至 <code>GPU1</code> 与 <code>GPU0</code> 并即时释放非负责卡上的临时梯度；</li>
+<li><strong>参数更新与同步</strong>：每张卡各自用持久保留的 $1/K$ 梯度更新本地 $1/K$ 优化器状态与主权重，转为 FP16 后执行 <strong><code>ncclAllGather</code></strong> 同步最新权重。</li>
+</ol>
+<pre><code class="hljs language-text">反向传播时间轴（从 Loss 端逆向推进）：
+  计算 M3 梯度 ─▶ ncclReduce(M3 → GPU3) ─▶ GPU 0,1,2 释放 M3
+  计算 M2 梯度 ─▶ ncclReduce(M2 → GPU2) ─▶ GPU 0,1,3 释放 M2
+  计算 M1 梯度 ─▶ ncclReduce(M1 → GPU1) ─▶ GPU 0,2,3 释放 M1
+  计算 M0 梯度 ─▶ ncclReduce(M0 → GPU0) ─▶ GPU 1,2,3 释放 M0
+  结果：任一时刻各卡持久梯度仅 1/K，且梯度 Reduce 可与前一层反传计算并行重叠！
+</code></pre>
+<h4>显存公式</h4>
+<p>持久梯度从 $2N$ 压缩为 $\frac{2N}{K}$（忽略单个分桶临时缓冲的常数开销）：
+\[
+M_{\text{ZeRO-2}} = 2N + \frac{2N}{K} + \frac{M \cdot N}{K} = 2N + \frac{(2 + M)N}{K}
+\]
+当 $K \to \infty$ 时，单卡静态显存趋近于 $2N$：在 $M=12$ 口径下最高压缩 <strong>$8\times$</strong>（$16N \to 2N$），这正是课程 Slide 65 所强调的「不增加任何通信量即可获得最高 $8\times$ 显存缩减」；在 $M=16$ 口径下最高压缩 <strong>$10\times$</strong>（$20N \to 2N$）。</p>
+<hr>
+<h3 id="4-zero-stage-3posgp彻底切分模型参数">4. ZeRO Stage 3（$P_{os+g+p}$）：彻底切分模型参数</h3>
+<h4>设计洞察</h4>
+<p>当模型大到 $2N$ 本身就超过单卡显存上限（例如 GPT-3 175B 的 FP16 参数高达 350 GB）时，仅切分优化器状态与梯度已不够，必须连 <strong>FP16 参数本身</strong>也按 $K$ 份切分到各张 GPU 上。由于任何一层的前向与反向计算只在极短的时间窗口内用到该层的参数，ZeRO-3 采用<strong>按需即时拉取、用完即毁</strong>（Fetch-on-Demand &amp; Discard-Immediately）的策略。</p>
+<h4>逐拍执行流程（以 $K = 4$ 卡、参数分 4 段为例）</h4>
+<p>初始状态下，<code>GPU0</code> 仅持久化存储 Part 1 参数，<code>GPU1</code> 仅存储 Part 2，<code>GPU2</code> 仅存储 Part 3，<code>GPU3</code> 仅存储 Part 4。</p>
+<p><strong>第一阶段：前向传播（Forward Pass）</strong></p>
+<ol>
+<li><strong>Part 1</strong>：<code>GPU0</code> 通过 <strong><code>ncclBroadcast</code></strong>（若按层内细粒度切片则为 <code>ncclAllGather</code>）将 Part 1 的 FP16 参数发送给 <code>GPU1, 2, 3</code> → 四张卡在各自本地数据上并行计算 Part 1 各层的前向输出与激活 → <strong><code>GPU1, 2, 3</code> 立即删除 Part 1 参数</strong>，<code>GPU0</code> 保留自己的持久分片；</li>
+<li><strong>Part 2</strong>：<code>GPU1</code> 广播 Part 2 参数 → 四张卡计算 Part 2 前向 → <code>GPU0, 2, 3</code> 删除 Part 2 参数；</li>
+<li><strong>Part 3</strong>：<code>GPU2</code> 广播 Part 3 参数 → 四张卡计算 Part 3 前向 → <code>GPU0, 1, 3</code> 删除 Part 3 参数；</li>
+<li><strong>Part 4</strong>：<code>GPU3</code> 广播 Part 4 参数 → 四张卡计算 Part 4 前向并得出各自 Loss。</li>
+</ol>
+<p><strong>第二阶段：反向传播（Backward Pass）</strong></p>
+<ol>
+<li><strong>Part 4</strong>：四张卡刚用完 Part 4 参数（无需二次广播，若已释放则由 <code>GPU3</code> 重广播）→ 计算 Part 4 局部梯度 → 按 ZeRO-2 方式将 Part 4 梯度 <strong><code>ncclReduce</code></strong> 至 <code>GPU3</code> → <strong><code>GPU0, 1, 2</code> 同时删除 Part 4 参数与梯度</strong>；</li>
+<li><strong>Part 3</strong>：由于前向时非负责卡已经删掉了 Part 3 参数，<code>GPU2</code> 必须<strong>再次广播</strong> Part 3 参数给 <code>GPU0, 1, 3</code> → 四张卡计算 Part 3 局部梯度 → <strong><code>ncclReduce</code></strong> 梯度至 <code>GPU2</code> → <strong><code>GPU0, 1, 3</code> 同时删除 Part 3 参数与梯度</strong>；</li>
+<li><strong>Part 2 与 Part 1</strong>：完全对称地依次由 <code>GPU1</code>、<code>GPU0</code> 重新广播参数 → 反向计算 → 梯度归约回负责人 → 非负责人删除临时参数与梯度。</li>
+</ol>
+<p><strong>第三阶段：本地优化器更新</strong></p>
+<ul>
+<li>此时每张 GPU 恰好手握自己负责那 $1/K$ 分区的<strong>完整全局梯度、FP32 优化器状态与 FP16 参数</strong>，直接本地完成 Adam 更新即可——<strong>不再需要迭代末尾的 <code>AllGather</code></strong>（因为下一次迭代的前向传播会按需广播最新参数）。</li>
+</ul>
+<h4>显存公式</h4>
+<p>模型状态全部三项均按 $K$ 均分，彻底消除随模型规模增长的常驻冗余项：
+\[
+M_{\text{ZeRO-3}} = \frac{2N}{K} + \frac{2N}{K} + \frac{M \cdot N}{K} = \frac{(4 + M)N}{K}
+\]
+静态显存随 GPU 数量 $K$ 实现严格<strong>线性缩减</strong>（$K\times$）。</p>
+<hr>
+<h2 id="四显存与集合通信量的严格定量分析">四、显存与集合通信量的严格定量分析</h2>
+<h3 id="1-静态显存与通信量总表">1. 静态显存与通信量总表</h3>
+<p>设单份低精度模型参数（或梯度）的数据总量为 $\Psi$ 字节（即 FP16 下 $\Psi = 2N\text{ bytes}$）。在 $K$ 卡数据并行集群上，四种方案的显存占用与单步集合通信量对比如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方案</th>
+<th style="text-align:left">单卡静态显存公式（广义 $M$）</th>
+<th style="text-align:left">$M=12$ 口径</th>
+<th style="text-align:left">$M=16$ 口径</th>
+<th style="text-align:center">最大显存压缩比（$M=12$）</th>
+<th style="text-align:left">每步集合通信构成</th>
+<th style="text-align:center">单卡通信量（大 $K$ 近似）</th>
+<th style="text-align:center">相对 DDP 通信倍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>标准 DDP</strong></td>
+<td style="text-align:left">$4N + MN$</td>
+<td style="text-align:left">$16N$</td>
+<td style="text-align:left">$20N$</td>
+<td style="text-align:center">$1\times$</td>
+<td style="text-align:left">梯度 <code>AllReduce</code>（= <code>ReduceScatter</code> + <code>AllGather</code>）</td>
+<td style="text-align:center">$2\Psi$</td>
+<td style="text-align:center">$1.0\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ZeRO-1</strong>（$P_{os}$）</td>
+<td style="text-align:left">$4N + \dfrac{MN}{K}$</td>
+<td style="text-align:left">$4N + \dfrac{12N}{K}$</td>
+<td style="text-align:left">$4N + \dfrac{16N}{K}$</td>
+<td style="text-align:center"><strong>$4\times$</strong></td>
+<td style="text-align:left">梯度 <code>ReduceScatter</code> + 更新后权重 <code>AllGather</code></td>
+<td style="text-align:center">$2\Psi$</td>
+<td style="text-align:center"><strong>$1.0\times$</strong>（零额外开销）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ZeRO-2</strong>（$P_{os+g}$）</td>
+<td style="text-align:left">$2N + \dfrac{(2+M)N}{K}$</td>
+<td style="text-align:left">$2N + \dfrac{14N}{K}$</td>
+<td style="text-align:left">$2N + \dfrac{18N}{K}$</td>
+<td style="text-align:center"><strong>$8\times$</strong></td>
+<td style="text-align:left">梯度逐分区 <code>Reduce</code>/<code>ReduceScatter</code> + 权重 <code>AllGather</code></td>
+<td style="text-align:center">$2\Psi$</td>
+<td style="text-align:center"><strong>$1.0\times$</strong>（零额外开销）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ZeRO-3</strong>（$P_{os+g+p}$）</td>
+<td style="text-align:left">$\dfrac{(4+M)N}{K}$</td>
+<td style="text-align:left">$\dfrac{16N}{K}$</td>
+<td style="text-align:left">$\dfrac{20N}{K}$</td>
+<td style="text-align:center"><strong>$K\times$</strong>（线性）</td>
+<td style="text-align:left">前向权重 <code>AllGather</code>/<code>Broadcast</code> + 反向权重 <code>AllGather</code>/<code>Broadcast</code> + 反向梯度 <code>ReduceScatter</code>/<code>Reduce</code></td>
+<td style="text-align:center"><strong>$3\Psi$</strong></td>
+<td style="text-align:center"><strong>$1.5\times$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>展开推导：基于 Ring 集合通信模型证明 ZeRO-1/2 零额外通信与 ZeRO-3 的精确通信比</summary><div class="details-body"><p>考虑 $K$ 张 GPU 组成的逻辑环（Ring）拓扑，单份全量模型参数（或全量梯度）的数据量为 $\Psi$ 字节，切分为 $K$ 个等长分片，每片大小为 $\Psi / K$ 字节。</p>
+<p><strong>1. 三个基础集合原语的单卡发送/接收流量</strong></p>
+<ul>
+<li><strong>Ring ReduceScatter</strong>：将各卡长度为 $\Psi$ 的向量规约求和并分散至各卡（每卡最终得到 $\Psi/K$）。共需 $K - 1$ 轮环上传输，每轮每张卡发送并接收一个分片（$\Psi/K$ 字节）。故单卡收发总流量（记单向传输量，即带宽瓶颈决定量）为：
+\[V_{\text{RS}} = (K - 1) \cdot \frac{\Psi}{K} = \frac{K - 1}{K}\Psi\]</li>
+<li><strong>Ring AllGather</strong>：将各卡手握的 $\Psi/K$ 分片拼接为全卡共享的完整 $\Psi$ 向量。同样需 $K - 1$ 轮环上传输，每轮每卡收发 $\Psi/K$ 字节，故单卡单向流量为：
+\[V_{\text{AG}} = (K - 1) \cdot \frac{\Psi}{K} = \frac{K - 1}{K}\Psi\]</li>
+<li><strong>Ring AllReduce</strong>：算法上严格等于一次 ReduceScatter 串联一次 AllGather：
+\[V_{\text{AR}} = V_{\text{RS}} + V_{\text{AG}} = 2\,\frac{K - 1}{K}\Psi \xrightarrow{K \gg 1} 2\Psi\]</li>
+</ul>
+<p><strong>2. 逐阶段核对总通信量</strong></p>
+<ul>
+<li><strong>标准 DDP</strong>：执行一次全梯度 <code>AllReduce</code>，通信量为：
+\[V_{\text{DDP}} = 2\,\frac{K - 1}{K}\Psi\]</li>
+<li><strong>ZeRO-1</strong>：用一次全梯度 <code>ReduceScatter</code>（$\frac{K-1}{K}\Psi$）替代 AllReduce 的前半段，本地更新完 $1/K$ 参数后，再用一次 FP16 权重 <code>AllGather</code>（$\frac{K-1}{K}\Psi$）替代 AllReduce 的后半段。两者之和恰好与 DDP 完全相等：
+\[V_{\text{ZeRO-1}} = V_{\text{RS}}(\text{grad}) + V_{\text{AG}}(\text{param}) = 2\,\frac{K - 1}{K}\Psi = V_{\text{DDP}}\]</li>
+<li><strong>ZeRO-2</strong>：把一次性大 <code>ReduceScatter</code> 拆为反向传播过程中按分区触发的 $K$ 次 <code>Reduce</code>（每次针对第 $i$ 个大小 $\Psi/K$ 的分片归约到负责人 GPU $i$）。对每张卡而言，累计发送非己分片 $(K-1)\cdot \frac{\Psi}{K}$、接收属己分片的归约结果总和亦等价于一次完整的 <code>ReduceScatter</code> 流量 $\frac{K-1}{K}\Psi$；末尾权重 <code>AllGather</code> 仍为 $\frac{K-1}{K}\Psi$。总计：
+\[V_{\text{ZeRO-2}} = 2\,\frac{K - 1}{K}\Psi = V_{\text{DDP}}\]</li>
+<li><strong>ZeRO-3</strong>：
+<ol>
+<li>前向传播逐段收集/广播全部 $K$ 段参数：每张卡需获取不属于自己的 $K-1$ 段参数，流量 $V_{\text{fwd-param}} = \frac{K-1}{K}\Psi$；</li>
+<li>反向传播需<strong>再次</strong>收集/广播参数（注：若最后一段参数在前向结束后立即接续反向则可省去第 $K$ 段的重拉取，通信量为 $\frac{K-1}{K}\cdot\frac{K-1}{K}\Psi$，大 $K$ 下仍趋近 $\Psi$）；</li>
+<li>反向传播按分区 <code>ReduceScatter</code> 梯度：流量 $V_{\text{bwd-grad}} = \frac{K-1}{K}\Psi$；</li>
+<li>优化器本地更新后无需再做 <code>AllGather</code>。
+三项相加得：
+\[V_{\text{ZeRO-3}} = 3\,\frac{K - 1}{K}\Psi \xrightarrow{K \gg 1} 3\Psi\]</li>
+</ol>
+</li>
+</ul>
+<p><strong>3. 澄清「$3\times$」与「$1.5\times$」的表述关系</strong></p>
+<ul>
+<li>讲义 Slide 65 写「Total 3x communication overhead」是以<strong>单份全模型参数体积 $\Psi$</strong> 为基准单位（前向参数 $1\Psi$ + 反向参数 $1\Psi$ + 反向梯度 $1\Psi$ = $3\Psi$）；</li>
+<li>而基线 DDP 本身已经需要 <code>ReduceScatter</code>（$1\Psi$）+ <code>AllGather</code>（$1\Psi$）= $2\Psi$。因此，ZeRO-3 相对于标准 DDP 的<strong>净通信倍增比</strong>严格为：
+\[\frac{V_{\text{ZeRO-3}}}{V_{\text{DDP}}} = \frac{3\,\frac{K-1}{K}\Psi}{2\,\frac{K-1}{K}\Psi} = \mathbf{1.5\times}\]</li>
+</ul>
+<p><strong>4. 隐藏通信延迟的关键机制：异步预取与计算重叠</strong>
+在实际 DeepSpeed / FSDP 实现中，ZeRO-3 的前向/反向参数 <code>AllGather</code> 并非阻塞等待——系统会在计算第 $l$ 层时，在独立 CUDA Stream 上提前异步预取（Prefetch）第 $l+1$ 层的参数分片，同时将第 $l+1$ 层的梯度 <code>ReduceScatter</code> 与第 $l$ 层的反向矩阵乘并行重叠。只要单层计算耗时大于单层通信耗时（即高算术强度、足够大的微批大小与 NVLink 高带宽互联），这多出来的 $0.5\times$ 通信可以被大部分隐藏。</p>
+</div></details>
+<h3 id="2-交互式验证zero-stage-03-显存与通信拐点模拟">2. 交互式验证：ZeRO Stage 0–3 显存与通信拐点模拟</h3>
+<p>下方的交互模拟器内置了经典 ZeRO 论文口径（$M = 12$，即 $2\Phi$ 参数 + $2\Phi$ 梯度 + $12\Phi$ 优化器状态 = $16\Phi$ 静态显存），可实时观察模型规模 $\Phi$、数据并行卡数 $N_d$（即 $K$）与 ZeRO Stage 之间的相变关系：</p>
+<div class="interactive-widget"><div data-widget="llmsys-zero-mem"></div></div>
+<p><strong>动手探索与拐点观察建议</strong>：</p>
+<ol>
+<li><strong>验证 7B 模型的单卡越界与 Stage 1 收益</strong>：保持 $\Phi = 7\text{B}$、$N_d = 8$，将 Stage 从 <code>0 (DDP)</code> 拨至 <code>1 (ZeRO-1)</code>。观察静态显存如何从 <code>112.0 GB</code>（直接爆掉单卡 80 GB H100）骤降至 <code>38.5 GB</code>，同时每步集合通信量保持 <code>2.0Φ</code> 不变。</li>
+<li><strong>定位 70B 模型的 Stage 2 显存硬地板</strong>：将 $\Phi$ 拉至 <code>70B</code>、$N_d$ 拉至最大 <code>64</code>，停在 <code>Stage 2</code>。此时即使有 64 张卡，梯度与优化器状态合起来仅剩 <code>15.3 GB</code>，但未切分的 FP16 参数仍死死卡在 <code>140.0 GB</code>（单卡显存的不可压缩地板 $2\Phi$），单卡总计 <code>155.3 GB</code> 依然无法放入 80 GB H100。</li>
+<li><strong>触发 Stage 3 线性缩放与通信相变</strong>：紧接上一步，仅将 Stage 从 <code>2</code> 拨至 <code>3</code>。观察单卡静态显存瞬间从 <code>155.3 GB</code> 暴跌至 <code>17.5 GB</code>（削减 <strong>88.7%</strong>），代价是集合通信量从 <code>2.0Φ</code> 跃升至 <code>3.0Φ</code>。再反向减小 $N_d$，验证 70B 模型在 ZeRO-3 下最少需要多少张 80 GB 卡才能容纳静态状态（提示：$1120 / 80 = 14$，即 2 节点 16 卡）。</li>
+</ol>
+<hr>
+<h2 id="五超越模型状态zero-r-剩余显存优化与-zero-通信压缩">五、超越模型状态：ZeRO-R 剩余显存优化与 ZeRO++ 通信压缩</h2>
+<p>切分完参数、梯度与优化器状态（ZeRO-DP）后，<strong>剩余显存（Residual Memory）</strong>与<strong>跨节点集合通信瓶颈</strong>会浮出水面成为新的主导限制。课程围绕四个核心系统技术展开：</p>
+<h3 id="1-zero-r消除激活缓冲区与碎片三大剩余开销">1. ZeRO-R：消除激活、缓冲区与碎片三大剩余开销</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">优化组件</th>
+<th style="text-align:left">解决的硬件/系统痛点</th>
+<th style="text-align:left">核心实现机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>分区激活检查点</strong>（Partitioned Activation Checkpointing, $P_a$）</td>
+<td style="text-align:left">张量并行（TP）虽然切分了权重，但每层输入/输出激活在各 TP 卡上天然存在<strong>完整冗余副本</strong>（如 LayerNorm 输入、Dropout 残差输入）</td>
+<td style="text-align:left">将需要保留用于反向重计算的激活检查点按张量并行度 $N_{\text{MP}}$ <strong>均匀切分</strong>到各 TP 卡上；反向传播需要重算某层时，先通过 <code>AllGather</code> 临时拼回该层激活，算完即删，使激活显存再降 <strong>$N_{\text{MP}}\times$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>定长缓冲区</strong>（Constant Size Buffers, CB）</td>
+<td style="text-align:left">现代框架常把所有参数/梯度融合成一个超大扁平连续缓冲来跑 AllReduce，虽然跑满带宽，但缓冲区随模型参数 $N$ 线性膨胀导致 OOM</td>
+<td style="text-align:left">类比 PyTorch DDP 的梯度分桶（Bucketing），采用<strong>固定上限大小的缓冲区</strong>（例如固定几百 MB）分批执行集合通信：既足够大以饱和 NVLink/IB 带宽，又将峰值临时显存锁定在常数级 $O(1)$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存碎片整理</strong>（Memory Defragmentation, MD）</td>
+<td style="text-align:left">长寿命张量（模型参数、优化器状态、保留的激活检查点）与短寿命张量（反向即弃的激活与临时梯度）混杂分配，极端碎片率高达 <strong>30%</strong></td>
+<td style="text-align:left">按张量生命周期实施<strong>分区隔离管理</strong>：将长寿命对象集中连续存放，将短寿命对象隔离在独立动态池中（必要时原地搬移压缩空闲块）；结合 <a href="../lec08-transformer-acc/">Lecture 08 · LightSeq2</a> 的静态生命周期槽位复用，可进一步消除动态分配碎片</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-zero面向跨节点低带宽集群的通信压缩iclr-2024">2. ZeRO++：面向跨节点低带宽集群的通信压缩（ICLR 2024）</h3>
+<p>当集群扩展至多机、微批大小变小时，ZeRO-3 的 $3\Psi$ 通信（尤其是每步两次全参数 <code>AllGather</code>）在跨机网络（以太网 / 低带宽 InfiniBand）上会成为严重瓶颈。<strong>ZeRO++</strong>（Wang et al., ICLR 2024）针对 ZeRO-3 的三次通信分别给出定向优化，可将跨节点通信总量压低多达 <strong>$4\times$</strong>：</p>
+<pre><code class="hljs language-text">标准 ZeRO-3 单步跨节点通信（3Ψ）：
+  [前向参数 AllGather: FP16, 跨全集群] ──▶ 1.0Ψ
+  [反向参数 AllGather: FP16, 跨全集群] ──▶ 1.0Ψ
+  [反向梯度 ReduceScatter: FP16, 跨全集群] ──▶ 1.0Ψ
+
+ZeRO++ 三重通信压缩：
+  ① qwZ（前向权重块级量化）：前向参数广播/AllGather 从 FP16 量化为 INT8（Zero-point 量化）──▶ 通信量减半（0.5Ψ）
+  ② hpZ（分层参数切分）：每个多卡节点内维护一份完整参数副本，反向参数 AllGather 仅走节点内高速 NVLink ──▶ 消除反向跨机通信（0Ψ 跨机）
+  ③ qgZ（反向梯度量化归约）：反向 ReduceScatter 将梯度从 FP16 量化为 INT8 或 INT4 ──▶ 通信量压缩 2×–4×（0.25Ψ–0.5Ψ）
+</code></pre>
+<div class="formula-card">
+<div class="box-label">ZeRO++ 核心技术要点：分块零点量化（Block-wise Zero-point Quantization）</div>
+<p>对一个权重张量按固定元素块大小（Block）独立计算量化缩放因子 $s$ 与零点 $z$，将 FP16 映射为 INT8（或梯度映射为 INT4）：
+\[
+q = \text{clamp}\!\left(\left\lfloor \frac{x}{s} \right\rceil + z,\; q_{\min},\; q_{\max}\right), \qquad \hat{x} = s\,(q - z)
+\]
+按块独立量化大幅缩小了单个量化区间内的离群值动态范围，避免全局量化导致的精度崩塌；同时所有前反向矩阵乘与优化器更新依然在高精度下完成，<strong>量化仅作用于网络通信链路上的载荷压缩</strong>（关于量化误差与离群通道处理详见下讲 <a href="../lec16-quantization1/">Lecture 16 · 模型量化基础</a>）。</p>
+</div>
+<blockquote>
+<p><strong>工程权衡提示</strong>：<strong>hpZ（Hierarchical Partitioning）</strong> 以「用单节点内多卡显存换取跨节点网络带宽」为代价——节点内每张卡需多存约 $2N / K_{\text{intra}}$ 的参数副本（例如 8 卡单机内每卡多存 $2N/8$），但彻底消灭了反向传播期间最昂贵的跨机参数同步。</p>
+</blockquote>
+<hr>
+<h2 id="六规模化实测基准与-3d-并行拓扑">六、规模化实测基准与 3D 并行拓扑</h2>
+<h3 id="1-万亿参数级理论显存基准表32-gb-v100-集群">1. 万亿参数级理论显存基准表（32 GB V100 集群）</h3>
+<p>原论文基于 32 GB V100 集群（最多 1,024 卡，采用 $M=12$ 即 $16N$ 静态显存口径），测算了 <strong>7.5B</strong>、<strong>128B</strong> 与 <strong>1T（1,000B）</strong> 三种模型在不同数据并行度 $K$ 与三个 ZeRO 阶段下的单卡静态显存（<strong>加粗数字</strong>代表该列首次落入单张 32 GB V100 容量边界的配置）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">数据并行度 $K$（DP）</th>
+<th style="text-align:center">7.5B：$P_{os}$</th>
+<th style="text-align:center">7.5B：$P_{os+g}$</th>
+<th style="text-align:center">7.5B：$P_{os+g+p}$</th>
+<th style="text-align:center">128B：$P_{os}$</th>
+<th style="text-align:center">128B：$P_{os+g}$</th>
+<th style="text-align:center">128B：$P_{os+g+p}$</th>
+<th style="text-align:center">1T：$P_{os}$</th>
+<th style="text-align:center">1T：$P_{os+g}$</th>
+<th style="text-align:center">1T：$P_{os+g+p}$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>1</strong></td>
+<td style="text-align:center">120 GB</td>
+<td style="text-align:center">120 GB</td>
+<td style="text-align:center">120 GB</td>
+<td style="text-align:center">2,048 GB</td>
+<td style="text-align:center">2,048 GB</td>
+<td style="text-align:center">2,048 GB</td>
+<td style="text-align:center">16,000 GB</td>
+<td style="text-align:center">16,000 GB</td>
+<td style="text-align:center">16,000 GB</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4</strong></td>
+<td style="text-align:center">52.5 GB</td>
+<td style="text-align:center">41.3 GB</td>
+<td style="text-align:center"><strong>30 GB</strong></td>
+<td style="text-align:center">896 GB</td>
+<td style="text-align:center">704 GB</td>
+<td style="text-align:center">512 GB</td>
+<td style="text-align:center">7,000 GB</td>
+<td style="text-align:center">5,500 GB</td>
+<td style="text-align:center">4,000 GB</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>16</strong></td>
+<td style="text-align:center">35.6 GB</td>
+<td style="text-align:center"><strong>21.6 GB</strong></td>
+<td style="text-align:center">7.5 GB</td>
+<td style="text-align:center">608 GB</td>
+<td style="text-align:center">368 GB</td>
+<td style="text-align:center">128 GB</td>
+<td style="text-align:center">4,750 GB</td>
+<td style="text-align:center">2,875 GB</td>
+<td style="text-align:center">1,000 GB</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>64</strong></td>
+<td style="text-align:center"><strong>31.4 GB</strong></td>
+<td style="text-align:center">16.6 GB</td>
+<td style="text-align:center">1.88 GB</td>
+<td style="text-align:center">536 GB</td>
+<td style="text-align:center">284 GB</td>
+<td style="text-align:center"><strong>32 GB</strong></td>
+<td style="text-align:center">4,187 GB</td>
+<td style="text-align:center">2,218 GB</td>
+<td style="text-align:center">250 GB</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>256</strong></td>
+<td style="text-align:center">30.4 GB</td>
+<td style="text-align:center">15.4 GB</td>
+<td style="text-align:center">0.47 GB</td>
+<td style="text-align:center">518 GB</td>
+<td style="text-align:center">263 GB</td>
+<td style="text-align:center">8 GB</td>
+<td style="text-align:center">4,046 GB</td>
+<td style="text-align:center">2,054 GB</td>
+<td style="text-align:center">62.5 GB</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>1024</strong></td>
+<td style="text-align:center">30.1 GB</td>
+<td style="text-align:center">15.1 GB</td>
+<td style="text-align:center">0.12 GB</td>
+<td style="text-align:center">513 GB</td>
+<td style="text-align:center">257 GB</td>
+<td style="text-align:center">2 GB</td>
+<td style="text-align:center">4,011 GB</td>
+<td style="text-align:center">2,013 GB</td>
+<td style="text-align:center"><strong>15.6 GB</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>从表中可以直接读出三条决定集群选型的硬规律：</p>
+<ol>
+<li><strong>地板效应一目了然</strong>：对 1T 模型，$P_{os}$ 无论堆多少卡都会撞上 $4\text{ TB}$ 的显存地板（$K=1024$ 仍需 4,011 GB）；$P_{os+g}$ 撞上 $2\text{ TB}$ 地板（$K=1024$ 仍需 2,013 GB）；<strong>唯独 $P_{os+g+p}$（ZeRO-3）没有显存地板</strong>，在 1,024 张 32 GB V100 上降至 <strong>15.6 GB/卡</strong>，仍为激活与缓冲区留出一半以上余量。</li>
+<li><strong>理论上无 GPU 数量上限约束</strong>：只要有足够的全局批大小支撑数据并行度 $K$，ZeRO-3 的静态显存可无限细分。</li>
+<li><strong>小规模模型优选 Stage 1/2</strong>：对于 7.5B 模型，在 16 卡上使用零额外通信的 ZeRO-2 已降至 21.6 GB，无需强行开启带来 $1.5\times$ 通信开销的 ZeRO-3。</li>
+</ol>
+<h3 id="2-端到端训练吞吐与收敛实测400-v100">2. 端到端训练吞吐与收敛实测（400 × V100）</h3>
+<p>课程第 72 页展示了 ZeRO 在两大真实大规模训练任务上的性能表现：</p>
+<ol>
+<li><strong>Turing-NLG 17B 模型收敛质量（2020 年 1 月当时全球最大公开语言模型）</strong>：
+<ul>
+<li>在 WebText-103 数据集上训练 300,000 步，<code>Model-ZeRO-17B</code> 验证集困惑度（Validation Perplexity）稳定收敛至 <strong>~8.8</strong>，刷新 SOTA，显著优于 <code>Megatron-LM-8.3B</code> 的 <strong>~9.3</strong>，验证了 ZeRO 在严格数学等价下零精度损失。</li>
+</ul>
+</li>
+<li><strong>1.5B–170B 扩展吞吐对比（400 张 V100 GPU 集群）</strong>：</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型规模区间</th>
+<th style="text-align:left">基线方案（Megatron-LM MP）单卡吞吐</th>
+<th style="text-align:left">ZeRO 单卡吞吐</th>
+<th style="text-align:left">相对基线加速比与关键现象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1.5B / 8B</strong>（单节点内 MP 即可容纳）</td>
+<td style="text-align:left">~26 / ~23 TFLOPS（单节点 NVLink 内 MP）</td>
+<td style="text-align:left">~30 / ~37 TFLOPS</td>
+<td style="text-align:left"><strong>1.1×–1.5×</strong>：ZeRO 省去 MP 层内同步，增大单卡微批提升算力利用率</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>40B–80B</strong>（基线被迫跨节点 MP）</td>
+<td style="text-align:left">骤降至 <strong>~5–6 TFLOPS</strong>（40B 仅达峰值 ~5%）</td>
+<td style="text-align:left">稳定在 <strong>~36–38 TFLOPS</strong></td>
+<td style="text-align:left"><strong>5.7×–7.3×</strong>：基线跨机 TP 通信打崩流水，ZeRO 避免跨机 TP</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>100B</strong>（核心里程碑）</td>
+<td style="text-align:left">~3.8 TFLOPS</td>
+<td style="text-align:left"><strong>~38.5 TFLOPS</strong>（总算力突破 <strong>15 PFLOPS</strong>，达理论峰值 <strong>~30%</strong>）</td>
+<td style="text-align:left"><strong>~10× 加速</strong>：同时支撑超大规模参数与高硬件 MFU</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>120B–170B</strong></td>
+<td style="text-align:left">~2.2–3.8 TFLOPS</td>
+<td style="text-align:left">~21–28 TFLOPS</td>
+<td style="text-align:left"><strong>7×–9.3×</strong>：170B 仍保持近 10 倍吞吐优势</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="3-三维并行3d-parallelismzero-pp-tp-协同架构">3. 三维并行（3D Parallelism）：ZeRO + PP + TP 协同架构</h3>
+<p>当单机卡数固定、跨机互联带宽受限时，单一并行维度无法同时兼顾显存、通信与全局批大小约束。工业界超大规模训练（如 Megatron-DeepSpeed）将 <strong>张量并行（TP/MP）</strong>、<strong>流水线并行（PP）</strong> 与 <strong>ZeRO 数据并行（DP）</strong> 正交组合为 <strong>3D 并行</strong>。</p>
+<p>以课程第 73–74 页的 <strong>32 层 Transformer、32 张 GPU</strong> 拓扑为例（$N_{\text{TP}} = 4,\; N_{\text{PP}} = 4,\; N_{\text{DP}} = 2$，总卡数 $4 \times 4 \times 2 = 32$）：</p>
+<pre><code class="hljs language-text">3D 并行三维坐标映射（32 GPUs = 4 TP × 4 PP × 2 ZeRO-DP）：
+
+                      Pipeline Parallel (PP = 4, 跨机器点对点传激活)
+                 Stage 0        Stage 1        Stage 2        Stage 3
+               (Layers 0-7)   (Layers 8-15)  (Layers 16-23) (Layers 24-31)
+              ┌────────────┐   ┌────────────┐   ┌────────────┐   ┌────────────┐
+  DP Rank 0   │ GPU 0..3   │══▶│ GPU 8..11  │══▶│ GPU 16..19 │══▶│ GPU 24..27 │
+  (节点组 A)   │ (MP 0..3)  │   │ (MP 0..3)  │   │ (MP 0..3)  │   │ (MP 0..3)  │
+              └─────▲──────┘   └─────▲──────┘   └─────▲──────┘   └─────▲──────┘
+                    │ ZeRO           │ ZeRO           │ ZeRO           │ ZeRO
+                    │ (同阶段同 MP 分片跨 DP 切分并同步优化器状态/梯度)
+              ┌─────▼──────┐   ┌─────▼──────┐   ┌─────▼──────┐   ┌─────▼──────┐
+  DP Rank 1   │ GPU 4..7   │══▶│ GPU 12..15 │══▶│ GPU 20..23 │══▶│ GPU 28..31 │
+  (节点组 B)   │ (MP 0..3)  │   │ (MP 0..3)  │   │ (MP 0..3)  │   │ (MP 0..3)  │
+              └────────────┘   └────────────┘   └────────────┘   └────────────┘
+  注：每个 Stage 内部纵深方向的 4 张卡（如 GPU 0, 1, 2, 3）构成一个 Tensor/Model Parallel 组（MP-0..MP-3）。
+</code></pre>
+<p><strong>硬件拓扑映射的第一性原则（按通信强度匹配互联带宽）</strong>：</p>
+<ol>
+<li><strong>张量并行（TP，图中纵深轴 <code>MP-0..3</code>）→ 置于单节点内部（NVLink / NVSwitch）</strong>：TP 每层前向和反向均需执行高频 <code>AllReduce</code>（详见 <a href="../lec13-model-parallel/">Lecture 13</a>），对带宽与延迟极度敏感，严禁跨低速网络切分（否则重演 40B 模型仅 5% 峰值算力的惨剧）。</li>
+<li><strong>流水线并行（PP，图中横向轴 <code>Stage 0..3</code>）→ 跨节点点对点通信（InfiniBand / RoCE）</strong>：PP 相邻阶段之间仅在层边界传递单份隐藏状态激活张量，通信量小且为点对点（P2P）流量。</li>
+<li><strong>ZeRO 数据并行（DP，图中纵向轴 <code>DP Rank 0 ↔ 1</code>）→ 跨副本组横向扩展</strong>：仅在同 Stage、同 MP Rank 的对应卡之间（例如 <code>GPU 0 ↔ GPU 4</code>、<code>GPU 8 ↔ GPU 12</code>）运行 ZeRO 切分与同步；实践中最常使用 <strong>TP + PP + ZeRO-1/2</strong>（避免 ZeRO-3 与 PP 微批调度叠加导致每个微批反复 AllGather 权重，从而在保持 0 额外通信的同时切分所有优化器状态与梯度）。</li>
+</ol>
+<hr>
+<h2 id="七工程落地deepspeed-实战配置与延伸阅读">七、工程落地：DeepSpeed 实战配置与延伸阅读</h2>
+<h3 id="1-deepspeed-zero-典型配置参考">1. DeepSpeed ZeRO 典型配置参考</h3>
+<p>课程配套代码仓库提供了完整可运行的 DeepSpeed 交互笔记本：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/deepspeed_example/DeepSpeed-Example.ipynb">DeepSpeed-Example.ipynb ↗</a>。在工程接入时，几乎无需改写模型前反向代码，只需通过 JSON 配置文件声明 ZeRO Stage、定长通信缓冲区与可选卸载策略：</p>
+<pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;train_batch_size&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;train_micro_batch_size_per_gpu&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;bf16&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;enabled&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;zero_optimization&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;stage&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;overlap_comm&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;contiguous_gradients&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;reduce_bucket_size&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5e8</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;allgather_bucket_size&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5e8</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span>
+</code></pre>
+<ul>
+<li><code>stage</code>：取 <code>1</code> / <code>2</code> / <code>3</code> 分别启用 $P_{os}$、$P_{os+g}$、$P_{os+g+p}$；</li>
+<li><code>overlap_comm</code>：开启反向计算与梯度 <code>ReduceScatter</code>（以及 Stage 3 参数预取）的异步重叠；</li>
+<li><code>contiguous_gradients</code>：分配连续梯度空间以消除动态显存碎片（对应 ZeRO-R 碎片整理）；</li>
+<li><code>reduce_bucket_size</code> / <code>allgather_bucket_size</code>：设定<strong>定长缓冲区</strong>（Constant Size Buffers）上限（此处为 $5 \times 10^8$ 元素），在带宽饱和度与峰值临时显存之间取得平衡。</li>
+</ul>
+<h3 id="2-选型决策速查与下节延伸阅读">2. 选型决策速查与下节延伸阅读</h3>
+<ul>
+<li><strong>何时用 ZeRO-1 / ZeRO-2</strong>：集群为 PCIe 或普通跨机网络、单卡放得下 $2N$ 权重与激活时，优先选择 ZeRO-2——零额外通信，白拿最高 $8\times$ 静态显存压缩。</li>
+<li><strong>何时用 ZeRO-3 / ZeRO++</strong>：单卡连 $2N$ 权重都放不下（或不想引入复杂的 PP/TP 代码改动）时启用 ZeRO-3；若跨节点带宽成为瓶颈，开启 ZeRO++（<code>qwZ</code> + <code>hpZ</code> + <code>qgZ</code>）或结合 TP/PP 组成 3D 并行。</li>
+<li><strong>何时慎用 CPU Offload</strong>：仅在 GPU 显存严重不足且追求低成本微调时启用，因为 PCIe 往返传输可能吃掉近 <strong>50%</strong> 的端到端训练时间。</li>
+</ul>
+<p><strong>下节预习文献（对应 <a href="../lec16-quantization1/">Lecture 16 · 模型量化基础</a>）</strong>：</p>
+<ol>
+<li>Markus Nagel et al., <em>A White Paper on Neural Network Quantization</em> (2021)</li>
+<li>Hubara et al., <em>Improving Post Training Neural Quantization: Layer-wise Calibration and Integer Programming</em> (2020)</li>
+<li>Dettmers et al., <em>LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale</em> (NeurIPS 2022)</li>
+</ol>
+<hr>
+<h2 id="八全讲核心总结与工程自测">八、全讲核心总结与工程自测</h2>
+<div class="takeaway">
+<p><strong>ZeRO 分布式显存优化核心速查卡</strong></p>
+<ol>
+<li><strong>冗余病灶</strong>：混合精度 Adam 训练的单卡静态显存为 $(4 + M)N$（$M = 12$ 时 $16N$，$M = 16$ 时 $20N$），其中 FP32 优化器状态独占 <strong>75%–80%</strong>，标准 DDP 将其在 $K$ 张卡上完整复制 $K$ 份。</li>
+<li><strong>三级渐进分片</strong>：
+<ul>
+<li><strong>ZeRO-1（$P_{os}$）</strong>：显存 $4N + MN/K$，通信量 $2\Psi$（零额外开销），<code>ReduceScatter</code> 梯度 + 局部更新 + <code>AllGather</code> 权重；</li>
+<li><strong>ZeRO-2（$P_{os+g}$）</strong>：显存 $2N + (2+M)N/K$，通信量 $2\Psi$（零额外开销），反向逐区 <code>Reduce</code> 后非负责卡即时释放梯度，最高省 <strong>$8\times$</strong>（$M=12$）；</li>
+<li><strong>ZeRO-3（$P_{os+g+p}$）</strong>：显存 $(4+M)N/K$，线性可扩，前向与反向按需 <code>Broadcast</code>/<code>AllGather</code> 参数用完即删，总通信量 $3\Psi$（相对 DDP 为 <strong>$1.5\times$</strong>）。</li>
+</ul>
+</li>
+<li><strong>剩余显存与跨机提速</strong>：ZeRO-R 通过分区激活重计算、定长缓冲区（CB）与长短生命周期显存隔离（MD，对抗高达 30% 的碎片）治理非模型状态开销；ZeRO++ 通过块级权重/梯度量化与节点内分层参数副本大幅压低跨节点通信。</li>
+<li><strong>3D 并行黄金映射</strong>：高通信频次的 TP 锁在单节点 NVLink 内，点对点 PP 跨越节点，ZeRO-DP 横跨多副本组，实现万亿级模型与高算力利用率兼得。</li>
+</ol>
+</div>
+<details class="details-box"><summary>自测题 1：在 8 卡 80 GB H100 单节点上训练 30B 模型，采用混合精度 Adam（按 $M = 12$ 口径），假设每卡需预留 24 GB 给激活与定长缓冲区，最低需要开启哪一阶段的 ZeRO？若改按讲义 $M = 16$ 口径结果是否变化？</summary><div class="details-body"><p>每张 80 GB GPU 留给静态模型状态的可用上限为：
+\[
+M_{\text{budget}} = 80 - 24 = 56\text{ GB}
+\]</p>
+<p><strong>情况一：按 $M = 12$ 口径（$N = 30\text{B}, K = 8$）</strong></p>
+<ul>
+<li><strong>DDP</strong>：$16 \times 30 = 480\text{ GB} > 56\text{ GB}$（OOM）</li>
+<li><strong>ZeRO-1</strong>：$4 \times 30 + \dfrac{12 \times 30}{8} = 120 + 45 = 165\text{ GB} > 56\text{ GB}$（OOM）</li>
+<li><strong>ZeRO-2</strong>：$2 \times 30 + \dfrac{14 \times 30}{8} = 60 + 52.5 = 112.5\text{ GB} > 56\text{ GB}$（仅 FP16 权重 $60\text{ GB}$ 就已超预算，OOM）</li>
+<li><strong>ZeRO-3</strong>：$\dfrac{16 \times 30}{8} = \mathbf{60\text{ GB}} > 56\text{ GB}$——仍超 4 GB！此时需在 ZeRO-3 基础上配合<strong>激活重计算</strong>压缩激活预算（压至 $\le 20\text{ GB}$），或扩展至 $K = 16$ 卡（静态显存降至 $30\text{ GB}$）。</li>
+</ul>
+<p><strong>情况二：按讲义 $M = 16$ 口径（$N = 30\text{B}, K = 8$）</strong></p>
+<ul>
+<li><strong>ZeRO-3</strong>：$\dfrac{20 \times 30}{8} = \mathbf{75\text{ GB}}$，单卡仅剩 5 GB 给激活与缓冲区，极易 OOM，必须扩容节点数或关闭独立 FP32 梯度常驻副本（回退至 $M = 12$ 实现）。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自测题 2：为何在 3D 并行中，将 ZeRO-3 与流水线并行（PP）叠加时常出现严重通信退化，而工程上更推荐「TP + PP + ZeRO-1/2」？</summary><div class="details-body"><p>在流水线并行（如 GPipe 或 1F1B 调度）中，为压低流水线气泡率，一个全局 Mini-Batch 会被拆分为 $m$ 个微批次（Micro-batches，通常 $m \ge 4 \times N_{\text{PP}}$），同一个参数权重需要在一次权重更新前被连续复用 $m$ 次前向与 $m$ 次反向。</p>
+<ul>
+<li>若使用 <strong>ZeRO-3</strong>：每个微批次执行前向和反向时，由于非负责卡用完参数就会立即释放，同一份参数可能被迫在 $m$ 个微批次中被重复 <code>AllGather</code> 多达 $2m$ 次，导致参数通信量放大 $m$ 倍（除非牺牲显存把当前阶段参数缓存至整个 Mini-Batch 结束，但这又退化回了 ZeRO-2 的参数显存占用）。</li>
+<li>若使用 <strong>ZeRO-1 或 ZeRO-2</strong>：模型已经先被 TP 和 PP 切分为了 $1/(N_{\text{TP}} \cdot N_{\text{PP}})$，单卡负责的参数分片原本就不大；保留这部分 FP16 参数常驻显存即可被全部 $m$ 个微批次零通信复用，梯度在所有微批次累加完毕后仅需做一次 <code>ReduceScatter</code>（与一次权重 <code>AllGather</code>），通信量与微批数量 $m$ 完全无关。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自测题 3：在 ZeRO-3 的反向传播中，为什么最后一段模型参数（如 $K=4$ 时的 Part 4）不需要像 Part 3、Part 2、Part 1 那样再做一次 <code>ncclBroadcast</code>？这种省下的通信在大 $K$ 时占比多少？</summary><div class="details-body"><p>前向传播按 <code>Part 1 → Part 2 → Part 3 → Part 4</code> 顺序推进，当 Part 4 完成前向计算得出 Loss 时，所有 $K$ 张 GPU 显存中<strong>恰好还驻留着刚刚广播过来的 Part 4 完整 FP16 参数</strong>，紧接着的反向传播第一步正是计算 Part 4 的梯度，因此可直接就地复用，省去一次 $1/K$ 规模的参数广播，用完后再删除。</p>
+<p>但在进入 Part 3 时，各非负责卡在前向阶段为了腾出显存早已删除了 Part 3 参数，因此 Part 3、Part 2、Part 1（共 $K-1$ 段）均必须重新广播一次。省下的通信量仅为单段参数，占整轮反向参数广播总量的比例为：
+\[
+\frac{1}{K}
+\]
+当 $K = 4$ 时可节省反向参数通信的 $25\%$（总通信量约从 $3\Psi$ 降至 $2.75\Psi$）；当 $K = 64$ 或 $1024$ 时，省下的比例不足 $1.6\%$，渐近总通信量仍严格收敛于 $3\Psi$。</p>
+</div></details>
+<details class="details-box"><summary>自测题 4：ZeRO-2 相比 ZeRO-1 仅增加了「反向过程中即时释放非己梯度」这一改动，为何其峰值梯度显存不是严格等于 $2N/K$，而是 $2N/K + B_{\text{bucket}}$？</summary><div class="details-body"><p>为了避免逐个参数张量触发成百上千次小包 <code>ncclReduce</code> 导致严重的网络启动延迟（Latency-bound），DeepSpeed ZeRO-2 结合了 ZeRO-R 的<strong>定长缓冲区</strong>（Constant Size Buffers）机制：反向传播产生的局部梯度会先写入一个固定容量的连续归约桶（大小为 $B_{\text{bucket}}$ 字节，例如 500M 元素 $\approx 1\text{ GB}$），待桶填满或该分区计算完成时一次性发起 <code>ncclReduce</code> / <code>ncclReduceScatter</code>，传输结束后立即清空该桶以供前序层复用。</p>
+<p>因此，任意时刻单卡的梯度相关显存为「已归约持久保存的属己梯度 $\frac{2N}{K}$」加上「正在填充/传输中的临时归约桶 $B_{\text{bucket}}$」。只要 $B_{\text{bucket}}$ 选取得当（远小于 $2N$，同时足以打满网卡/NVLink 带宽），就能在维持接近 $2N/K$ 峰值显存的同时不损失集合通信吞吐。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec14-moe/"><span class="pager-dir">← 上一节 (L14)</span><span class="pager-title">L14 · MoE 混合专家系统</span></a>
+        <a class="pager-card next" href="../lec16-quantization1/"><span class="pager-dir">下一节 (L16) →</span><span class="pager-title">L16 · 模型量化基础</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一分布式训练的效率-显存困境">一、分布式训练的效率-显存困境</a></li><li class="toc-h3"><a href="#1-数据并行ddp与模型并行mp的根本权衡">1. 数据并行（DDP）与模型并行（MP）的根本权衡</a></li><li class="toc-h2"><a href="#二混合精度-ddp-的显存构成与定量账本">二、混合精度 DDP 的显存构成与定量账本</a></li><li class="toc-h3"><a href="#1-混合精度-adam-训练的逐项显存拆解">1. 混合精度 Adam 训练的逐项显存拆解</a></li><li class="toc-h3"><a href="#2-16-层-transformer-冗余视图与典型大模型实算">2. 16 层 Transformer 冗余视图与典型大模型实算</a></li><li class="toc-h2"><a href="#三显存优化技术路线与-zero-三级分片">三、显存优化技术路线与 ZeRO 三级分片</a></li><li class="toc-h3"><a href="#1-四类主流显存优化路线对比">1. 四类主流显存优化路线对比</a></li><li class="toc-h3"><a href="#2-zero-stage-1pos切分优化器状态">2. ZeRO Stage 1（$P_{os}$）：切分优化器状态</a></li><li class="toc-h3"><a href="#3-zero-stage-2posg进一步切分梯度">3. ZeRO Stage 2（$P_{os+g}$）：进一步切分梯度</a></li><li class="toc-h3"><a href="#4-zero-stage-3posgp彻底切分模型参数">4. ZeRO Stage 3（$P_{os+g+p}$）：彻底切分模型参数</a></li><li class="toc-h2"><a href="#四显存与集合通信量的严格定量分析">四、显存与集合通信量的严格定量分析</a></li><li class="toc-h3"><a href="#1-静态显存与通信量总表">1. 静态显存与通信量总表</a></li><li class="toc-h3"><a href="#2-交互式验证zero-stage-03-显存与通信拐点模拟">2. 交互式验证：ZeRO Stage 0–3 显存与通信拐点模拟</a></li><li class="toc-h2"><a href="#五超越模型状态zero-r-剩余显存优化与-zero-通信压缩">五、超越模型状态：ZeRO-R 剩余显存优化与 ZeRO++ 通信压缩</a></li><li class="toc-h3"><a href="#1-zero-r消除激活缓冲区与碎片三大剩余开销">1. ZeRO-R：消除激活、缓冲区与碎片三大剩余开销</a></li><li class="toc-h3"><a href="#2-zero面向跨节点低带宽集群的通信压缩iclr-2024">2. ZeRO++：面向跨节点低带宽集群的通信压缩（ICLR 2024）</a></li><li class="toc-h2"><a href="#六规模化实测基准与-3d-并行拓扑">六、规模化实测基准与 3D 并行拓扑</a></li><li class="toc-h3"><a href="#1-万亿参数级理论显存基准表32-gb-v100-集群">1. 万亿参数级理论显存基准表（32 GB V100 集群）</a></li><li class="toc-h3"><a href="#2-端到端训练吞吐与收敛实测400-v100">2. 端到端训练吞吐与收敛实测（400 × V100）</a></li><li class="toc-h3"><a href="#3-三维并行3d-parallelismzero-pp-tp-协同架构">3. 三维并行（3D Parallelism）：ZeRO + PP + TP 协同架构</a></li><li class="toc-h2"><a href="#七工程落地deepspeed-实战配置与延伸阅读">七、工程落地：DeepSpeed 实战配置与延伸阅读</a></li><li class="toc-h3"><a href="#1-deepspeed-zero-典型配置参考">1. DeepSpeed ZeRO 典型配置参考</a></li><li class="toc-h3"><a href="#2-选型决策速查与下节延伸阅读">2. 选型决策速查与下节延伸阅读</a></li><li class="toc-h2"><a href="#八全讲核心总结与工程自测">八、全讲核心总结与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

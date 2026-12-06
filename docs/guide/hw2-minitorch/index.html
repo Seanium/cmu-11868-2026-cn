@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 2：MiniTorch 张量与自动微分框架 · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="反向传播引擎、算子模块与基础神经网络层从零搭建" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../hw2-minitorch/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/" class="active"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW2 · 交互精学版</div>
+        <h1 class="chapter-title">Assignment 2：MiniTorch 张量与自动微分框架</h1>
+        <p class="chapter-subtitle">反向传播引擎、算子模块与基础神经网络层从零搭建</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../hw2-minitorch/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="takeaway">
+<p><strong>本作业核心定位</strong>：Assignment 2 承接 <a href="../hw1-cuda/">HW1 · CUDA 编程</a> 的底层并行核函数与 <a href="../lec04-dlframework/">L04 · 深度学习框架与自动微分</a> 的计算图理论，要求在 <strong>MiniTorch</strong> 框架中端到端打通三层系统能力：<strong>基于反向拓扑序的自动微分引擎</strong>（40 分）、<strong>面向文本情感分类的神经网络模块</strong>（30 分）以及<strong>二元交叉熵与训练验证闭环</strong>（30 分），并在 SST-2 数据集上达到 <strong>$\ge 75\%$</strong> 的最佳验证准确率。本作业完成的自动微分与 <code>Module</code> 基础设施将直接支撑 <a href="../hw3-transformer/">HW3 · Transformer 构建</a> 与 <a href="../hw4-transformer-cuda/">HW4 · Transformer 融合核</a>。</p>
+</div>
+<h2 id="1-任务全景环境搭建与架构分层">1. 任务全景、环境搭建与架构分层</h2>
+<h3 id="11-分值结构与代码修改范围">1.1 分值结构与代码修改范围</h3>
+<p>整个作业围绕 <code>llmsystem/llmsys_hw2</code> 仓库展开，核心修改仅集中在两个源码文件的三组标记区间内：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模块</th>
+<th style="text-align:center">分值</th>
+<th style="text-align:left">目标文件</th>
+<th style="text-align:left">代码标记区间</th>
+<th style="text-align:left">核心交付与验收标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1：自动微分引擎</strong></td>
+<td style="text-align:center">40</td>
+<td style="text-align:left"><code>minitorch/autodiff.py</code></td>
+<td style="text-align:left"><code>BEGIN HW2_1</code> ～ <code>END HW2_1</code></td>
+<td style="text-align:left">实现 <code>topological_sort</code> 与 <code>backpropagate</code>，通过 <code>pytest -k &quot;autodiff&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2：神经网络架构</strong></td>
+<td style="text-align:center">30</td>
+<td style="text-align:left"><code>project/run_sentiment.py</code></td>
+<td style="text-align:left"><code>BEGIN HW2_2</code> ～ <code>END HW2_2</code></td>
+<td style="text-align:left">实现 <code>Linear</code> 与 <code>Network</code>，通过 <code>pytest -k &quot;linear&quot;</code> 与 <code>pytest -k &quot;network&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3：训练与评估闭环</strong></td>
+<td style="text-align:center">30</td>
+<td style="text-align:left"><code>project/run_sentiment.py</code></td>
+<td style="text-align:left"><code>BEGIN HW2_3</code> ～ <code>END HW2_3</code></td>
+<td style="text-align:left">实现二元交叉熵损失与 <code>SentenceSentimentTrain.train</code>，SST-2 最佳验证准确率 $\ge 75\%$</td>
+</tr>
+</tbody>
+</table></div>
+<p>仓库核心目录布局如下：</p>
+<pre><code class="hljs language-text">minitorch/                  # MiniTorch 框架核心源码
+    autodiff.py             # 自动微分引擎实现（Problem 1）
+project/
+    run_sentiment.py        # 句子情感分类网络定义与训练循环（Problem 2 &amp; Problem 3）
+</code></pre>
+<h3 id="12-开发环境配置与-hw1-cuda-核函数迁移">1.2 开发环境配置与 HW1 CUDA 核函数迁移</h3>
+<p>作业要求 <strong>Python 3.12+</strong>，建议通过轻量级包管理器 <code>uv</code>（<a href="https://docs.astral.sh/uv/getting-started">官方入门文档</a>）或 <code>conda</code> 隔离依赖环境。</p>
+<p><strong>步骤一：检查 Python 版本并创建虚拟环境</strong></p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 检查系统 Python 版本（需 Python 3.12+）</span>
+python --version
+python3 --version
+
+<span class="hljs-comment"># 方案 A（推荐）：使用 uv 创建 Python 3.12 环境</span>
+uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+
+<span class="hljs-comment"># 方案 B：使用 conda（若在 PSC 集群，先执行 module load anaconda3/2024.10-1）</span>
+conda create -n &lt;env_name&gt; python=3.12
+conda activate &lt;env_name&gt;
+</code></pre>
+<p><strong>步骤二：克隆初始仓库并可编辑安装</strong></p>
+<pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw2.git
+<span class="hljs-built_in">cd</span> llmsys_hw2
+
+<span class="hljs-comment"># 若在 PSC 集群运行，安装包前请先加载 CUDA 模块：</span>
+<span class="hljs-comment"># module load cuda/12.4.0</span>
+
+<span class="hljs-comment"># 使用 uv 安装依赖与本地包</span>
+uv pip install -r requirements.txt
+uv pip install -Ue .
+
+<span class="hljs-comment"># 若使用 conda 环境，则运行：</span>
+<span class="hljs-comment"># pip install -r requirements.txt</span>
+<span class="hljs-comment"># pip install -Ue .</span>
+</code></pre>
+<p><strong>步骤三：验证 MiniTorch 导入状态</strong></p>
+<pre><code class="hljs language-bash">python -c <span class="hljs-string">&quot;import minitorch; print(&#x27;Success: minitorch is installed correctly&#x27;);&quot;</span> 2&gt;/dev/null \
+  || <span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;Error: Failed to import minitorch. Please check your installation.&quot;</span>
+</code></pre>
+<p><strong>步骤四：迁移并编译 HW1 的 CUDA 核函数</strong></p>
+<p>在开始编码前，必须将 <a href="../hw1-cuda/">HW1 · CUDA 编程</a> 中完成的 <code>src/combine.cu</code> 迁移至 HW2 对应路径并编译为共享库 <code>minitorch/cuda_kernels/combine.so</code>（否则 GPU 后端无法加载，只能退化到慢速 CPU 执行）：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 手动复制 src/combine.cu 到当前仓库后编译</span>
+<span class="hljs-built_in">mkdir</span> -p minitorch/cuda_kernels
+nvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC
+
+<span class="hljs-comment"># 或直接运行仓库提供的自动迁移脚本</span>
+python migrate_kernel.py --hw1-dir &lt;hw1 path&gt; --hw2-dir &lt;hw2 path&gt;
+</code></pre>
+<h3 id="13-minitorch-四层系统架构拆解">1.3 MiniTorch 四层系统架构拆解</h3>
+<p>在动手写代码之前，必须先厘清 MiniTorch 从用户训练脚本到底层 CUDA 共享库的完整调用栈。各层职责严格解耦：</p>
+<pre><code class="hljs language-text">┌─────────────────────────────────────────────────────────────────────────┐
+│ Layer 4 · 训练调度层 (project/run_sentiment.py)                         │
+│   SentenceSentimentTrain · binary_cross_entropy_loss · Optimizer (SGD) │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Layer 3 · 模型抽象层 (minitorch.Module / Parameter / nn)                │
+│   Linear · Network · RParam · dropout · train()/eval() 状态切换         │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Layer 2 · 动态计算图与自动微分层 (minitorch/autodiff.py &amp; tensor_functions) │
+│   Variable Protocol · History(last_fn, ctx, inputs) · topological_sort  │
+│   backpropagate · Function.apply / Function.backward / chain_rule       │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Layer 1 · 张量存储与硬件后端层 (TensorData / CudaKernelOps)              │
+│   Shape / Stride 视图 · 广播索引 · minitorch/cuda_kernels/combine.so    │
+└─────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">系统视角：为什么必须先读懂 Variable(Protocol)？</div>
+<p>MiniTorch 采用 <strong>Define-by-Run（动态计算图）</strong> 范式，与 PyTorch 的核心设计一致：</p>
+<ul>
+<li><strong>前向录制</strong>：每执行一个张量算子（如 <code>Add</code>、<code>MatMul</code>、<code>ReLU</code>），<code>Function.apply</code> 一方面调用底层后端计算输出数值，另一方面创建新的 <code>Tensor</code> 并在其 <code>history</code> 字段记录 <code>(last_fn, ctx, inputs)</code>，同时将反向所需的中间张量存入 <code>ctx.saved_values</code>。</li>
+<li><strong>反向解耦</strong>：<code>autodiff.py</code> 中的 <code>topological_sort</code> 与 <code>backpropagate</code> 并不直接依赖 <code>Tensor</code> 的具体实现，而是只针对抽象协议 <code>class Variable(Protocol)</code> 编程（从而同时兼容标量 <code>Scalar</code> 与多维 <code>Tensor</code>）。</li>
+</ul>
+</div>
+<p><code>Variable(Protocol)</code> 将计算图中的所有节点划分为三类互斥角色，反向传播引擎的一切分支逻辑都取决于对这三类节点的精准区分：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">节点类别</th>
+<th style="text-align:left">判定条件</th>
+<th style="text-align:left"><code>history</code> 状态</th>
+<th style="text-align:left"><code>parents</code></th>
+<th style="text-align:left">在反向传播中的行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>常量节点</strong>（Constant）</td>
+<td style="text-align:left"><code>var.is_constant() == True</code></td>
+<td style="text-align:left"><code>None</code></td>
+<td style="text-align:left">空</td>
+<td style="text-align:left"><strong>完全跳过</strong>：既不进入拓扑序，也不接收或传播梯度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>叶节点</strong>（Leaf Variable）</td>
+<td style="text-align:left"><code>var.is_leaf() == True</code></td>
+<td style="text-align:left"><code>History(last_fn=None)</code></td>
+<td style="text-align:left">空</td>
+<td style="text-align:left"><strong>梯度终点</strong>：调用 <code>var.accumulate_derivative(d)</code> 累加到 <code>var.grad</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中间节点</strong>（Intermediate）</td>
+<td style="text-align:left">两者均为 <code>False</code></td>
+<td style="text-align:left"><code>History(last_fn=Op, ctx, inputs)</code></td>
+<td style="text-align:left">上游输入 <code>inputs</code></td>
+<td style="text-align:left"><strong>梯度中继</strong>：调用 <code>var.chain_rule(d)</code> 计算各输入节点的 VJP 并向上游累加</td>
+</tr>
+</tbody>
+</table></div>
+<p>下表汇总了 <code>Variable(Protocol)</code> 在 <code>autodiff.py</code> 中暴露的六个核心契约接口：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">属性 / 方法</th>
+<th style="text-align:left">签名与返回值</th>
+<th style="text-align:left">系统语义与工程注意事项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>unique_id</code></td>
+<td style="text-align:left"><code>int</code></td>
+<td style="text-align:left">节点在进程内的唯一整数标识符；<strong>必须用作 <code>set</code>/<code>dict</code> 的键</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>is_leaf()</code></td>
+<td style="text-align:left"><code>bool</code></td>
+<td style="text-align:left">是否为用户创建的可微叶子节点（如模型权重 <code>Parameter</code> 或输入张量）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>is_constant()</code></td>
+<td style="text-align:left"><code>bool</code></td>
+<td style="text-align:left">是否为无求导历史的常量节点（如 Python 标量转换来的常量或已 detach 张量）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>parents</code></td>
+<td style="text-align:left"><code>Iterable[Variable]</code></td>
+<td style="text-align:left">生成当前节点的算子所依赖的上游输入节点列表（反向遍历的“出边”）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>chain_rule(d_output)</code></td>
+<td style="text-align:left"><code>Iterable[Tuple[Variable, Any]]</code></td>
+<td style="text-align:left">调用 <code>last_fn.backward(ctx, d_output)</code>，并自动处理广播归约，返回 <code>(parent, d_parent)</code> 序列</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>accumulate_derivative(x)</code></td>
+<td style="text-align:left"><code>None</code></td>
+<td style="text-align:left">仅对叶节点合法：将最终梯度 <code>x</code> 累加至 <code>self.grad</code>（首次为赋值，后续为叠加）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="2-problem-1自动微分引擎40-分">2. Problem 1：自动微分引擎（40 分）</h2>
+<p>本部分所有代码填写在 <code>minitorch/autodiff.py</code> 的 <code>BEGIN HW2_1</code> 与 <code>END HW2_1</code> 之间。框架已经为所有内置张量算子实现了局部导数 <code>minitorch.Function.backward</code>（由 <code>Variable.chain_rule</code> 封装调用），我们需要构建驱动整个 DAG 反向求导的两个核心原语：<code>topological_sort</code> 与 <code>backpropagate</code>。</p>
+<h3 id="21-任务一topologicalsort逆拓扑排序">2.1 任务一：<code>topological_sort</code>（逆拓扑排序）</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">topological_sort</span>(<span class="hljs-params">variable: Variable</span>) -&gt; Iterable[Variable]:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Computes the topological order of the computation graph.
+    &quot;&quot;&quot;</span>
+    ...
+</code></pre>
+<h4>数学定义与方向辨析</h4>
+<p>设前向计算图为有向无环图 $G = (V, E)$。若算子以节点 $u$ 为输入计算出节点 $v$，则前向数据流存在有向边 $u \to v$，而在 MiniTorch 的动态图存储结构中，节点 $v$ 通过指针保存其上游依赖 $u \in \text{parents}(v)$——即内存指针的方向天然是<strong>从输出指向输入</strong>的反向边 $v \to u$。</p>
+<p>反向传播要求：<strong>在调用任意节点 $u$ 的 <code>chain_rule</code> 之前，所有以 $u$ 为输入的下游节点 $v$ 都必须已经完成反向传播并将其梯度贡献累加到 $\bar{u}$ 中</strong>。形式化地，我们需要求一个节点序列 $(v_1, v_2, \dots, v_m)$，满足：</p>
+<div class="formula-card">
+<div class="box-label">逆拓扑序的不变式约束</div>
+<p>\[
+\forall (u \to v) \in E_{\text{forward}} \quad \Longleftrightarrow \quad u \in \text{parents}(v) \quad \Longrightarrow \quad \text{pos}(v) < \text{pos}(u)
+\]</p>
+<p>即：<strong>目标输出节点 <code>variable</code> 排在最前面（索引 0），所有上游父节点排在依赖它的子节点之后，叶节点排在最末尾</strong>。</p>
+</div>
+<h4>为什么后序 DFS + 头插（或反转）严格满足该约束？</h4>
+<p>官方提示给出了两条关键实现线索：</p>
+<ol>
+<li>以<strong>后序深度优先搜索</strong>（Post-order DFS）遍历计算图；</li>
+<li>当当前节点的所有依赖节点（<code>parents</code>）都访问完毕后，将当前节点插入结果列表的<strong>最前端</strong>（或者追加到列表末尾，全部递归结束后整体反转）。</li>
+</ol>
+<details class="details-box"><summary>展开证明：后序 DFS + 反转（或头插）的正确性与复杂度分析</summary><div class="details-body"><p><strong>正确性证明</strong>：
+考虑任意一条前向依赖边 $u \to v$（即 $u \in \text{parents}(v)$）。在以 <code>parents</code> 为邻接表的 DFS 过程中，考察 <code>dfs(v)</code> 与 <code>dfs(u)</code> 的完成时刻（即执行 <code>order.append(node)</code> 的时刻）：</p>
+<ul>
+<li><strong>情形 1</strong>：当 <code>dfs(v)</code> 检查邻接节点 $u$ 时，$u$ 尚未访问。则 <code>dfs(v)</code> 会先递归调用 <code>dfs(u)</code>，必须等待 <code>dfs(u)</code> 完全返回（即 $u$ 已先加入后序列表）之后，<code>dfs(v)</code> 才会将 $v$ 加入后序列表。因此在后序列表中 $u$ 严格先于 $v$。</li>
+<li><strong>情形 2</strong>：当 <code>dfs(v)</code> 检查 $u$ 时，$u$ 已被访问。由于计算图是 <strong>DAG（无环图）</strong>，$u$ 不可能是 $v$ 的正在递归栈上的祖先（否则存在环 $u \to \dots \to v \to u$，矛盾）。因此 <code>dfs(u)</code> 必然已经完成返回，即 $u$ 已先于 $v$ 加入后序列表。</li>
+</ul>
+<p>综上，在后序列表 <code>post_order</code> 中，对任意前向边 $u \to v$ 均有 $u$ 在 $v$ 之前。将 <code>post_order</code> 反转（或在完成时用 <code>deque.appendleft</code> 插入队首）后，必有 $v$ 严格排在 $u$ 之前，即 $\text{pos}(v) < \text{pos}(u)$。</p>
+<p><strong>时间复杂度对比</strong>：</p>
+<ul>
+<li>使用 Python <code>list.insert(0, var)</code>：每次头插需移动全部已有元素，总复杂度退化为 $O(|V|^2 + |E|)$；</li>
+<li>使用 <code>list.append(var)</code> 并在最后执行 <code>order.reverse()</code>（或使用 <code>collections.deque.appendleft</code>）：单次插入 $O(1)$，总时间复杂度严格为 <strong>$O(|V| + |E|)$</strong>，空间复杂度 $O(|V|)$。</li>
+</ul>
+</div></details>
+<h4>关键工程约束：为什么必须用 <code>unique_id</code> 去重且过滤常量？</h4>
+<ol>
+<li><strong>禁止直接将 <code>Variable</code> / <code>Tensor</code> 放入 <code>set</code> 或作为 <code>dict</code> 键</strong>：MiniTorch 的 <code>Tensor</code> 重载了 <code>__eq__</code> 运算符以支持逐元素张量比较（返回值为 <code>Tensor</code> 而非 <code>bool</code>），在 Python 中覆写 <code>__eq__</code> 会使类默认不可哈希（<code>__hash__ = None</code>）。因此 <code>visited</code> 集合与梯度字典必须以 <code>var.unique_id</code>（整数）作为键。</li>
+<li><strong>跳过常量节点</strong>：若 <code>var.is_constant()</code> 为 <code>True</code>，该节点没有求导历史（<code>history is None</code>）也没有 <code>parents</code>，既不需要递归访问，也不应出现在拓扑序中。</li>
+</ol>
+<h3 id="22-任务二backpropagate反向传播引擎">2.2 任务二：<code>backpropagate</code>（反向传播引擎）</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">backpropagate</span>(<span class="hljs-params">variable: Variable, deriv: <span class="hljs-type">Any</span></span>) -&gt; <span class="hljs-literal">None</span>:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Runs backpropagation on the computation graph in order to
+    compute derivatives for the leave nodes.
+    &quot;&quot;&quot;</span>
+    ...
+</code></pre>
+<h4>多元链式法则与伴随量（Adjoint）推导</h4>
+<p>设标量损失节点为 $L = v_1$，初始上游梯度为 <code>deriv</code>（对于标量损失通常为全 1 张量，记作 $\bar{v}_1 = \frac{\partial L}{\partial v_1} = \text{deriv}$）。对于图中任意节点 $v_i$，记其在前向图中的全部直接下游消费者集合为 $\text{succ}(v_i) = \{v_j \mid v_i \in \text{parents}(v_j)\}$。</p>
+<p>根据多元微积分链式法则，损失 $L$ 关于节点 $v_i$ 的总梯度（伴随量 $\bar{v}_i$）等于所有经过 $v_i$ 的下游分支回传梯度之和：</p>
+<div class="formula-card">
+<div class="box-label">反向模式自动微分核心递推式（VJP 累加）</div>
+<p>\[
+\bar{v}_i \triangleq \frac{\partial L}{\partial v_i}
+= \sum_{v_j \in \text{succ}(v_i)} \left(\frac{\partial v_j}{\partial v_i}\right)^T \bar{v}_j
+= \sum_{v_j \in \text{succ}(v_i)} \text{VJP}_{f_j}^{(i)}\bigl(\bar{v}_j\bigr)
+\]</p>
+<p>其中 $\text{VJP}_{f_j}^{(i)}(\bar{v}_j)$ 正是 MiniTorch 中 <code>v_j.chain_rule(d_j)</code> 为父节点 $v_i$ 产出的局部梯度项 <code>d_parent</code>。</p>
+</div>
+<p>当 <code>backpropagate</code> 严格按照 <code>topological_sort(variable)</code> 返回的逆拓扑序遍历每个节点 <code>node</code> 时，每一步只需维护一张梯度累积表 <code>derivs: dict[int, Any]</code>（初始写入 <code>{variable.unique_id: deriv}</code>）：</p>
+<ol>
+<li>从 <code>derivs</code> 取出当前节点已收集完整的总上游梯度 <code>d = derivs[node.unique_id]</code>（由于逆拓扑序保证，所有 $v_j \in \text{succ}(\text{node})$ 已处理完毕，此时 <code>d</code> 必为完整伴随量 $\overline{\text{node}}$）；</li>
+<li><strong>叶节点分支</strong>（<code>node.is_leaf()</code>）：直接调用 <code>node.accumulate_derivative(d)</code>，将梯度写入叶子张量的 <code>.grad</code> 属性；</li>
+<li><strong>非叶节点分支</strong>：调用 <code>node.chain_rule(d)</code> 遍历所有 <code>(parent, d_parent)</code>，对非恒定父节点（<code>not parent.is_constant()</code>）执行梯度累加：
+<ul>
+<li>若 <code>parent.unique_id</code> 已在 <code>derivs</code> 中，则累加 <code>derivs[parent.unique_id] = derivs[parent.unique_id] + d_parent</code>；</li>
+<li>否则初始化 <code>derivs[parent.unique_id] = d_parent</code>。</li>
+</ul>
+</li>
+</ol>
+<details class="details-box"><summary>展开手推：菱形计算图（Diamond DAG）的拓扑序与梯度累加全流程</summary><div class="details-body"><p>考察包含分支复用与汇聚的计算图：</p>
+<p>\[
+a = x \cdot w, \qquad b = a + x, \qquad L = a \cdot b
+\]</p>
+<p>其中叶节点为 $x = 2,\; w = 3$。前向求值依次得到：</p>
+<ul>
+<li>$a = 2 \times 3 = 6$</li>
+<li>$b = 6 + 2 = 8$</li>
+<li>$L = 6 \times 8 = 48$</li>
+</ul>
+<p>前向依赖边为 $x \to a$、$w \to a$、$a \to b$、$x \to b$、$a \to L$、$b \to L$。可见 $x$ 和 $a$ 均有<strong>两条出边</strong>，构成嵌套菱形结构。</p>
+<p><strong>第一步：<code>topological_sort(L)</code></strong></p>
+<p>从 $L$ 沿 <code>parents</code> 做后序 DFS：</p>
+<ul>
+<li>访问顺序：$L \to a \to x$（完成 $x$）$\to w$（完成 $w$，完成 $a$）$\to b$（$a, x$ 均已访问，完成 $b$）$\to$ 完成 $L$。</li>
+<li>后序列表：<code>[x, w, a, b, L]</code>。</li>
+<li>反转得到逆拓扑序：<strong><code>[L, b, a, w, x]</code></strong>。</li>
+<li>验证约束：$L$ 在 $a, b$ 之前，$b$ 在 $a, x$ 之前，$a$ 在 $w, x$ 之前——全部满足。</li>
+</ul>
+<p><strong>第二步：<code>backpropagate(L, 1.0)</code> 逐节点追踪 <code>derivs</code> 表</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">当前遍历节点</th>
+<th style="text-align:left">节点类型</th>
+<th style="text-align:center">读取 <code>d</code></th>
+<th style="text-align:left"><code>chain_rule(d)</code> 输出 / 叶子操作</th>
+<th style="text-align:left">更新后的 <code>derivs</code> 状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>L</code></td>
+<td style="text-align:left">中间节点</td>
+<td style="text-align:center">$\bar{L} = 1$</td>
+<td style="text-align:left"><code>(a, b·1 = 8)</code>, <code>(b, a·1 = 6)</code></td>
+<td style="text-align:left"><code>{L:1, a:8, b:6}</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>b</code></td>
+<td style="text-align:left">中间节点</td>
+<td style="text-align:center">$\bar{b} = 6$</td>
+<td style="text-align:left"><code>(a, 1·6 = 6)</code>, <code>(x, 1·6 = 6)</code></td>
+<td style="text-align:left"><code>{L:1, a:8+6=14, b:6, x:6}</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>a</code></td>
+<td style="text-align:left">中间节点</td>
+<td style="text-align:center">$\bar{a} = 14$</td>
+<td style="text-align:left"><code>(x, w·14 = 42)</code>, <code>(w, x·14 = 28)</code></td>
+<td style="text-align:left"><code>{..., x:6+42=48, w:28}</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>w</code></td>
+<td style="text-align:left">叶节点</td>
+<td style="text-align:center">$\bar{w} = 28$</td>
+<td style="text-align:left"><code>w.accumulate_derivative(28)</code></td>
+<td style="text-align:left"><code>w.grad = 28</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>x</code></td>
+<td style="text-align:left">叶节点</td>
+<td style="text-align:center">$\bar{x} = 48$</td>
+<td style="text-align:left"><code>x.accumulate_derivative(48)</code></td>
+<td style="text-align:left"><code>x.grad = 48</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>解析验证</strong>：展开 $L(x, w) = (xw)(xw + x) = x^2 w^2 + x^2 w$，直接求偏导：</p>
+<ul>
+<li>$\frac{\partial L}{\partial x} = 2 x w^2 + 2 x w = 2(2)(9) + 2(2)(3) = 36 + 12 = 48$（与 <code>x.grad</code> 一致）；</li>
+<li>$\frac{\partial L}{\partial w} = 2 x^2 w + x^2 = 2(4)(3) + 4 = 28$（与 <code>w.grad</code> 一致）。</li>
+</ul>
+<p>注意关键点：如果遍历顺序错把 <code>a</code> 放在 <code>b</code> 之前，则在执行 <code>a.chain_rule</code> 时 $\bar{a}$ 只有来自 $L$ 的 $8$，漏掉了来自 $b$ 的 $6$，导致 $\bar{w} = 16$、$\bar{x} = 30$ 全部算错；如果在更新 <code>derivs[a]</code> 或 <code>derivs[x]</code> 时用了覆盖 <code>=</code> 而非累加 <code>+</code>，同样会丢失另一条路径的梯度。</p>
+</div></details>
+<h3 id="23-problem-1-验收测试与高频踩坑清单">2.3 Problem 1 验收测试与高频踩坑清单</h3>
+<p>完成 <code>minitorch/autodiff.py</code> 后，运行官方单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;autodiff&quot;</span>
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">踩坑现象</th>
+<th style="text-align:left">根因定位</th>
+<th style="text-align:left">修复方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>TypeError: unhashable type: 'Tensor'</code> 或 <code>ValueError: truth value is ambiguous</code></td>
+<td style="text-align:left">直接把 <code>Variable</code>/<code>Tensor</code> 实例放进了 <code>visited</code> 集合或 <code>derivs</code> 字典的键中</td>
+<td style="text-align:left">全部改用 <code>var.unique_id</code> 作为集合元素与字典键</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>AttributeError: 'NoneType' object has no attribute 'last_fn'</code></td>
+<td style="text-align:left">未过滤常量节点，对 <code>is_constant() == True</code> 的节点调用了 <code>chain_rule</code> 或访问 <code>parents</code></td>
+<td style="text-align:left">在 <code>dfs</code> 入口与 <code>chain_rule</code> 累加循环中均检查 <code>if var.is_constant(): return / continue</code></td>
+</tr>
+<tr>
+<td style="text-align:left">简单链式图通过，但多分支/复用变量测试（如 $x^2 = x \cdot x$）梯度偏小一半</td>
+<td style="text-align:left">在 <code>derivs</code> 更新时写成了覆盖赋值 <code>=</code>，或同一算子的两个输入指向同一个变量（如 <code>Mul(x, x)</code>）时覆盖了前一个返回项</td>
+<td style="text-align:left">使用累加：<code>derivs[uid] = derivs[uid] + d_p</code>（且优先使用非原地 <code>+</code> 而非 <code>+=</code> 防止底层张量别名污染）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>KeyError</code> 找不到 <code>node.unique_id</code></td>
+<td style="text-align:left"><code>topological_sort</code> 返回了正向拓扑序而非逆拓扑序，导致先访问叶节点再访问输出节点</td>
+<td style="text-align:left">确保输出节点 <code>variable</code> 位于返回序列的索引 <code>0</code>（post-order DFS 后反转或 <code>deque.appendleft</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">单节点测试（<code>variable</code> 本身就是叶节点）未写入 <code>.grad</code></td>
+<td style="text-align:left">在进入循环前跳过 <code>variable</code> 或假设 <code>variable</code> 必为中间节点</td>
+<td style="text-align:left">将 <code>variable</code> 正常纳入 <code>topological_sort</code> 并在统一循环中判断 <code>if node.is_leaf():</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>backpropagate</code> 运行极慢、大图中近乎卡死</td>
+<td style="text-align:left"><code>topological_sort</code> 忘记在 <code>dfs</code> 中维护 <code>visited</code>，导致菱形图产生指数级重复遍历 $O(2^N)$</td>
+<td style="text-align:left">在进入 <code>dfs(var)</code> 时立即检查 <code>var.unique_id in visited</code> 并在返回前/进入时标记已访问</td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>参考实现模式：minitorch/autodiff.py (BEGIN HW2_1 ～ END HW2_1)</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">topological_sort</span>(<span class="hljs-params">variable: Variable</span>) -&gt; Iterable[Variable]:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Computes the reversed topological order of the computation graph.
+    &quot;&quot;&quot;</span>
+    order: <span class="hljs-built_in">list</span>[Variable] = []
+    visited: <span class="hljs-built_in">set</span>[<span class="hljs-built_in">int</span>] = <span class="hljs-built_in">set</span>()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">visit</span>(<span class="hljs-params">var: Variable</span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">if</span> var.unique_id <span class="hljs-keyword">in</span> visited <span class="hljs-keyword">or</span> var.is_constant():
+            <span class="hljs-keyword">return</span>
+        visited.add(var.unique_id)
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> var.is_leaf():
+            <span class="hljs-keyword">for</span> parent <span class="hljs-keyword">in</span> var.parents:
+                <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> parent.is_constant():
+                    visit(parent)
+        order.append(var)
+
+    visit(variable)
+    order.reverse()
+    <span class="hljs-keyword">return</span> order
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">backpropagate</span>(<span class="hljs-params">variable: Variable, deriv: <span class="hljs-type">Any</span></span>) -&gt; <span class="hljs-literal">None</span>:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Runs backpropagation on the computation graph in order to
+    compute derivatives for the leaf nodes.
+    &quot;&quot;&quot;</span>
+    queue = topological_sort(variable)
+    derivs: <span class="hljs-built_in">dict</span>[<span class="hljs-built_in">int</span>, <span class="hljs-type">Any</span>] = {variable.unique_id: deriv}
+
+    <span class="hljs-keyword">for</span> node <span class="hljs-keyword">in</span> queue:
+        d_out = derivs[node.unique_id]
+        <span class="hljs-keyword">if</span> node.is_leaf():
+            node.accumulate_derivative(d_out)
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-keyword">for</span> parent, d_parent <span class="hljs-keyword">in</span> node.chain_rule(d_out):
+                <span class="hljs-keyword">if</span> parent.is_constant():
+                    <span class="hljs-keyword">continue</span>
+                uid = parent.unique_id
+                <span class="hljs-keyword">if</span> uid <span class="hljs-keyword">in</span> derivs:
+                    derivs[uid] = derivs[uid] + d_parent
+                <span class="hljs-keyword">else</span>:
+                    derivs[uid] = d_parent
+</code></pre>
+<p><strong>实现细节说明</strong>：</p>
+<ul>
+<li><code>visit</code> 在递归 <code>parents</code> 之前加入 <code>visited</code>（DAG 无环，提前标记可立即剪枝所有汇聚路径）；若希望兼顾环检测，也可采用经典三色标记（未访问 / 栈中 / 已完成）。</li>
+<li>使用 <code>derivs[uid] = derivs[uid] + d_parent</code> 而非 <code>+=</code>，避免上游某个共享张量被原地修改引发难以察觉的数值污染。</li>
+</ul>
+</div></details>
+<hr>
+<h2 id="3-problem-2神经网络架构30-分">3. Problem 2：神经网络架构（30 分）</h2>
+<p>本部分代码位于 <code>project/run_sentiment.py</code> 的 <code>BEGIN HW2_2</code> 与 <code>END HW2_2</code> 之间，目标是构建面向 <strong>SST-2 句子情感二分类</strong>的词袋平均多层感知机（CBOW-style MLP），包含 <code>Linear</code> 全连接层与 <code>Network</code> 完整模型两个类。</p>
+<h3 id="31-任务一linear-全连接层">3.1 任务一：<code>Linear</code> 全连接层</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Linear</span>(minitorch.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, in_size, out_size</span>):
+        ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        ...
+</code></pre>
+<h4>数学定义、参数封装与初始化方差推导</h4>
+<p><code>Linear</code> 层维护二维权重矩阵 $W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$ 与一维偏置向量 $b \in \mathbb{R}^{d_{\text{out}}}$。对批量输入 $X \in \mathbb{R}^{B \times d_{\text{in}}}$（或任意高维前缀形状 $[d_1, \dots, d_{k-1}, d_{\text{in}}]$），前向仿射变换及对应的反向 VJP 为：</p>
+<div class="formula-card">
+<div class="box-label">Linear 层前向计算与反向梯度</div>
+<p>\[
+Y = X W + \mathbf{1}_B b^T \in \mathbb{R}^{B \times d_{\text{out}}}
+\]</p>
+<p>\[
+\frac{\partial \mathcal{L}}{\partial X} = \frac{\partial \mathcal{L}}{\partial Y} W^T, \qquad
+\frac{\partial \mathcal{L}}{\partial W} = X^T \frac{\partial \mathcal{L}}{\partial Y}, \qquad
+\frac{\partial \mathcal{L}}{\partial b} = \sum_{i=1}^{B} \left(\frac{\partial \mathcal{L}}{\partial Y}\right)_{i,:}
+\]</p>
+</div>
+<p>在 MiniTorch 中编写 <code>Linear</code> 必须特别注意三点框架机制：</p>
+<ol>
+<li>
+<p><strong>必须使用 <code>RParam</code> 注册参数</strong>：</p>
+<ul>
+<li><code>minitorch.Module</code> 通过重载 <code>__setattr__</code> 自动拦截所有 <code>minitorch.Parameter</code> 类型的实例属性并登记到 <code>self._parameters</code>；后续优化器依赖 <code>model.parameters()</code> 收集所有可训练张量。</li>
+<li><code>run_sentiment.py</code> 提供的辅助函数 <code>RParam(*shape)</code> 会生成满足均匀分布的随机张量并包装为 <code>minitorch.Parameter</code>（同时确保 <code>requires_grad</code> / 叶节点身份正确）。</li>
+<li><strong>取张量值必须访问 <code>.value</code></strong>：在 MiniTorch 中，<code>Parameter</code> 是包装类而非 <code>Tensor</code> 子类，因此在 <code>forward</code> 中做矩阵乘法与加法时，必须取 <code>self.weights.value</code> 与 <code>self.bias.value</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>使用 <code>view</code> 兼容多维输入与广播</strong>：</p>
+<ul>
+<li>官方提示指出可以使用 <code>minitorch.tensor</code> 的 <code>view</code> 方法重塑维度。</li>
+<li>若输入 <code>x</code> 形状为 <code>[B, in_size]</code>，可直接 <code>x @ self.weights.value + self.bias.value</code>（或显式将 <code>bias</code> reshape 为 <code>(1, out_size)</code>，或在 <code>in_size × out_size</code> 广播乘法上规约，但使用 <code>@</code> 矩阵乘能直接调用 HW1 的 CUDA Tiled MatMul 核函数，性能高出数个量级）。</li>
+<li>若输入 <code>x</code> 为高维张量 <code>[d_1, ..., d_{k-1}, in_size]</code>（例如 3D <code>[B, L, in_size]</code>），应先通过 <code>x.view(-1, in_size)</code> 展平前导维（若非连续则先 <code>.contiguous()</code>），执行 2D 矩阵乘后再加上偏置并 <code>view(*leading_dims, out_size)</code> 还原形状。</li>
+</ul>
+</li>
+</ol>
+<details class="details-box"><summary>展开推导：Linear 层权重初始化尺度（方差守恒分析）</summary><div class="details-body"><p>为什么 <code>Linear</code> 层的权重不能全部初始化为 <code>0</code>，也不能随意采用 $\mathcal{U}(-1, 1)$ 而不按输入维度缩放？</p>
+<ol>
+<li><strong>全零初始化导致对称性破缺失效</strong>：若 $W = 0, b = 0$，则隐藏层所有神经元输出恒为 $0$，反向传播 $\frac{\partial \mathcal{L}}{\partial W_{ij}} = x_i \frac{\partial \mathcal{L}}{\partial y_j}$ 对所有隐藏单元 $j$ 完全相同，所有神经元在训练全程保持完全一致，网络退化为单神经元模型。</li>
+<li><strong>输入维度方差放大推导</strong>：设输入各分量独立同分布，满足 $\mathbb{E}[x_i] = 0,\; \operatorname{Var}(x_i) = \sigma_x^2$；权重各分量独立采样自零均值分布 $\mathbb{E}[W_{ij}] = 0,\; \operatorname{Var}(W_{ij}) = \sigma_W^2$，且 $W$ 与 $x$ 独立。考察线性输出分量 $y_j = \sum_{i=1}^{d_{\text{in}}} x_i W_{ij}$ 的方差：</li>
+</ol>
+<p>\[
+\begin{aligned}
+\operatorname{Var}(y_j)
+&= \sum_{i=1}^{d_{\text{in}}} \operatorname{Var}(x_i W_{ij}) \\
+&= \sum_{i=1}^{d_{\text{in}}} \Bigl( \mathbb{E}[x_i^2]\mathbb{E}[W_{ij}^2] - \mathbb{E}[x_i]^2 \mathbb{E}[W_{ij}]^2 \Bigr) \\
+&= d_{\text{in}} \cdot \sigma_x^2 \cdot \sigma_W^2
+\end{aligned}
+\]</p>
+<p>要使前向信号方差跨层稳定（$\operatorname{Var}(y_j) = \operatorname{Var}(x_i)$），需满足 $\sigma_W^2 = \frac{1}{d_{\text{in}}}$（对应 ReLU 时因截断一半负值，He 初始化取 $\sigma_W^2 = \frac{2}{d_{\text{in}}}$；若兼顾前向与反向方差平衡，Xavier 初始化取 $\sigma_W^2 = \frac{2}{d_{\text{in}} + d_{\text{out}}}$）。</p>
+<p>对于均匀分布 $W_{ij} \sim \mathcal{U}(-a, a)$，其方差为 $\operatorname{Var}(W_{ij}) = \frac{(2a)^2}{12} = \frac{a^2}{3}$。令 $\frac{a^2}{3} = \frac{1}{d_{\text{in}}}$（或直接按经验界 $a = \frac{1}{\sqrt{d_{\text{in}}}}$，与 PyTorch <code>nn.Linear</code> 默认的 <code>kaiming_uniform_</code> 边界 $\pm 1/\sqrt{d_{\text{in}}}$ 一致），可有效避免初始 logits 过大导致 Sigmoid 饱和、梯度趋近于零。</p>
+</div></details>
+<h3 id="32-任务二network-句子情感分类模型">3.2 任务二：<code>Network</code> 句子情感分类模型</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Network</span>(minitorch.Module):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Implement a MLP for SST-2 sentence sentiment classification.
+
+    This model should implement the following procedure:
+
+    1. Average over the sentence length.
+    2. Apply a Linear layer to hidden_dim followed by a ReLU and Dropout.
+    3. Apply a Linear to size C (number of classes).
+    4. Apply a sigmoid.
+    &quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">
+        self,
+        embedding_dim=<span class="hljs-number">50</span>,
+        hidden_dim=<span class="hljs-number">32</span>,
+        dropout_prob=<span class="hljs-number">0.5</span>,
+    </span>):
+        ...
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, embeddings</span>):
+        <span class="hljs-string">&quot;&quot;&quot;
+        embeddings tensor: [batch x sentence length x embedding dim]
+        &quot;&quot;&quot;</span>
+        ...
+</code></pre>
+<h4>前向数据流与张量形状演变表</h4>
+<p>输入 <code>embeddings</code> 来自预训练 GloVe 词向量查表后的三维批量张量 $[B, L, E]$（默认 $E = 50$，隐藏层宽度 $H = 32$，Dropout 丢弃率 $p = 0.5$，二分类经 Sigmoid 输出单个概率值因此最终线性层输出维度 $C = 1$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">阶段</th>
+<th style="text-align:left">操作与 MiniTorch API</th>
+<th style="text-align:left">输入形状</th>
+<th style="text-align:left">输出形状</th>
+<th style="text-align:left">关键细节与注意事项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Step 1：句长均值池化</strong></td>
+<td style="text-align:left"><code>embeddings.mean(dim=1).view(batch, embedding_dim)</code></td>
+<td style="text-align:left"><code>[B, L, E]</code></td>
+<td style="text-align:left"><code>[B, E]</code></td>
+<td style="text-align:left">MiniTorch 的 <code>mean(dim=1)</code> 会保留长度为 1 的归约轴（输出 <code>[B, 1, E]</code>），<strong>必须用 <code>.view(batch, embedding_dim)</code> 压平为 2D</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 2a：首层线性投影</strong></td>
+<td style="text-align:left"><code>self.linear1(x)</code></td>
+<td style="text-align:left"><code>[B, E]</code></td>
+<td style="text-align:left"><code>[B, H]</code></td>
+<td style="text-align:left">将句向量从 50 维投影至 32 维隐藏表示</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 2b：ReLU 激活</strong></td>
+<td style="text-align:left"><code>x.relu()</code></td>
+<td style="text-align:left"><code>[B, H]</code></td>
+<td style="text-align:left"><code>[B, H]</code></td>
+<td style="text-align:left">逐元素 $\max(0, x)$；官方提示使用 <code>minitorch.tensor.relu</code>（即张量方法 <code>.relu()</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 2c：Dropout 正则化</strong></td>
+<td style="text-align:left"><code>minitorch.nn.dropout(x, rate=self.dropout_prob, ignore=not self.training)</code></td>
+<td style="text-align:left"><code>[B, H]</code></td>
+<td style="text-align:left"><code>[B, H]</code></td>
+<td style="text-align:left"><strong>关键</strong>：验证/推理期（<code>self.training == False</code>）必须传入 <code>ignore=True</code> 关闭 Dropout</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 3：分类头线性投影</strong></td>
+<td style="text-align:left"><code>self.linear2(x)</code></td>
+<td style="text-align:left"><code>[B, H]</code></td>
+<td style="text-align:left"><code>[B, 1]</code></td>
+<td style="text-align:left">映射到二分类 logit（<code>out_size = 1</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Step 4：Sigmoid 概率输出</strong></td>
+<td style="text-align:left"><code>x.sigmoid().view(batch)</code></td>
+<td style="text-align:left"><code>[B, 1]</code></td>
+<td style="text-align:left"><code>[B]</code></td>
+<td style="text-align:left">映射到 $(0, 1)$ 概率区间；<strong>须按 <code>run_sentiment.py</code> 测试与标签 <code>y</code> 的形状要求对齐为 <code>[B]</code> 或 <code>[B, 1]</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>展开推导：Inverted Dropout 的无偏期望性质与 train/eval 切换机制</summary><div class="details-body"><p>设隐藏层激活向量为 $h \in \mathbb{R}^H$，丢弃概率为 $p \in [0, 1)$（本题默认 $p = 0.5$）。<strong>Inverted Dropout</strong> 在训练阶段独立采样伯努利掩码 $m_j \sim \text{Bernoulli}(1 - p)$，并执行放大缩放：</p>
+<p>\[
+\tilde{h}_j = \frac{m_j}{1 - p} \cdot h_j
+\]</p>
+<p>计算训练期随机输出的期望：</p>
+<p>\[
+\mathbb{E}_{m}[\tilde{h}_j] = \frac{\mathbb{E}[m_j]}{1 - p} \cdot h_j = \frac{1 - p}{1 - p} \cdot h_j = h_j
+\]</p>
+<p>因此，在测试/验证阶段（<code>model.eval()</code> 设置 <code>self.training = False</code>）只需直接透传 $\tilde{h}_{\text{eval}} = h$，无需乘以任何额外缩放因子，激活幅值与训练期期望严格对齐。</p>
+<p>若在代码中忘记传 <code>ignore=not self.training</code>（导致验证时仍随机丢弃 50% 的神经元），验证准确率将出现剧烈抖动并显著偏低，常常卡在 70% 以下无法达标。</p>
+</div></details>
+<h3 id="33-problem-2-验收测试与高频踩坑清单">3.3 Problem 2 验收测试与高频踩坑清单</h3>
+<p>完成 <code>Linear</code> 与 <code>Network</code> 后，分别运行两组单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;linear&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;network&quot;</span>
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">踩坑现象</th>
+<th style="text-align:left">根因定位</th>
+<th style="text-align:left">修复方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>model.parameters()</code> 返回空列表，训练时 Loss 完全不动</td>
+<td style="text-align:left"><code>Linear.__init__</code> 或 <code>Network.__init__</code> 忘记调用 <code>super().__init__()</code>，或未用 <code>RParam</code> / <code>Parameter</code> 封装权重</td>
+<td style="text-align:left">所有 <code>minitorch.Module</code> 子类的 <code>__init__</code> 首行必须调用 <code>super().__init__()</code>；权重/偏置必须经 <code>RParam</code> 创建</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>AttributeError: 'Parameter' object has no attribute 'view'</code> 或矩阵乘报类型错</td>
+<td style="text-align:left">直接拿 <code>self.weights</code>（<code>Parameter</code> 容器）参与运算</td>
+<td style="text-align:left">改为 <code>self.weights.value</code> 与 <code>self.bias.value</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Linear</code> 输入维度报错或输出多出一个 size-1 维度</td>
+<td style="text-align:left"><code>embeddings.mean(dim=1)</code> 返回 <code>[B, 1, E]</code> 而未调用 <code>.view(B, E)</code></td>
+<td style="text-align:left">在平均池化后立即重塑为 <code>[B, E]</code>，且 <code>Linear.forward</code> 内部按需兼容 2D/高维输入</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>pytest -k &quot;network&quot;</code> 在 eval 模式下结果非确定性或准确率骤降</td>
+<td style="text-align:left"><code>minitorch.nn.dropout</code> 未绑定 <code>ignore=not self.training</code></td>
+<td style="text-align:left">显式传入 <code>ignore=not self.training</code></td>
+</tr>
+<tr>
+<td style="text-align:left">输出形状 <code>[B, 1]</code> 与一维标签 <code>[B]</code> 运算触发灾难性广播</td>
+<td style="text-align:left"><code>(B, 1) * (B,)</code> 遵循 NumPy 广播规则会静默扩张成 <code>(B, B)</code> 矩阵而不报错</td>
+<td style="text-align:left">在 <code>Network.forward</code> 末尾 <code>.view(batch)</code>（或在损失函数内统一对齐形状），并在写完后断言 <code>out.shape == y.shape</code></td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>参考实现模式：Linear 与 Network (BEGIN HW2_2 ～ END HW2_2)</summary><div class="details-body"><blockquote>
+<p><strong>提示</strong>：请以你克隆仓库的 <code>project/run_sentiment.py</code> 中实际注释要求（例如 <code>RParam</code> 签名、缩放因子以及最终输出维度是 <code>[batch]</code> 还是 <code>[batch, 1]</code>）为准，以下展示标准实现结构。</p>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Linear</span>(minitorch.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, in_size, out_size</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.weights = RParam(in_size, out_size)
+        <span class="hljs-variable language_">self</span>.bias = RParam(out_size)
+        <span class="hljs-variable language_">self</span>.out_size = out_size
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        <span class="hljs-comment"># 兼容 2D [B, in_size] 与任意高维 [..., in_size]</span>
+        orig_shape = x.shape
+        in_size = orig_shape[-<span class="hljs-number">1</span>]
+        batch_dims = orig_shape[:-<span class="hljs-number">1</span>]
+        flat_batch = <span class="hljs-number">1</span>
+        <span class="hljs-keyword">for</span> d <span class="hljs-keyword">in</span> batch_dims:
+            flat_batch *= d
+
+        x_2d = x.contiguous().view(flat_batch, in_size)
+        out_2d = x_2d @ <span class="hljs-variable language_">self</span>.weights.value + <span class="hljs-variable language_">self</span>.bias.value
+        <span class="hljs-keyword">return</span> out_2d.view(*batch_dims, <span class="hljs-variable language_">self</span>.out_size)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Network</span>(minitorch.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">
+        self,
+        embedding_dim=<span class="hljs-number">50</span>,
+        hidden_dim=<span class="hljs-number">32</span>,
+        dropout_prob=<span class="hljs-number">0.5</span>,
+    </span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.embedding_dim = embedding_dim
+        <span class="hljs-variable language_">self</span>.hidden_dim = hidden_dim
+        <span class="hljs-variable language_">self</span>.dropout_prob = dropout_prob
+        <span class="hljs-variable language_">self</span>.linear1 = Linear(embedding_dim, hidden_dim)
+        <span class="hljs-variable language_">self</span>.linear2 = Linear(hidden_dim, <span class="hljs-number">1</span>)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, embeddings</span>):
+        <span class="hljs-comment"># embeddings: [batch, sentence_length, embedding_dim]</span>
+        batch = embeddings.shape[<span class="hljs-number">0</span>]
+        <span class="hljs-comment"># 1. 沿句长维求平均并压缩冗余维 -&gt; [batch, embedding_dim]</span>
+        x = embeddings.mean(dim=<span class="hljs-number">1</span>).view(batch, <span class="hljs-variable language_">self</span>.embedding_dim)
+        <span class="hljs-comment"># 2. Linear -&gt; ReLU -&gt; Dropout</span>
+        x = <span class="hljs-variable language_">self</span>.linear1(x).relu()
+        x = minitorch.nn.dropout(x, rate=<span class="hljs-variable language_">self</span>.dropout_prob, ignore=<span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.training)
+        <span class="hljs-comment"># 3. Linear -&gt; Sigmoid（根据 run_sentiment.py 注释对齐为 [batch]）</span>
+        x = <span class="hljs-variable language_">self</span>.linear2(x).sigmoid().view(batch)
+        <span class="hljs-keyword">return</span> x
+</code></pre>
+</div></details>
+<hr>
+<h2 id="4-problem-3训练与评估闭环30-分">4. Problem 3：训练与评估闭环（30 分）</h2>
+<p>本部分代码位于 <code>project/run_sentiment.py</code> 的 <code>BEGIN HW2_3</code> 与 <code>END HW2_3</code> 之间。注意两份官方材料中损失函数签名略有命名差异（课程网页为 <code>binary_cross_entropy_loss(out, y)</code>，仓库 README 为 <code>cross_entropy_loss(out, y)</code>），实现时请严格沿用本地 <code>project/run_sentiment.py</code> 中已给出的函数签名。</p>
+<h3 id="41-任务一二元交叉熵损失binary-cross-entropy-loss">4.1 任务一：二元交叉熵损失（Binary Cross-Entropy Loss）</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">binary_cross_entropy_loss</span>(<span class="hljs-params">out, y</span>):
+    ...
+</code></pre>
+<h4>从伯努利极大似然到稳定梯度推导</h4>
+<p>由于 <code>Network.forward</code> 末端已经应用了 Sigmoid，其输出 $\hat{y}_i = \sigma(z_i) \in (0, 1)$ 表示第 $i$ 个句子属于正面情感（$y_i = 1$）的预测概率。给定批量标签 $y_i \in \{0, 1\}$，假设各样本条件独立服从伯努利分布：</p>
+<p>\[
+P(y_i \mid x_i; \theta) = \hat{y}_i^{y_i} (1 - \hat{y}_i)^{1 - y_i}
+\]</p>
+<p>最小化负对数似然（Negative Log-Likelihood）的批量均值，即得到<strong>二元交叉熵损失</strong>：</p>
+<div class="formula-card">
+<div class="box-label">二元交叉熵损失（带数值稳定项）</div>
+<p>\[
+\mathcal{L}_{\text{BCE}}(\hat{y}, y) = -\frac{1}{B} \sum_{i=1}^{B} \Bigl[ y_i \log(\hat{y}_i + \varepsilon) + (1 - y_i) \log(1 - \hat{y}_i + \varepsilon) \Bigr]
+\]</p>
+<p>其中 $\varepsilon$ 为极小正数（如 <code>1e-7</code> 或 <code>1e-12</code>），防止浮点下溢导致 $\log(0) = -\infty$ 及 $0 \times (-\infty) = \text{NaN}$。</p>
+</div>
+<details class="details-box"><summary>展开推导：BCE 与 Sigmoid 组合时的梯度对消现象</summary><div class="details-body"><p>设单样本损失为 $\ell_i = -\bigl[ y_i \log \hat{y}_i + (1 - y_i) \log(1 - \hat{y}_i) \bigr]$，其中 $\hat{y}_i = \sigma(z_i) = \frac{1}{1 + e^{-z_i}}$。</p>
+<p><strong>第一步：损失对预测概率 $\hat{y}_i$ 求导</strong></p>
+<p>\[
+\frac{\partial \ell_i}{\partial \hat{y}_i}
+= -\frac{y_i}{\hat{y}_i} + \frac{1 - y_i}{1 - \hat{y}_i}
+= \frac{-y_i(1 - \hat{y}_i) + (1 - y_i)\hat{y}_i}{\hat{y}_i(1 - \hat{y}_i)}
+= \frac{\hat{y}_i - y_i}{\hat{y}_i(1 - \hat{y}_i)}
+\]</p>
+<p><strong>第二步：利用 Sigmoid 导数 $\sigma'(z_i) = \sigma(z_i)(1 - \sigma(z_i)) = \hat{y}_i(1 - \hat{y}_i)$ 应用链式法则</strong></p>
+<p>\[
+\frac{\partial \ell_i}{\partial z_i}
+= \frac{\partial \ell_i}{\partial \hat{y}_i} \cdot \frac{\partial \hat{y}_i}{\partial z_i}
+= \frac{\hat{y}_i - y_i}{\hat{y}_i(1 - \hat{y}_i)} \cdot \hat{y}_i(1 - \hat{y}_i)
+= \hat{y}_i - y_i
+\]</p>
+<p><strong>工程意义</strong>：</p>
+<ol>
+<li>分子分母中的 $\hat{y}_i(1 - \hat{y}_i)$ 精确对消——这意味着即使模型预测严重自信且错误（如 $y_i = 1, \hat{y}_i \approx 10^{-4}$），对 logit $z_i$ 的梯度依然保持接近 $-1$ 的强纠错信号，而不会像 MSE + Sigmoid 那样陷入梯度消失；</li>
+<li>但在 MiniTorch 中 Sigmoid 与 BCE 是<strong>拆分为两个独立算子</strong>执行的，反向传播会先算出 $\frac{\partial \ell_i}{\partial \hat{y}_i}$ 再乘以 $\hat{y}_i(1 - \hat{y}_i)$。如果前向 $\hat{y}_i$ 精确触碰 <code>0.0</code> 或 <code>1.0</code>，中间梯度 $\frac{1}{\hat{y}_i}$ 会先出现 <code>inf</code> 再乘以 <code>0</code> 产生 <code>NaN</code>。因此加上微小稳定偏置 $\varepsilon$（或检查 MiniTorch 内置 <code>log_back</code> 是否已内置 <code>EPS = 1e-6</code>）对防止训练中途 <code>NaN</code> 至关重要。</li>
+</ol>
+</div></details>
+<p><strong>实现时的两个关键点</strong>：</p>
+<ul>
+<li><strong>用 MiniTorch 张量算子表达</strong>：不可用 <code>math.log</code> 或 <code>numpy.log</code>（会断开计算图导致 <code>loss.backward()</code> 无法回传梯度），必须使用张量方法 <code>out.log()</code>、<code>(-out + 1.0).log()</code>（或 <code>(1.0 - out).log()</code>，注意 MiniTorch 若未重载反向减法 <code>__rsub__</code>，写成 <code>(-out + 1.0)</code> 或 <code>minitorch.tensor([1.0]) - out</code> 最稳妥）。</li>
+<li><strong>按批量取平均</strong>：对逐样本损失求和后除以 <code>B</code>（即 <code>.mean()</code>），使梯度量级与 <code>batch_size</code> 解耦，学习率超参在切换不同批大小时无需重新大幅调参。</li>
+</ul>
+<h3 id="42-任务二sentencesentimenttraintrain-训练与验证循环">4.2 任务二：<code>SentenceSentimentTrain.train</code> 训练与验证循环</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">SentenceSentimentTrain</span>:
+    <span class="hljs-string">&#x27;&#x27;&#x27;
+    The trainer class of sentence sentiment classification
+    &#x27;&#x27;&#x27;</span>
+    ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">train</span>(<span class="hljs-params">self, data_train, ...</span>):
+        ...
+</code></pre>
+<p>每个 Epoch 的执行必须严格遵循<strong>训练阶段 → 验证阶段 → 指标记录</strong>三段式状态机，每一步的先后顺序都具有不可互换的系统约束：</p>
+<pre><code class="hljs language-text">for epoch in range(1, max_epochs + 1):
+    ┌─── Phase A: Training ───────────────────────────────────────────────┐
+    │ 1. self.model.train()           # 开启 Dropout                       │
+    │ 2. for each mini-batch (X, y):                                       │
+    │      a. optim.zero_grad()       # 清空上一 batch 残留的 leaf.grad    │
+    │      b. out = self.model.forward(X)                                  │
+    │      c. loss = binary_cross_entropy_loss(out, y)                     │
+    │      d. loss.backward()         # 触发 backpropagate(loss, 1.0)      │
+    │      e. optim.step()            # 参数更新 θ ← θ - η · grad          │
+    │      f. 累计 batch loss 与训练集正确样本数（out &gt; 0.5 与 y 对比）      │
+    └──────────────────────────────────────────────────────────────────────┘
+                                      │
+                                      ▼
+    ┌─── Phase B: Validation ─────────────────────────────────────────────┐
+    │ 1. self.model.eval()            # 关闭 Dropout，保证确定性评估       │
+    │ 2. for each val mini-batch (X_val, y_val):                           │
+    │      a. out_val = self.model.forward(X_val)  # 仅前向，不 backward   │
+    │      b. 累计验证集正确样本数与总样本数                                │
+    │ 3. val_acc = val_correct / val_total                                 │
+    └──────────────────────────────────────────────────────────────────────┘
+                                      │
+                                      ▼
+    ┌─── Phase C: Logging (Autograder Hook) ──────────────────────────────┐
+    │ 调用 log_fn(...) / default_log_fn(...) 打印 epoch、loss 与验证准确率  │
+    │ ⚠️ 官方明确说明：default_log_fn 的日志输出将被自动评分脚本解析！       │
+    └──────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">工程细节：为什么不能在每个 Batch 结束后忘记 zero_grad()？</div>
+<p>回看 Problem 1 的 <code>accumulate_derivative</code> 语义：叶节点梯度默认执行<strong>累加</strong>（<code>self.grad = self.grad + x</code>），这原本是为了支持梯度累积（Gradient Accumulation）与多路径汇聚。如果在训练循环的下一个 batch 开始前未调用 <code>optim.zero_grad()</code>，新 batch 的梯度会直接叠加在历史上所有 batch 的梯度总和上，相当于引入了无衰减的极端动量，导致参数迅速发散、Loss 震荡甚至溢出为 <code>NaN</code>。</p>
+</div>
+<h3 id="43-任务三在-sst-2-上训练并达标">4.3 任务三：在 SST-2 上训练并达标</h3>
+<p>完成 Problem 3 编码后，执行训练脚本：</p>
+<pre><code class="hljs language-bash">bash run_sentiment.sh
+</code></pre>
+<ul>
+<li><strong>首次运行提示</strong>：脚本会自动下载预训练 <strong>GloVe</strong> 词向量文件，首次下载与加载耗时较长，属正常现象。</li>
+<li><strong>验收基准</strong>：在 SST-2（Stanford Sentiment Treebank）验证集上取得 <strong>最佳验证准确率 $\ge 75\%$</strong>，并确保 <code>default_log_fn</code> 完整输出训练与验证日志。</li>
+</ul>
+<details class="details-box"><summary>参考实现模式：二元交叉熵与训练循环骨架 (BEGIN HW2_3 ～ END HW2_3)</summary><div class="details-body"><blockquote>
+<p><strong>提示</strong>：请对照你仓库中 <code>project/run_sentiment.py</code> 的具体参数名（如 <code>data_train</code>、<code>data_val</code>、<code>learning_rate</code>、<code>batch_size</code>、<code>max_epochs</code>、<code>log_fn</code> 及辅助函数 <code>get_predictions_array</code> / <code>get_accuracy</code>）做字段对齐。</p>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">binary_cross_entropy_loss</span>(<span class="hljs-params">out, y</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    out: Sigmoid 后的预测概率张量，形状 [B]
+    y:   二分类标签张量 (0.0 或 1.0)，形状 [B]
+    &quot;&quot;&quot;</span>
+    eps = <span class="hljs-number">1e-7</span>
+    ones = minitorch.tensor([<span class="hljs-number">1.0</span>], backend=out.backend)
+    loss_pos = y * (out + eps).log()
+    loss_neg = (ones - y) * (ones - out + eps).log()
+    <span class="hljs-keyword">return</span> -(loss_pos + loss_neg).mean()
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># SentenceSentimentTrain.train 核心步骤骨架</span>
+optim = minitorch.SGD(<span class="hljs-variable language_">self</span>.model.parameters(), learning_rate)
+
+<span class="hljs-keyword">for</span> epoch <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">1</span>, max_epochs + <span class="hljs-number">1</span>):
+    total_loss = <span class="hljs-number">0.0</span>
+    train_predictions = []
+    <span class="hljs-variable language_">self</span>.model.train()
+
+    <span class="hljs-keyword">for</span> batch_idx, example_num <span class="hljs-keyword">in</span> <span class="hljs-built_in">enumerate</span>(<span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, n_training_samples, batch_size)):
+        <span class="hljs-comment"># 构造当前 batch 张量 X, y（与 starter code 数据切片保持一致）</span>
+        X = minitorch.tensor(X_train[example_num : example_num + batch_size], backend=<span class="hljs-variable language_">self</span>.backend)
+        y = minitorch.tensor(y_train[example_num : example_num + batch_size], backend=<span class="hljs-variable language_">self</span>.backend)
+
+        <span class="hljs-comment"># 1. 清空历史梯度</span>
+        optim.zero_grad()
+        <span class="hljs-comment"># 2. 前向预测与损失计算</span>
+        out = <span class="hljs-variable language_">self</span>.model.forward(X)
+        loss = binary_cross_entropy_loss(out, y)
+        <span class="hljs-comment"># 3. 反向传播与参数更新</span>
+        loss.backward()
+        optim.step()
+
+        total_loss += loss.item()
+        train_predictions += get_predictions_array(y, out)
+
+    <span class="hljs-comment"># 验证阶段：关闭 Dropout，不执行反向传播与参数更新</span>
+    <span class="hljs-variable language_">self</span>.model.<span class="hljs-built_in">eval</span>()
+    val_predictions = []
+    <span class="hljs-keyword">for</span> example_num <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, n_val_samples, batch_size):
+        X_val_b = minitorch.tensor(X_val[example_num : example_num + batch_size], backend=<span class="hljs-variable language_">self</span>.backend)
+        y_val_b = minitorch.tensor(y_val[example_num : example_num + batch_size], backend=<span class="hljs-variable language_">self</span>.backend)
+        out_val = <span class="hljs-variable language_">self</span>.model.forward(X_val_b)
+        val_predictions += get_predictions_array(y_val_b, out_val)
+
+    train_acc = get_accuracy(train_predictions)
+    val_acc = get_accuracy(val_predictions)
+    log_fn(epoch, total_loss, train_acc, val_acc, ...)
+</code></pre>
+</div></details>
+<hr>
+<h2 id="5-从-minitorch-到大模型系统梯度账本与内存缩放">5. 从 MiniTorch 到大模型系统：梯度账本与内存缩放</h2>
+<p>你在 HW2 中亲手实现的三个数据结构——<strong>模型参数</strong>（<code>RParam</code> / <code>Parameter</code>）、<strong>叶节点累积梯度</strong>（<code>accumulate_derivative</code> 写入的 <code>.grad</code>）以及<strong>优化器状态</strong>（<code>SGD</code> / <code>Adam</code>）——在 SST-2 情感分类 MLP 中微不足道：</p>
+<ul>
+<li>参数量 $\Phi = (50 \times 32 + 32) + (32 \times 1 + 1) = 1{,}665$ 个浮点数，FP32 权重加梯度仅占约 <strong>13 KB</strong>。</li>
+</ul>
+<p>但当模型规模放大 7 个数量级、进入 7B–70B 参数的大语言模型混合精度训练（配合 Adam 优化器）时，这套完全相同的自动微分三元组会立刻主导 GPU 显存预算：</p>
+<ul>
+<li><strong>模型参数</strong>（BF16/FP16）：$2\Phi$ 字节；</li>
+<li><strong>反向传播累积的叶节点梯度</strong>（BF16/FP16）：$2\Phi$ 字节；</li>
+<li><strong>Adam 优化器状态</strong>（FP32 主副本权重 + 一阶动量 $m$ + 二阶动量 $v$）：$12\Phi$ 字节；</li>
+<li><strong>静态显存合计</strong>：$16\Phi$ 字节（尚未计入前向计算图 <code>Context.saved_values</code> 缓存的激活显存）。</li>
+</ul>
+<p>正是为了打破这 $16\Phi$ 静态显存墙，后续课程 <a href="../lec15-zero/">L15 · ZeRO 显存优化</a> 与 <a href="../hw5-distributed/">HW5 · 分布式训练与微调</a> 引入了 ZeRO-1/2/3 分片策略。拖动下方交互模拟器观察这三类状态在大模型规模下的显存占比变化：</p>
+<div class="interactive-widget" data-widget="llmsys-zero-mem"></div>
+<ul>
+<li><strong>动手实验 1</strong>：将参数量设为 <code>7B</code>、<code>N_d = 8</code>、<code>ZeRO Stage = 0 (DDP)</code>，观察优化器状态（<code>84.0 GB</code>）如何单独撑爆单张 80 GB H100——即使参数与梯度各自仅占 <code>14.0 GB</code>。</li>
+<li><strong>动手实验 2</strong>：依次将 <code>ZeRO Stage</code> 从 <code>0</code> 切到 <code>1 → 2 → 3</code>，观察单卡显存如何分阶段切分优化器状态、叶节点梯度与模型参数，同时注意 Stage 3 的通信量从 <code>2.0Φ</code> 上升到 <code>3.0Φ</code>。</li>
+</ul>
+<hr>
+<h2 id="6-提交规范官方-faq-与排错手册">6. 提交规范、官方 FAQ 与排错手册</h2>
+<h3 id="61-提交打包清单">6.1 提交打包清单</h3>
+<p>将整个 <code>llmsys_hw2</code> 目录打包为 <code>.zip</code> 文件上传至 Canvas。代码将由私有测试用例自动编译与评测。打包前请务必清理无关的大体积目录与缓存文件，避免上传包体过大：</p>
+<ul>
+<li><strong>必须排除</strong>：<code>.venv/</code>、<code>.git/</code>、<code>__pycache__/</code>、<code>*.pyc</code>、<code>.pytest_cache/</code> 以及本地下载的巨型词向量缓存（若不在仓库要求提交清单内）；</li>
+<li><strong>必须保留</strong>：已修改的 <code>minitorch/autodiff.py</code>、<code>project/run_sentiment.py</code>、迁移自 HW1 的 <code>src/combine.cu</code> 与编译产出（按课程仓库要求检查），以及 <code>default_log_fn</code> 对应的训练评测逻辑。</li>
+</ul>
+<h3 id="62-官方-faq-深度排错指南">6.2 官方 FAQ 深度排错指南</h3>
+<p>以下完整涵盖课程官网与仓库 README 中的全部三项高频问答，并补充系统级定位路径：</p>
+<p><strong>Q1：验证集准确率达不到 75% 怎么办？</strong></p>
+<p>官方建议优先基于 <code>run_sentiment.py</code> 提供的默认超参检查，也允许探索其他训练配置（如切换 SGD 或调整学习率）；若仍无法突破 75%，可前往 Office Hours 共同调试。在调参之前，请按以下顺序逐项排查<strong>逻辑缺陷</strong>（这些 Bug 会导致无论怎么调超参都卡在 50%～70%）：</p>
+<ol>
+<li><strong>Dropout 在验证时未关闭</strong>：检查是否遗漏 <code>self.model.eval()</code>，或 <code>minitorch.nn.dropout</code> 未传 <code>ignore=not self.training</code>。</li>
+<li><strong>形状广播污染</strong>：在 <code>binary_cross_entropy_loss</code> 中打印 <code>out.shape</code> 和 <code>y.shape</code>，确认两者完全一致（如均为 <code>(B,)</code>），绝不能出现 <code>(B, 1)</code> 与 <code>(B,)</code> 混算。</li>
+<li><strong>梯度未清零或未更新</strong>：确认每个 batch 都调用了 <code>optim.zero_grad()</code>、<code>loss.backward()</code>、<code>optim.step()</code>，且 <code>list(self.model.parameters())</code> 非空（包含 4 个参数张量：<code>linear1.weights</code>、<code>linear1.bias</code>、<code>linear2.weights</code>、<code>linear2.bias</code>）。</li>
+<li><strong>句向量池化维度错误</strong>：确认是对 <code>dim=1</code>（sentence length）求均值，而不是 <code>dim=0</code>（batch）或 <code>dim=2</code>（embedding dim）。</li>
+</ol>
+<p><strong>Q2：自动微分代码看起来逻辑没问题，但 <code>pytest -k &quot;autodiff&quot;</code> 依然失败？</strong></p>
+<p>官方提示重点检查 <code>Variable</code> 协议与计算图结构，特别是拓扑排序的操作顺序以及反向传播对叶节点的处理。请对照以下检查点定位：</p>
+<ol>
+<li>使用 <code>pytest -l -v -k &quot;autodiff&quot;</code> 查看具体失败用例名称（<code>topological_sort</code> 用例 vs <code>backpropagate</code> 用例 vs 多路径菱形图用例）。</li>
+<li>检查 <code>topological_sort</code> 首元素是否为 <code>variable</code> 本身（逆拓扑序，而非正向序）。</li>
+<li>检查 <code>backpropagate</code> 是否把 <code>is_constant()</code> 节点过滤掉、对 <code>is_leaf()</code> 节点调用了 <code>accumulate_derivative</code>、对共享父节点使用<strong>加法累加</strong>而非赋值覆盖。</li>
+<li>检查当 <code>variable</code> 自身就是叶节点时，是否仍正确调用了 <code>variable.accumulate_derivative(deriv)</code>。</li>
+</ol>
+<p><strong>Q3：训练运行非常慢，这正常吗？</strong></p>
+<p>官方说明：在 CPU 上训练确实需要一定时间（尤其是第一个 Epoch，包含首次下载 GloVe 词向量与数据预处理）；但如果单 Epoch 耗时异常过长（<strong>超过 30 分钟</strong>），则说明实现存在明显性能缺陷，需要排查：</p>
+<ol>
+<li><strong>是否启用了 HW1 的 CUDA 后端</strong>：确认已成功编译 <code>minitorch/cuda_kernels/combine.so</code> 并在 <code>run_sentiment.sh</code> 中选择了 CUDA 后端（而非默认慢速 Python/CPU 后端）。</li>
+<li><strong><code>topological_sort</code> 是否缺少 <code>visited</code> 去重</strong>：漏加 <code>visited</code> 会使深层或多分支计算图的 DFS 节点访问量呈指数级膨胀。</li>
+<li><strong><code>Linear.forward</code> 是否使用了低效实现</strong>：确保使用矩阵乘法 <code>@</code>（调用分块 CUDA MatMul 核函数），而非高维广播逐元素相乘后再归约（广播乘法会分配 $O(B \cdot d_{\text{in}} \cdot d_{\text{out}})$ 临时显存并触发严重带宽瓶颈）。</li>
+<li><strong>验证或损失计算中是否存在逐样本 Python 循环</strong>：所有前向、损失与预测统计都应按 mini-batch 向量化执行。</li>
+</ol>
+<hr>
+<h2 id="7-工程自检-qampa">7. 工程自检 Q&amp;A</h2>
+<details class="details-box"><summary>自检 1：为什么 MiniTorch 的 backpropagate 必须按逆拓扑序执行，而不能直接从输出节点做递归 DFS 反向传播？</summary><div class="details-body"><p><strong>解析</strong>：若直接从输出节点做朴素递归反向传播（不先做逆拓扑排序），一旦计算图存在分支汇聚（例如残差连接 $y = f(x) + x$ 或标量平方 $y = x \cdot x$），递归会沿每条路径独立向下游传播至共享祖先节点 $x$：</p>
+<ol>
+<li>若某层网络有 $L$ 个串联残差块，共享输入到输出的路径数量达到 $2^L$ 条，朴素递归会对浅层算子重复执行 $O(2^L)$ 次 <code>chain_rule</code>，导致反向耗时指数级爆炸；</li>
+<li>先通过 <code>topological_sort</code> 求逆拓扑序，再按线性序列遍历并借助 <code>derivs</code> 字典汇聚上游梯度，保证每个节点与每条边在整个反向过程中<strong>恰好访问一次</strong>，时间复杂度严格收敛到 $O(|V| + |E|)$。</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自检 2：如果 Network.forward 输出形状是 (B, 1)，而标签 y 形状是 (B,)，直接计算 y * out.log() 会发生什么系统灾难？</summary><div class="details-body"><p><strong>解析</strong>：MiniTorch 遵循 NumPy 广播规则：从最右侧维度对齐比较，<code>(B, 1)</code> 与 <code>(B,)</code> 会先将后者补齐为 <code>(1, B)</code>，再共同广播为 <strong><code>(B, B)</code> 二维矩阵</strong>。矩阵第 $(i, j)$ 项实际计算的是第 $j$ 个样本的标签 $y_j$ 与第 $i$ 个样本的预测概率 $\hat{y}_i$ 的交叉熵，然后 <code>.mean()</code> 将这 $B^2$ 个错配对全部平均为一个看似合法的标量！整个过程<strong>不会抛出任何运行时异常</strong>，但对角线以外的 $B(B-1)$ 个错误配对会彻底淹没正确梯度，导致模型准确率恒定徘徊在 50% 随机猜测水平。</p>
+</div></details>
+<details class="details-box"><summary>自检 3：在 Linear.forward 中，先做 x @ W + b 与先通过广播扩张 x.view(B, in, 1) * W.view(1, in, out) 再沿 in 维求和相比，数学结果相同，为什么系统性能天差地别？</summary><div class="details-body"><p><strong>解析</strong>：两者数学上都计算 $Y_{b, o} = \sum_{k=1}^{d_{\text{in}}} X_{b, k} W_{k, o} + b_o$，但在显存与硬件利用率上相差数个数量级：</p>
+<ul>
+<li><strong>广播相乘 + 归约</strong>：会显式物化一个尺寸为 $B \times d_{\text{in}} \times d_{\text{out}}$ 的三维中间张量，前向不仅要向全局显存（HBM）写出该巨大张量再读回做 <code>sum</code>，反向还需在 <code>Context</code> 中保留中间结果，显存占用从 $O(B d_{\text{in}} + d_{\text{in}} d_{\text{out}})$ 暴涨至 $O(B d_{\text{in}} d_{\text{out}})$；</li>
+<li><strong>矩阵乘 <code>@</code></strong>：直接派发至 HW1 编写的共享内存分块（Shared Memory Tiling）CUDA MatMul 核函数，中间乘加完全在片上寄存器与 Shared Memory 中完成累加，不物化三维中间张量，计算访存比提升一个量级以上。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自检 4：MiniTorch 的 History / Context 机制与 PyTorch 的 autograd 有何结构对应关系？为什么验证阶段不需要反向图？</summary><div class="details-body"><p><strong>解析</strong>：两者在核心数据结构上一一对应：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">MiniTorch 抽象</th>
+<th style="text-align:left">PyTorch 对应组件</th>
+<th style="text-align:left">作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>Tensor.history.last_fn</code></td>
+<td style="text-align:left"><code>Tensor.grad_fn</code></td>
+<td style="text-align:left">指向创建当前张量的算子反向函数节点</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Tensor.history.inputs</code></td>
+<td style="text-align:left"><code>grad_fn.next_functions</code></td>
+<td style="text-align:left">反向遍历计算图时的上游父节点边表</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Context.saved_values</code></td>
+<td style="text-align:left"><code>ctx.saved_tensors</code></td>
+<td style="text-align:left">缓存反向 VJP 必需的前向输入/输出张量</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Variable.accumulate_derivative</code></td>
+<td style="text-align:left"><code>AccumulateGrad</code> 节点</td>
+<td style="text-align:left">将总梯度累加到叶节点的 <code>.grad</code> 缓冲区</td>
+</tr>
+</tbody>
+</table></div>
+<p>在验证/推理阶段无需更新权重，不需要执行 <code>loss.backward()</code>。在 PyTorch 中通过 <code>with torch.no_grad():</code> 可彻底关闭 <code>grad_fn</code> 录制与 <code>saved_tensors</code> 缓存，从而在每层前向结束后立即释放中间激活显存；在 MiniTorch 中虽未要求手动开启 <code>no_grad</code> 上下文，但在验证循环中切勿调用 <code>loss.backward()</code> 或 <code>optim.step()</code>，并且每次 mini-batch 结束后局部变量 <code>out_val</code> 离开作用域，其挂载的临时计算图即可被 Python 垃圾回收释放。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw1-cuda/"><span class="pager-dir">← 上一节 (HW1)</span><span class="pager-title">HW1 · CUDA 编程</span></a>
+        <a class="pager-card next" href="../hw3-transformer/"><span class="pager-dir">下一节 (HW3) →</span><span class="pager-title">HW3 · Transformer 构建</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-任务全景环境搭建与架构分层">1. 任务全景、环境搭建与架构分层</a></li><li class="toc-h3"><a href="#11-分值结构与代码修改范围">1.1 分值结构与代码修改范围</a></li><li class="toc-h3"><a href="#12-开发环境配置与-hw1-cuda-核函数迁移">1.2 开发环境配置与 HW1 CUDA 核函数迁移</a></li><li class="toc-h3"><a href="#13-minitorch-四层系统架构拆解">1.3 MiniTorch 四层系统架构拆解</a></li><li class="toc-h2"><a href="#2-problem-1自动微分引擎40-分">2. Problem 1：自动微分引擎（40 分）</a></li><li class="toc-h3"><a href="#21-任务一topologicalsort逆拓扑排序">2.1 任务一：topological_sort（逆拓扑排序）</a></li><li class="toc-h3"><a href="#22-任务二backpropagate反向传播引擎">2.2 任务二：backpropagate（反向传播引擎）</a></li><li class="toc-h3"><a href="#23-problem-1-验收测试与高频踩坑清单">2.3 Problem 1 验收测试与高频踩坑清单</a></li><li class="toc-h2"><a href="#3-problem-2神经网络架构30-分">3. Problem 2：神经网络架构（30 分）</a></li><li class="toc-h3"><a href="#31-任务一linear-全连接层">3.1 任务一：Linear 全连接层</a></li><li class="toc-h3"><a href="#32-任务二network-句子情感分类模型">3.2 任务二：Network 句子情感分类模型</a></li><li class="toc-h3"><a href="#33-problem-2-验收测试与高频踩坑清单">3.3 Problem 2 验收测试与高频踩坑清单</a></li><li class="toc-h2"><a href="#4-problem-3训练与评估闭环30-分">4. Problem 3：训练与评估闭环（30 分）</a></li><li class="toc-h3"><a href="#41-任务一二元交叉熵损失binary-cross-entropy-loss">4.1 任务一：二元交叉熵损失（Binary Cross-Entropy Loss）</a></li><li class="toc-h3"><a href="#42-任务二sentencesentimenttraintrain-训练与验证循环">4.2 任务二：SentenceSentimentTrain.train 训练与验证循环</a></li><li class="toc-h3"><a href="#43-任务三在-sst-2-上训练并达标">4.3 任务三：在 SST-2 上训练并达标</a></li><li class="toc-h2"><a href="#5-从-minitorch-到大模型系统梯度账本与内存缩放">5. 从 MiniTorch 到大模型系统：梯度账本与内存缩放</a></li><li class="toc-h2"><a href="#6-提交规范官方-faq-与排错手册">6. 提交规范、官方 FAQ 与排错手册</a></li><li class="toc-h3"><a href="#61-提交打包清单">6.1 提交打包清单</a></li><li class="toc-h3"><a href="#62-官方-faq-深度排错指南">6.2 官方 FAQ 深度排错指南</a></li><li class="toc-h2"><a href="#7-工程自检-qampa">7. 工程自检 Q&amp;amp;A</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

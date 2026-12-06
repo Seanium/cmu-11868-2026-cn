@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 7：基于 JAX 的 TPU v5e LLM 推理优化 · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="JAX/XLA 编译优化、KV Cache 管理与 Cloud TPU v5e 端到端推理加速" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../hw7-tpu-inference/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/" class="active"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW7 · 交互精学版</div>
+        <h1 class="chapter-title">Assignment 7：基于 JAX 的 TPU v5e LLM 推理优化</h1>
+        <p class="chapter-subtitle">JAX/XLA 编译优化、KV Cache 管理与 Cloud TPU v5e 端到端推理加速</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../hw7-tpu-inference/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">1. LLaMA 核心算子与精度控制</div>
+    <p>实现 <code>rms_norm</code>、rotate-half <code>apply_rope</code> 与 <code>swiglu_mlp</code>，掌握 BF16 权重推理下的 <code>float32</code> 归约约束。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">2. 静态形状 KV Cache 与左填充</div>
+    <p>基于左填充对齐与 <code>lax.dynamic_update_slice</code> 实现定形缓存原地式函数更新，保证 XLA 单次追踪零重编译。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">3. 零复制 GQA 与两阶段推理</div>
+    <p>用 <code>[B, T, H_kv, G, D]</code> 分组视图直接计算 GQA，解耦计算受限 Prefill 与访存受限 Decode 执行路径。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">4. lax.scan 批生成与 v5e Roofline</div>
+    <p>用 <code>@jax.jit</code> + <code>jax.lax.scan</code> 消除 Python 解码循环，达成 $\ge 100\times$ 缓存加速并对照 TPU v5e 屋顶线验证吞吐。</p>
+  </div>
+</div>
+<p>本实战指南对应 CMU 11-868 <strong>Assignment 7: LLM Inference with JAX on TPU v5e</strong>。任务要求在纯 <strong>JAX</strong> 中从零构建面向单颗 <strong>Google Cloud TPU v5e</strong> 的高性能 LLaMA 解码器推理引擎，完整覆盖核心 Transformer 算子、静态形状 KV Cache、分组查询注意力（GQA）、计算受限 Prefill、访存受限 Decode 与基于 <code>jax.lax.scan</code> 的 JIT 变长批生成。先修架构与硬件背景详见 <a href="../lec05-llm-architecture/">Lecture 05：LLM 架构与预训练</a>、<a href="../lec07-decoding/">Lecture 07：自回归生成与投机解码</a>、<a href="../lec10-jax-xla-tpu/">Lecture 10：JAX、XLA 与 TPU 架构</a>，生产级 TPU 推理系统进阶详见 <a href="../lec22-tpu-inference1/">Lecture 22：TPU 推理优化（上）</a> 与 <a href="../lec23-tpu-inference2/">Lecture 23：TPU 推理优化（下）</a>。</p>
+<hr>
+<h2 id="1-任务全景运行环境与端到端系统架构">1. 任务全景、运行环境与端到端系统架构</h2>
+<h3 id="11-五大题目源码模块与增量验收闭环">1.1 五大题目、源码模块与增量验收闭环</h3>
+<p>本次作业围绕起始代码仓 <code>llmsys-hw7</code> 展开。所有正确性校验（对比 <code>data/test_data.npz</code> 中的预计算黄金基准）与性能测试均在 <code>hw_inference.ipynb</code> 内以进程内（in-process）方式执行：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:left">目标文件</th>
+<th style="text-align:left">核心实现函数</th>
+<th style="text-align:left">阶段验收命令</th>
+<th style="text-align:left">核心系统考点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1</strong></td>
+<td style="text-align:left"><code>model/layers.py</code></td>
+<td style="text-align:left"><code>rms_norm</code>、<code>apply_rope</code>、<code>swiglu_mlp</code></td>
+<td style="text-align:left"><code>run_section(model, &quot;1&quot;)</code></td>
+<td style="text-align:left"><code>float32</code> 数值累加、rotate-half 复数旋转、SwiGLU 门控</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2</strong></td>
+<td style="text-align:left"><code>model/kv_cache.py</code></td>
+<td style="text-align:left"><code>init_kv_cache</code>、<code>update_kv_cache</code></td>
+<td style="text-align:left"><code>run_section(model, &quot;2&quot;)</code></td>
+<td style="text-align:left">静态定形预分配、左填充槽位对齐、XLA 零重编译切片更新</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3</strong></td>
+<td style="text-align:left"><code>model/attention.py</code></td>
+<td style="text-align:left"><code>make_attention_mask</code>、<code>gqa_attention</code></td>
+<td style="text-align:left"><code>run_section(model, &quot;3&quot;)</code></td>
+<td style="text-align:left">有效位与因果双重掩码、<code>[B, T, H_kv, G, D]</code> 零复制 GQA</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 4</strong></td>
+<td style="text-align:left"><code>model/transformer.py</code></td>
+<td style="text-align:left"><code>transformer_block</code>、<code>prefill</code>、<code>decode_step</code></td>
+<td style="text-align:left"><code>run_section(model, &quot;4&quot;)</code></td>
+<td style="text-align:left">Pre-norm 残差流、左填充独立 RoPE 位置、单步 Decode 缓存写入</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 5</strong></td>
+<td style="text-align:left"><code>model/generate.py</code></td>
+<td style="text-align:left"><code>sample_next_token</code>、<code>generate</code></td>
+<td style="text-align:left"><code>run_section(model, &quot;5&quot;)</code></td>
+<td style="text-align:left">Greedy / Top-$k$ 温度采样、<code>@jax.jit</code> + <code>lax.scan</code> 无循环批解码</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Full Suite</strong></td>
+<td style="text-align:left"><code>hw_inference.ipynb</code></td>
+<td style="text-align:left">端到端正确性与 TPU v5e 基准测试</td>
+<td style="text-align:left"><code>run_all(model, benchmark=True)</code></td>
+<td style="text-align:left">单次 XLA 编译计数、$\ge 100\times$ 缓存加速、$B \in \{1,4,16,32\}$ Roofline</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-运行环境要求与官方背景资料">1.2 运行环境要求与官方背景资料</h3>
+<ul>
+<li><strong>硬性运行环境</strong>：作业必须在 <strong>TPU v5e</strong> Notebook 运行时中完成（例如课程提供的 <strong>TPU v5e JupyterHub</strong> 环境）。按照课程 JupyterHub Guide 登入后，直接在 TPU v5e JupyterHub 终端克隆 <code>llmsys-hw7</code> 起始代码仓，并在 <code>hw_inference.ipynb</code> 中分节验证与运行完整 Roofline 基准。</li>
+<li><strong>三组官方前置阅读材料</strong>：
+<ul>
+<li><strong>JAX &amp; TPU 基础</strong>：<em>Train a GPT-2 Model with JAX on TPU</em></li>
+<li><strong>推理系统与 Roofline 理论</strong>：Google DeepMind <em>How To Scale Your Model — Part 7: All About Transformer Inference</em></li>
+<li><strong>JAX 语法与编程范式</strong>：<em>JAX Key Concepts</em> · <em>JAX API Reference</em> · <em>Thinking in JAX</em></li>
+</ul>
+</li>
+</ul>
+<h3 id="13-纯-jax-推理引擎端到端数据流">1.3 纯 JAX 推理引擎端到端数据流</h3>
+<pre><code class="hljs language-text">左填充 Prompt 批输入
+prompt_ids: [B, P], prompt_mask: [B, P]
+  │
+  ▼  ① Prefill 阶段 (Compute-Bound, T = P, cache_index = 0)
+  │    • init_kv_cache -&gt; 预分配静态缓冲 [B, max_seq_len, H_kv, D]
+  │    • 由 prompt_mask 推导每条序列独立 RoPE 位置 positions: [B, P]
+  │    • 逐层 transformer_block: RMSNorm -&gt; QKV+RoPE -&gt; update_kv_cache[0:P] -&gt; GQA -&gt; SwiGLU
+  │    • 产出末位 logits[:, -1, :] ([B, V])、cache、cache_valid_mask ([B, S])、next_positions ([B])
+  ▼
+  │  ② 采样首个生成 Token (step 0)
+  │    • first_token = sample_next_token(logits, key_0, temperature, top_k)  -&gt; [B]
+  ▼
+  │  ③ jax.lax.scan 自回归 Decode 循环 (Memory-Bound, T = 1, 迭代 max_new_tokens - 1 步)
+  │    ┌────────────────────────────────────────────────────────────────────┐
+  │    │ Carry = (cur_token [B], cur_pos [B], cache, valid_mask, cache_idx, rng_key) │
+  │    │   1. decode_step(..., cache_index=cache_idx) 写入 K/V 至单一槽位 cache_idx  │
+  │    │   2. 构造 [B, 1, 1, S] 因果+有效掩码，执行零复制 GQA 与 SwiGLU              │
+  │    │   3. rng_key, step_key = jax.random.split(rng_key)                         │
+  │    │   4. next_token = sample_next_token(step_logits, step_key, ...)            │
+  │    │   5. Carry 更新: cur_pos += 1, cache_idx += 1                              │
+  │    └────────────────────────────────────────────────────────────────────┘
+  ▼
+  ④ 拼接输出 generated_ids: [B, max_new_tokens] (int32，不含原始 Prompt)
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">系统范式切换 · 为何 JAX/TPU 推理不能照搬 PyTorch 写法</div>
+<p>PyTorch GPU 推理常在 Eager 模式下用 Python <code>for</code> 循环逐 Token 拼接 <code>torch.cat([k_cache, k_new], dim=1)</code>，每次动态扩张张量形状。这套写法在 <strong>JAX + XLA + TPU</strong> 栈中会引发三重灾难：</p>
+<ol>
+<li><strong>形状变化触发全图重编译</strong>：XLA 编译器要求计算图中所有张量形状在编译期静态确定；若 KV Cache 随解码步数递增改变形状，每生成一个 Token 都会触发一次秒级 XLA 重编译。</li>
+<li><strong>函数式不可变数组</strong>：JAX 数组不可原地修改（No In-Place Mutation）。必须通过 <code>jax.lax.dynamic_update_slice</code> 返回新缓冲句柄，由 XLA 缓冲区捐赠与别名分析（Buffer Aliasing）在物理 HBM 中自动复用原位内存。</li>
+<li><strong>Python 循环展开与调度气泡</strong>：在 <code>@jax.jit</code> 中写 Python <code>for _ in range(max_new_tokens)</code> 会把每一步解码复制展开进同一张巨型 HLO 图，导致编译时间线性爆炸；放在 <code>@jax.jit</code> 外则会引入大量 Host-to-Device 调度开销。使用 <code>jax.lax.scan</code> 可将循环体编译为单个 HLO <code>while</code> 指令，全程驻留 TPU 芯片内无停顿执行。</li>
+</ol>
+</div>
+<hr>
+<h2 id="2-problem-1核心-llama-算子与数值精度modellayerspy">2. Problem 1：核心 LLaMA 算子与数值精度（<code>model/layers.py</code>）</h2>
+<p>LLaMA 系列解码器架构用 <strong>RMSNorm + 旋转位置编码（RoPE）+ SwiGLU</strong> 取代了原始 GPT-2 的 LayerNorm + 绝对位置嵌入 + GELU FFN。在 <code>bfloat16</code> 推理模式下，算子数值稳定性直接决定与 <code>data/test_data.npz</code> 黄金基准的误差是否达标。</p>
+<h3 id="21-rmsnormx-weight-eps1e-6">2.1 <code>rms_norm(x, weight, eps=1e-6)</code></h3>
+<p>RMSNorm 去掉了 LayerNorm 的均值中心化项 $\mu = \frac{1}{d}\sum x_i$，仅依据均方根（Root Mean Square）对隐状态最后一维做重缩放：</p>
+<p>\[\text{RMSNorm}(x) = \frac{x}{\sqrt{\frac{1}{d}\sum_{i=1}^{d} x_i^2 + \epsilon}} \odot w\]</p>
+<div class="formula-card">
+<div class="box-label">精度推导 · 为何必须在 float32 中执行平方与归约</div>
+<p>TPU v5e 的 <code>bfloat16</code> 拥有与 <code>float32</code> 相同的 8 位指数域，但尾数（Mantissa）仅有 <strong>7 位</strong>（相对精度 $\varepsilon_{\text{bf16}} = 2^{-7} \approx 7.81 \times 10^{-3}$）。</p>
+<p>当隐藏维 $d \ge 512$ 时，若直接在 <code>bfloat16</code> 中累加 $\sum_{i=1}^{d} x_i^2$：</p>
+<ul>
+<li>累加和量级增长到单个 $x_i^2$ 的 $d$ 倍时，新加入的小项 $x_i^2$ 因尾数不足 7 位被直接舍弃（Swamping 吞噬效应）；</li>
+<li>$\epsilon = 10^{-6}$ 与方差相加时也可能因精度截断失真，进而放大至后续逐层残差流中。</li>
+</ul>
+<p><strong>规范计算路径</strong>：</p>
+<ol>
+<li>提升输入精度：<code>x_f32 = x.astype(jnp.float32)</code>；</li>
+<li>在 <code>float32</code> 中求均方值与倒数平方根：<code>rms_inv = jax.lax.rsqrt(jnp.mean(jnp.square(x_f32), axis=-1, keepdims=True) + eps)</code>；</li>
+<li>归一化并按权重缩放：<code>out_f32 = x_f32 * rms_inv * weight.astype(jnp.float32)</code>（或先转回 <code>x.dtype</code> 再与 <code>weight</code> 相乘，需严格遵循 docstring 指定的 dtype 约定，一般全程 <code>float32</code> 完成归一化与缩放后再 <code>.astype(x.dtype)</code> 可获得最高精度）。</li>
+</ol>
+</div>
+<h3 id="22-applyropex-positions-cos-sin">2.2 <code>apply_rope(x, positions, cos, sin)</code></h3>
+<p>作业采用主流 LLaMA/HuggingFace 的 <strong>rotate-half（半维切分旋转）</strong> 约定：将每个注意力头向量 $x \in \mathbb{R}^{D}$ 沿最后一维对半切分为前半部 $x^{(1)} = x[\dots, :D/2]$ 与后半部 $x^{(2)} = x[\dots, D/2:]$，依据每个 Token 的位置索引 $p$ 查表取出 $(\cos_p, \sin_p) \in \mathbb{R}^{D/2}$，施加二维平面旋转：</p>
+<p>\[\text{RoPE}(x, p) = \Big[\, x^{(1)} \odot \cos_p - x^{(2)} \odot \sin_p,\;\; x^{(1)} \odot \sin_p + x^{(2)} \odot \cos_p \,\Big]\]</p>
+<details class="details-box"><summary>数学推导：为何 rotate-half 等价于相对位置旋转，以及它与 interleaved 布局的区别</summary><div class="details-body"><ol>
+<li>
+<p><strong>正交旋转矩阵表示</strong>：对任意一对分量 $(x_j^{(1)}, x_j^{(2)})$（$j \in \{0, \dots, D/2 - 1\}$），记该频率槽的角频率为 $\theta_j = \text{base}^{-2j/D}$，位置 $p$ 对应的旋转矩阵为：
+\[R_j(p) = \begin{pmatrix} \cos(p\theta_j) & -\sin(p\theta_j) \\ \sin(p\theta_j) & \cos(p\theta_j) \end{pmatrix}\]
+作用在列向量 $\begin{pmatrix} x_j^{(1)} \\ x_j^{(2)} \end{pmatrix}$ 上即得：
+\[R_j(p)\begin{pmatrix} x_j^{(1)} \\ x_j^{(2)} \end{pmatrix} = \begin{pmatrix} x_j^{(1)}\cos(p\theta_j) - x_j^{(2)}\sin(p\theta_j) \\ x_j^{(1)}\sin(p\theta_j) + x_j^{(2)}\cos(p\theta_j) \end{pmatrix}\]
+将 $j = 0 \dots D/2 - 1$ 的第一行拼为前半部、第二行拼为后半部，正好就是题目公式。</p>
+</li>
+<li>
+<p><strong>相对位置内积不变性</strong>：设位置 $m$ 的 Query 子向量为 $q_j$，位置 $n$ 的 Key 子向量为 $k_j$。由于 $R_j(p)$ 是二维正交旋转群 $SO(2)$ 元素，满足 $R_j(m)^\top R_j(n) = R_j(n - m)$：
+\[\big(R_j(m) q_j\big)^\top \big(R_j(n) k_j\big) = q_j^\top R_j(m)^\top R_j(n) k_j = q_j^\top R_j(n - m) k_j\]
+对所有 $D/2$ 个频率子空间求和后，注意力点积 $q_m^\top k_n$ <strong>严格只依赖于相对位移 $n - m$</strong>，与绝对位置偏移无关。这正是左填充批处理中必须为每条序列单独维护真实 <code>positions</code> 的根本数学原因——若错误地用缓存物理槽位索引代替真实 <code>positions</code>，不同左填充长度的序列之间会产生错误的位置编码。</p>
+</li>
+<li>
+<p><strong>rotate-half vs. interleaved 布局</strong>：</p>
+<ul>
+<li><strong>interleaved（相邻配对）</strong>：把 $(x_0, x_1), (x_2, x_3), \dots$ 结对旋转；</li>
+<li><strong>rotate-half（半维配对）</strong>：把 $(x_0, x_{D/2}), (x_1, x_{D/2+1}), \dots$ 结对旋转。
+两者在数学上仅差一个固定置换矩阵 $P$，但在加载预训练或黄金测试权重时<strong>绝对不可混用</strong>！本作业明确要求 <strong>rotate-half</strong>，且查表后的 <code>cos[positions]</code>、<code>sin[positions]</code> 形状为 <code>[B, T, D/2]</code>（若预计算表为 <code>[max_seq_len, D/2]</code>），需在倒数第二维扩维为 <code>[B, T, 1, D/2]</code> 以广播至 <code>x: [B, T, H, D]</code> 或 <code>[B, T, H_kv, D]</code>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<h3 id="23-swiglumlpx-wgate-wup-wdown">2.3 <code>swiglu_mlp(x, w_gate, w_up, w_down)</code></h3>
+<p>SwiGLU 用可学习的双路投影门控替代单一激活函数：</p>
+<p>\[\text{SwiGLU}(x) = \Big(\text{SiLU}(x W_{\text{gate}}) \odot (x W_{\text{up}})\Big) W_{\text{down}}, \qquad \text{SiLU}(z) = z \cdot \sigma(z) = \frac{z}{1 + e^{-z}}\]</p>
+<ul>
+<li><strong>张量形状契约</strong>：输入 <code>x: [B, T, d_model]</code>，权重 <code>w_gate, w_up: [d_model, d_ff]</code>，<code>w_down: [d_ff, d_model]</code>，输出 <code>[B, T, d_model]</code>。</li>
+<li><strong>参数量守恒背景</strong>：相比标准 FFN（2 个矩阵 $2 \cdot d_{\text{model}} \cdot 4 d_{\text{model}} = 8 d_{\text{model}}^2$），SwiGLU 包含 3 个矩阵（$3 d_{\text{model}} d_{\text{ff}}$），因此 LLaMA 将隐藏维设为 $d_{\text{ff}} \approx \frac{8}{3} d_{\text{model}}$（并向上对齐至硬件友好倍数，如 128 或 256，以打满 TPU $128\times 128$ MXU 脉动阵列）。</li>
+<li><strong>单 Token 计算量推导</strong>：每 Token 的 SwiGLU FLOPs 为三次矩阵乘之和：
+\[F_{\text{SwiGLU}} = 3 \times (2 \, d_{\text{model}} \, d_{\text{ff}}) = 6 \, d_{\text{model}} \, d_{\text{ff}}\]</li>
+</ul>
+<details class="details-box"><summary>Problem 1 参考实现范式与高频排错点</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">rms_norm</span>(<span class="hljs-params">x: jnp.ndarray, weight: jnp.ndarray, eps: <span class="hljs-built_in">float</span> = <span class="hljs-number">1e-6</span></span>) -&gt; jnp.ndarray:
+    orig_dtype = x.dtype
+    x_f32 = x.astype(jnp.float32)
+    mean_sq = jnp.mean(jnp.square(x_f32), axis=-<span class="hljs-number">1</span>, keepdims=<span class="hljs-literal">True</span>)
+    normed = x_f32 * jax.lax.rsqrt(mean_sq + eps)
+    <span class="hljs-keyword">return</span> (normed * weight.astype(jnp.float32)).astype(orig_dtype)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">apply_rope</span>(<span class="hljs-params">
+    x: jnp.ndarray,          <span class="hljs-comment"># [B, T, H_or_Hkv, D]</span>
+    positions: jnp.ndarray,  <span class="hljs-comment"># [B, T]</span>
+    cos: jnp.ndarray,        <span class="hljs-comment"># [max_seq_len, D // 2]</span>
+    sin: jnp.ndarray,        <span class="hljs-comment"># [max_seq_len, D // 2]</span>
+</span>) -&gt; jnp.ndarray:
+    orig_dtype = x.dtype
+    x_f32 = x.astype(jnp.float32)
+    half = x_f32.shape[-<span class="hljs-number">1</span>] // <span class="hljs-number">2</span>
+    x1, x2 = x_f32[..., :half], x_f32[..., half:]
+
+    <span class="hljs-comment"># 查表 [B, T, D/2] -&gt; 扩展头维 [B, T, 1, D/2]</span>
+    cos_p = cos[positions].astype(jnp.float32)[:, :, <span class="hljs-literal">None</span>, :]
+    sin_p = sin[positions].astype(jnp.float32)[:, :, <span class="hljs-literal">None</span>, :]
+
+    out1 = x1 * cos_p - x2 * sin_p
+    out2 = x1 * sin_p + x2 * cos_p
+    <span class="hljs-keyword">return</span> jnp.concatenate([out1, out2], axis=-<span class="hljs-number">1</span>).astype(orig_dtype)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">swiglu_mlp</span>(<span class="hljs-params">
+    x: jnp.ndarray,
+    w_gate: jnp.ndarray,
+    w_up: jnp.ndarray,
+    w_down: jnp.ndarray,
+</span>) -&gt; jnp.ndarray:
+    gate = jax.nn.silu(x @ w_gate)
+    up = x @ w_up
+    <span class="hljs-keyword">return</span> (gate * up) @ w_down
+</code></pre>
+<p><strong>高频排错检查表</strong>：</p>
+<ol>
+<li><strong>检查 <code>cos</code> / <code>sin</code> 表形状</strong>：确认仓库 docstring 中预计算的 <code>cos</code>/<code>sin</code> 是 <code>[max_seq_len, D // 2]</code> 还是 <code>[max_seq_len, D]</code>；若为后者（重复拼接版），切片取 <code>[:, :half]</code> 即可。</li>
+<li><strong>输出 dtype 必须与输入 <code>x</code> 一致</strong>：<code>rms_norm</code> 与 <code>apply_rope</code> 内部提升至 <code>float32</code> 运算后，切记 <code>.astype(x.dtype)</code>，否则在 <code>bfloat16</code> Roofline 基准中会把激活全部意外升格为 <code>float32</code>，导致 HBM 带宽翻倍并触发黄金测试 dtype 断言失败。</li>
+<li><strong>验证命令</strong>：在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;1&quot;)</code>。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="3-problem-2静态形状-kv-cache-与左填充对齐modelkvcachepy">3. Problem 2：静态形状 KV Cache 与左填充对齐（<code>model/kv_cache.py</code>）</h2>
+<p>在自回归解码中，每一步新生成 Token 都需要与历史所有 Token 的 Key/Value 做注意力交互。为了在 TPU/XLA 静态图架构下同时实现 <strong>批量变长推理</strong> 与 <strong>零重编译</strong>，Problem 2 引入两项核心机制：<strong>左填充静态缓存布局</strong> 与 <strong><code>dynamic_update_slice</code> 原地式函数更新</strong>。</p>
+<h3 id="31-左填充静态-kv-cache-布局b-2-p-5-s-8">3.1 左填充静态 KV Cache 布局（$B = 2, P = 5, S = 8$）</h3>
+<p>假设批大小 $B = 2$，Prompt 批最大长度 $P = 5$，静态缓存总长度 $S = \text{max\_seq\_len} = 8$。其中序列 0 真实长度为 5，序列 1 真实长度为 3（左端补 2 个 PAD）。</p>
+<pre><code class="hljs language-text">缓存物理槽位索引 s:     0      1      2      3      4   │   5      6      7
+                      ├───────────────────────────────┤  ├───────────────────┤
+                      │       Prefill 写入 [0, P)     │  │ Decode 写入 P + t │
+                      │                               │  │  t=0    t=1   t=2 │
+Seq 0 (真实长=5):     [t0]   [t1]   [t2]   [t3]   [t4]  │  [d0]   [d1]  [d2]
+  valid_mask:          T      T      T      T      T    │   T      T     T
+  RoPE position:       0      1      2      3      4    │   5      6     7
+                                                        │
+Seq 1 (真实长=3):    [PAD]  [PAD]   [t0]   [t1]   [t2]  │  [d0]   [d1]  [d2]
+  valid_mask:          F      F      T      T      T    │   T      T     T
+  RoPE position:       0*     0*     0      1      2    │   3      4     5
+                                                        ▲
+                                         所有序列的最后一个真实 Prompt Token
+                                         均对齐于槽位 P - 1 = 4，
+                                         故第 t 步 Decode 统一写入 cache_index = P + t！
+</code></pre>
+<p><em>(注：Seq 1 槽位 0、1 的 RoPE 位置截断为 <code>0*</code>，因 <code>valid_mask = False</code>，它们在注意力计算中会被完全掩码屏蔽，绝不影响任何后续有效 Token。)</em></p>
+<p><strong>为何选择左填充（Left-Padding）而非右填充（Right-Padding）？</strong></p>
+<ul>
+<li>若使用右填充，Seq 0 的下一写入槽位是 5，Seq 1 的下一写入槽位是 3——不同序列在同一解码步需要写入<strong>不同索引</strong>，迫使张量更新退化为昂贵的非规则 Scatter，且 Prefill 结束时提取每个序列的末位 logits 也必须按不同下标 Gather。</li>
+<li>采用<strong>左填充</strong>后，所有序列的末尾真实 Token 齐平于 <code>P - 1</code>，因此：
+<ol>
+<li>Prefill 末位 logits 统一取 <code>logits[:, -1, :]</code>；</li>
+<li>Decode 第 $t$ 步所有序列<strong>共享同一个标量写入偏移</strong> <code>cache_index = P + t</code>，一条规则的 <code>dynamic_update_slice</code> 即可批量写入整个 Batch；</li>
+<li>序列长度差异仅体现在各自独立的标量 RoPE <code>positions</code>（Seq 0 为 <code>5, 6, 7</code>，Seq 1 为 <code>3, 4, 5</code>）以及初始化的 <code>cache_valid_mask</code>（前 <code>P - L_b</code> 位为 <code>False</code>）。</li>
+</ol>
+</li>
+</ul>
+<h3 id="32-initkvcache-与静态显存预算推导">3.2 <code>init_kv_cache</code> 与静态显存预算推导</h3>
+<p><code>init_kv_cache(config, batch_size, max_seq_len, dtype=jnp.float32)</code> 为模型全部 $L$ 层预先分配全零静态缓冲，每层包含形状为 <code>[B, max_seq_len, H_kv, D]</code> 的 <code>k</code> 与 <code>v</code> 两个张量（通常封装为 PyTree，例如 <code>LayerKVCache(k, v)</code> 的列表或元组，具体容器类型与仓库既有定义对齐）。</p>
+<p>单层静态 KV Cache 的字节开销及全模型总显存为：</p>
+<p>\[M_{\text{KV, static}} = \underbrace{2}_{\text{K 与 V}} \times L \times B \times S_{\max} \times H_{\text{kv}} \times D \times b_{\text{elem}}\]</p>
+<p>其中 $b_{\text{elem}} = 2$（<code>bfloat16</code>）或 $4$（<code>float32</code>）。</p>
+<div class="interactive-widget"><div data-widget="llmsys-kv-paged"></div></div>
+<blockquote>
+<p><strong>动手探索 · 静态 KV 预分配与 GQA 显存杠杆</strong>：</p>
+<ol>
+<li>固定可用 KV 显存为 <code>12 GB</code>（接近单颗 TPU v5e 的 16 GB HBM 扣除模型权重后的可用额度），将 <strong>GQA KV Heads</strong> 从 <code>32</code>（标准 MHA）下拉至 <code>8</code>（Llama-3-8B 4:1 GQA）再到 <code>2</code>（16:1 GQA），观察单请求 KV Cache 线性缩小 $4\times \to 16\times$、最大并发批大小同比暴增的趋势。</li>
+<li>将 <strong>平均序列长度</strong> 拉升至 <code>16384</code> 与 <code>32768</code>，体会长上下文下静态按 <code>max_seq_len</code> 预分配（本作业单机简洁方案）与 <a href="../lec20-pagedattention/">Lecture 20：PagedAttention</a> 按 16-token Block 动态分页之间的显存碎片权衡。</li>
+</ol>
+</blockquote>
+<h3 id="33-updatekvcache-与-xla-零重编译机制">3.3 <code>update_kv_cache</code> 与 XLA 零重编译机制</h3>
+<p><code>update_kv_cache(layer_cache, k_new, v_new, cache_index)</code> 必须将形状为 <code>[B, T, H_kv, D]</code> 的新键值对函数式地写入序列维槽位 <code>[cache_index, cache_index + T)</code>，且<strong>在 <code>cache_index</code> 随解码步变化时绝不触发 XLA 重编译</strong>。</p>
+<div class="formula-card">
+<div class="box-label">编译机制剖析 · 为何 Python 切片会失败而 dynamic_update_slice 仅编译一次</div>
+<p>对比两种看似等价的 JAX 写法：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">写法</th>
+<th style="text-align:left">代码形式</th>
+<th style="text-align:left">在 <code>@jax.jit</code> 下的行为</th>
+<th style="text-align:center">编译次数（解码 $G$ 步）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>错误写法 A（动态 Python 切片）</strong></td>
+<td style="text-align:left"><code>k.at[:, cache_index:cache_index+T, :, :].set(k_new)</code></td>
+<td style="text-align:left">直接抛出 <code>TracerIntegerConversionError</code>（切片起止点不能是 Tracer）</td>
+<td style="text-align:center">编译报错</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>错误写法 B（静态 <code>cache_index</code>）</strong></td>
+<td style="text-align:left">标记 <code>static_argnames=(&quot;cache_index&quot;,)</code> 后用上式</td>
+<td style="text-align:left">每个不同的 <code>cache_index</code> 视作不同编译签名，强制重新 Trace + Compile</td>
+<td style="text-align:center">$G$ 次（严重超时）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>正确写法（动态切片原语）</strong></td>
+<td style="text-align:left"><code>jax.lax.dynamic_update_slice(k, k_new, (0, cache_index, 0, 0))</code></td>
+<td style="text-align:left">更新块大小 <code>T = k_new.shape[1]</code> 在编译期静态固定，起始索引 <code>cache_index</code> 作为运行时 Tracer 标量传入单条 HLO <code>dynamic-update-slice</code> 指令</td>
+<td style="text-align:center"><strong>1 次（Single-Trace）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>在 XLA HLO 后端，只要输入/输出绑定了相同的缓冲区生命周期（或处于 <code>jax.lax.scan</code> 的 carry 中），XLA 会自动对 <code>dynamic-update-slice</code> 启用 <strong>In-Place Buffer Aliasing</strong>，避免真正拷贝整个 <code>[B, S, H_kv, D]</code> 缓存张量。</p>
+</div>
+<details class="details-box"><summary>Problem 2 参考实现范式与排错清单</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">from</span> typing <span class="hljs-keyword">import</span> NamedTuple
+<span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">LayerKVCache</span>(<span class="hljs-title class_ inherited__">NamedTuple</span>):
+    k: jnp.ndarray  <span class="hljs-comment"># [B, max_seq_len, H_kv, D]</span>
+    v: jnp.ndarray  <span class="hljs-comment"># [B, max_seq_len, H_kv, D]</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">init_kv_cache</span>(<span class="hljs-params">config, batch_size: <span class="hljs-built_in">int</span>, max_seq_len: <span class="hljs-built_in">int</span>, dtype=jnp.float32</span>):
+    shape = (batch_size, max_seq_len, config.num_kv_heads, config.head_dim)
+    <span class="hljs-keyword">return</span> <span class="hljs-built_in">tuple</span>(
+        LayerKVCache(
+            k=jnp.zeros(shape, dtype=dtype),
+            v=jnp.zeros(shape, dtype=dtype),
+        )
+        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(config.num_layers)
+    )
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">update_kv_cache</span>(<span class="hljs-params">
+    layer_cache: LayerKVCache,
+    k_new: jnp.ndarray,   <span class="hljs-comment"># [B, T, H_kv, D]</span>
+    v_new: jnp.ndarray,   <span class="hljs-comment"># [B, T, H_kv, D]</span>
+    cache_index: <span class="hljs-built_in">int</span>,     <span class="hljs-comment"># 标量 int 或 0-D int32 JAX Tracer</span>
+</span>) -&gt; LayerKVCache:
+    <span class="hljs-comment"># 保证写入值与缓存 dtype 一致，避免 dynamic_update_slice 报 dtype mismatch</span>
+    k_upd = k_new.astype(layer_cache.k.dtype)
+    v_upd = v_new.astype(layer_cache.v.dtype)
+    start_indices = (<span class="hljs-number">0</span>, cache_index, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>)
+    k_out = jax.lax.dynamic_update_slice(layer_cache.k, k_upd, start_indices)
+    v_out = jax.lax.dynamic_update_slice(layer_cache.v, v_upd, start_indices)
+    <span class="hljs-keyword">return</span> LayerKVCache(k=k_out, v=v_out)
+</code></pre>
+<p><strong>排错清单</strong>：</p>
+<ol>
+<li><strong>核对缓存容器类型与维度顺序</strong>：先查看 <code>model/kv_cache.py</code> 已有数据结构定义（如 <code>LayerKVCache</code> 的字段名是 <code>k</code>/<code>v</code> 还是 <code>key</code>/<code>value</code>，张量布局是 <code>[B, S, H_kv, D]</code> 还是 <code>[B, H_kv, S, D]</code>），相应调整 <code>start_indices</code> 中 <code>cache_index</code> 所在的轴位置！</li>
+<li><strong>Dtype 严格一致</strong>：<code>jax.lax.dynamic_update_slice</code> 要求 <code>operand</code> 与 <code>update</code> 具有完全相同的 <code>dtype</code>，否则 XLA 立即报错。显式 <code>.astype(layer_cache.k.dtype)</code> 可杜绝 <code>float32</code>/<code>bfloat16</code> 混用异常。</li>
+<li><strong>验证命令</strong>：在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;2&quot;)</code>。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="4-problem-3因果有效掩码与零复制-gqamodelattentionpy">4. Problem 3：因果有效掩码与零复制 GQA（<code>model/attention.py</code>）</h2>
+<p>当 KV Cache 被静态预分配至 <code>max_seq_len</code> 后，缓存中同时混杂着三类槽位：<strong>左填充 PAD 槽位</strong>、<strong>已写入的历史/当前有效槽位</strong> 以及 <strong>尚未写入的未来全零槽位</strong>。Problem 3 负责精确屏蔽非法槽位，并在不复制 KV Cache 的前提下执行 Grouped-Query Attention。</p>
+<h3 id="41-makeattentionmaskcachevalidmask-cacheindex-querylen">4.1 <code>make_attention_mask(cache_valid_mask, cache_index, query_len)</code></h3>
+<p>构造形状为 <code>[B, 1, T, S]</code>（其中 $T = \text{query\_len}$，$S = \text{cache\_valid\_mask.shape}[1]$）的布尔注意力掩码，使得位置 <code>(b, 0, t, s)</code> 为 <code>True</code> 当且仅当同时满足两个条件：</p>
+<ol>
+<li><strong>有效性约束</strong>：键槽位 $s$ 对应真实非 PAD Token，即 <code>cache_valid_mask[b, s] == True</code>；</li>
+<li><strong>因果性约束</strong>：查询步 $t \in \{0, \dots, T-1\}$ 所处的物理缓存位置为 $\text{cache\_index} + t$，只能看见不晚于自身的键槽位：
+\[s \le \text{cache\_index} + t\]</li>
+</ol>
+<p>合并写为布尔表达式：</p>
+<p>\[\text{mask}[b, 0, t, s] = \text{cache\_valid\_mask}[b, s] \;\land\; \big(s \le \text{cache\_index} + t\big)\]</p>
+<p><strong>两种推理阶段下的行为自动统一</strong>：</p>
+<ul>
+<li><strong>Prefill 阶段（<code>cache_index = 0, T = P</code>）</strong>：
+<ul>
+<li><code>cache_valid_mask</code> 在 <code>[0, P)</code> 处为 <code>prompt_mask</code>，在 <code>[P, S)</code> 处为 <code>False</code>；</li>
+<li>因果条件 <code>s &lt;= t</code> 给出标准下三角矩阵，与 <code>cache_valid_mask</code> 相与后，自动同时屏蔽左端 PAD 槽位、右侧未来 Prompt Token 以及 <code>[P, S)</code> 空闲缓存槽位。</li>
+</ul>
+</li>
+<li><strong>Decode 阶段（<code>cache_index = P + step, T = 1</code>）</strong>：
+<ul>
+<li>在进入注意力之前，<code>cache_valid_mask[:, cache_index]</code> 已更新为 <code>True</code>；</li>
+<li>因果条件 <code>s &lt;= cache_index</code> 允许当前单 Token 查询看到 <code>0 .. cache_index</code> 中的所有有效历史与自身，屏蔽所有左端 PAD 以及 <code>[cache_index + 1, S)</code> 尚未写入的槽位。</li>
+</ul>
+</li>
+<li><strong>静态图兼容性</strong>：<code>query_len</code> 在编译期为静态常量（Prefill 时为 $P$，Decode 时为 $1$），<code>cache_index</code> 可以是运行时 Tracer 标量；利用 <code>q_pos = cache_index + jnp.arange(query_len)[:, None]</code> 与 <code>k_pos = jnp.arange(max_seq_len)[None, :]</code> 直接广播比较，<strong>全程零重编译</strong>。</li>
+</ul>
+<h3 id="42-gqaattentionq-kcache-vcache-attnmask零复制分组视图与算术强度推导">4.2 <code>gqa_attention(q, k_cache, v_cache, attn_mask)</code>：零复制分组视图与算术强度推导</h3>
+<p>标准多头注意力（MHA）中 $H = H_{\text{kv}}$，而 LLaMA 的 <strong>Grouped-Query Attention（GQA）</strong> 令 $H = G \cdot H_{\text{kv}}$（例如作业图示 $H = 4, H_{\text{kv}} = 2, G = H / H_{\text{kv}} = 2$），每 $G$ 个 Query 头共享同一组 Key/Value 头：</p>
+<pre><code class="hljs language-text">Query 头分组视图:  q       [B, T, H, D]  ──reshape──►  [B, T, H_kv, G, D]
+                                                                │    ▲
+                                                 无需 repeat!   │    │ 组内 G 个 Q 头
+                                                 直接共享读取   ▼    │ 复用同一 KV 头
+Key/Value 静态缓存: k_cache [B, S, H_kv, D]  ───────────────────┘    │
+                   v_cache [B, S, H_kv, D]  ─────────────────────────┘
+</code></pre>
+<p>缩放点积注意力公式：</p>
+<p>\[\text{Attn}(Q, K, V) = \text{softmax}\!\left(\frac{Q K^\top}{\sqrt{D}} + M\right) V\]</p>
+<ul>
+<li><strong>零复制实现</strong>：切忌对 <code>k_cache</code> 和 <code>v_cache</code> 调用 <code>jnp.repeat(..., G, axis=2)</code>——那会在 HBM 中把长达 <code>max_seq_len</code> 的整个 KV Cache 复制扩大 $G$ 倍，彻底破坏 GQA 节省带宽的初衷！正确做法是仅将维度极小的 <code>q</code>（Decode 时 $T=1$）reshape 为 <code>[B, T, H_kv, G, D]</code>，再通过 <code>jnp.einsum</code> 直接沿共享维度 <code>H_kv</code>（记为下标 <code>k</code>）和 <code>D</code>（记为 <code>d</code>）计算：
+<ul>
+<li>注意力分数：<code>scores = jnp.einsum(&quot;btkgd,bskd-&gt;bkgts&quot;, q_grouped, k_cache)</code>（对应形状 <code>[B, H_kv, G, T, S]</code>），除以 $\sqrt{D}$；</li>
+<li>将 <code>attn_mask</code>（形状 <code>[B, 1, T, S]</code>）扩展一维为 <code>[B, 1, 1, T, S]</code> 以广播至 <code>[B, H_kv, G, T, S]</code>；</li>
+<li>在 <code>float32</code> 中施加掩码并执行 <code>jax.nn.softmax(masked_scores, axis=-1)</code>；</li>
+<li>聚合输出：<code>out = jnp.einsum(&quot;bkgts,bskd-&gt;btkgd&quot;, probs, v_cache)</code>，再 reshape 回 <code>[B, T, H, D]</code>。</li>
+</ul>
+</li>
+</ul>
+<div class="formula-card">
+<div class="box-label">核心推导 · GQA 如何将 Decode 注意力算术强度放大 G 倍</div>
+<p>考虑单层 Decode（$T = 1$），批大小 $B$，当前有效上下文长度 $S$，精度为 <code>bfloat16</code>（2 Bytes/元素）：</p>
+<ol>
+<li><strong>注意力算力（FLOPs）</strong>：每个 Query 头与 $S$ 个 Key 做点积（$2 S D$ FLOPs），再对 $S$ 个 Value 加权求和（$2 S D$ FLOPs），总计 $4 S D$ FLOPs/头。全 Batch 共 $B \cdot H$ 个 Query 头：
+\[F_{\text{attn}} = 4 \, B \, H \, S \, D\]</li>
+<li><strong>HBM 访存量（Bytes）</strong>：在零复制 GQA 下，每个序列只需从 HBM 读入 $H_{\text{kv}}$ 个 K 头和 $H_{\text{kv}}$ 个 V 头（忽略极小的 $Q$ 与输出）：
+\[V_{\text{attn}} = 2 \times 2 \times B \, H_{\text{kv}} \, S \, D = 4 \, B \, H_{\text{kv}} \, S \, D\;\text{Bytes}\]</li>
+<li><strong>Decode 注意力算术强度</strong>：
+\[\text{AI}_{\text{attn, decode}} = \frac{F_{\text{attn}}}{V_{\text{attn}}} = \frac{4 B H S D}{4 B H_{\text{kv}} S D} = \frac{H}{H_{\text{kv}}} = G\;\text{FLOP/Byte}\]</li>
+</ol>
+<p><strong>关键结论</strong>：</p>
+<ul>
+<li>注意力计算中，不同请求的 KV Cache 彼此独立，因此增大批大小 $B$ <strong>无法</strong>像线性层那样提升注意力的算术强度（分子分母的 $B$ 相互抵消）！</li>
+<li>在标准 MHA（$G = 1$）下，注意力算术强度被死死钉在 <strong>$1\;\text{FLOP/Byte}$</strong>，远远低于 TPU v5e 的 $240\;\text{FLOP/Byte}$ 屋顶线拐点。</li>
+<li>GQA 通过让 $G$ 个 Query 头复用同一份 HBM 中的 KV 向量，直接把注意力算术强度放大 <strong>$G$ 倍</strong>，同时将 KV Cache 显存占用与 HBM 读取流量同步压缩 <strong>$G$ 倍</strong>。</li>
+</ul>
+</div>
+<details class="details-box"><summary>Problem 3 参考实现范式与全掩码 NaN 陷阱</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">make_attention_mask</span>(<span class="hljs-params">
+    cache_valid_mask: jnp.ndarray,  <span class="hljs-comment"># [B, S] (bool)</span>
+    cache_index: <span class="hljs-built_in">int</span>,               <span class="hljs-comment"># int 或 0-D int32 Tracer</span>
+    query_len: <span class="hljs-built_in">int</span>,                 <span class="hljs-comment"># 静态编译期整数 T</span>
+</span>) -&gt; jnp.ndarray:
+    max_seq_len = cache_valid_mask.shape[<span class="hljs-number">1</span>]
+    <span class="hljs-comment"># 查询槽位: [T, 1], 键槽位: [1, S]</span>
+    q_positions = cache_index + jnp.arange(query_len, dtype=jnp.int32)[:, <span class="hljs-literal">None</span>]
+    k_positions = jnp.arange(max_seq_len, dtype=jnp.int32)[<span class="hljs-literal">None</span>, :]
+    causal_mask = k_positions &lt;= q_positions                     <span class="hljs-comment"># [T, S]</span>
+    valid_mask = cache_valid_mask[:, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, :]              <span class="hljs-comment"># [B, 1, 1, S]</span>
+    <span class="hljs-keyword">return</span> valid_mask &amp; causal_mask[<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, :, :]            <span class="hljs-comment"># [B, 1, T, S]</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">gqa_attention</span>(<span class="hljs-params">
+    q: jnp.ndarray,          <span class="hljs-comment"># [B, T, H, D]</span>
+    k_cache: jnp.ndarray,    <span class="hljs-comment"># [B, S, H_kv, D]</span>
+    v_cache: jnp.ndarray,    <span class="hljs-comment"># [B, S, H_kv, D]</span>
+    attn_mask: jnp.ndarray,  <span class="hljs-comment"># [B, 1, T, S] (bool)</span>
+</span>) -&gt; jnp.ndarray:
+    orig_dtype = q.dtype
+    B, T, H, D = q.shape
+    H_kv = k_cache.shape[<span class="hljs-number">2</span>]
+    G = H // H_kv
+
+    <span class="hljs-comment"># 零复制分组: [B, T, H_kv, G, D]</span>
+    q_grouped = q.reshape(B, T, H_kv, G, D)
+
+    <span class="hljs-comment"># 在 float32 中计算缩放注意力分数与 Softmax，保证数值稳定</span>
+    scale = <span class="hljs-number">1.0</span> / jnp.sqrt(jnp.array(D, dtype=jnp.float32))
+    scores = jnp.einsum(
+        <span class="hljs-string">&quot;btkgd,bskd-&gt;bkgts&quot;</span>,
+        q_grouped.astype(jnp.float32),
+        k_cache.astype(jnp.float32),
+    ) * scale
+
+    mask_5d = attn_mask[:, :, <span class="hljs-literal">None</span>, :, :]  <span class="hljs-comment"># [B, 1, 1, T, S]</span>
+    <span class="hljs-comment"># 使用大负数（如 -1e30）而非 -inf，避免左填充 PAD 查询行出现全 False 导致 0/0 = NaN</span>
+    neg_large = jnp.array(-<span class="hljs-number">1e30</span>, dtype=jnp.float32)
+    masked_scores = jnp.where(mask_5d, scores, neg_large)
+
+    probs = jax.nn.softmax(masked_scores, axis=-<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># 若该查询行完全无有效键（例如左填充 PAD 位置），显式清零概率防止泄漏</span>
+    probs = jnp.where(mask_5d, probs, <span class="hljs-number">0.0</span>)
+
+    out = jnp.einsum(<span class="hljs-string">&quot;bkgts,bskd-&gt;btkgd&quot;</span>, probs, v_cache.astype(jnp.float32))
+    <span class="hljs-comment"># 还原为 [B, T, H, D]（若仓库 docstring 要求合并头维，则改为 reshape(B, T, H * D)）</span>
+    <span class="hljs-keyword">return</span> out.reshape(B, T, H, D).astype(orig_dtype)
+</code></pre>
+<p><strong>为什么左填充 PAD 行极易触发 <code>NaN</code>？</strong>
+在 Prefill 阶段，考虑序列 1 的左填充槽位 $t = 0$（对应 <code>prompt_mask = [0, 0, 1, 1, 1]</code>）。其因果区间仅包含 $s \le 0$，而 <code>cache_valid_mask[1, 0] == False</code>——这导致第 $t = 0$ 行的掩码<strong>全部为 <code>False</code></strong>！</p>
+<ul>
+<li>如果用 <code>-jnp.inf</code> 填充，则 <code>softmax([-inf, -inf, ...])</code> 计算 <code>exp(-inf - (-inf)) = exp(NaN) = NaN</code>！尽管该行是 PAD，但在后续 <code>bfloat16</code> 测试或梯度/全张量校验中，单个 <code>NaN</code> 可能污染检查断言。</li>
+<li>使用有限大负数（如 <code>-1e30</code>）配合 <code>jnp.where(mask_5d, probs, 0.0)</code>，全 <code>False</code> 行在 <code>softmax</code> 时得到有限值，随后立即被置为精确的 <code>0.0</code>，彻底根除 <code>NaN</code>。</li>
+<li><strong>验证命令</strong>：在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;3&quot;)</code>。</li>
+</ul>
+</div></details>
+<hr>
+<h2 id="5-problem-4transformer-blockprefill-与-decodemodeltransformerpy">5. Problem 4：Transformer Block、Prefill 与 Decode（<code>model/transformer.py</code>）</h2>
+<p>Problem 4 将前三个模块组装为完整的 Pre-norm LLaMA 解码器，并拆出两条执行路径：一次性并行吞吐整段 Prompt 的 <strong><code>prefill</code></strong>，以及每次推进单个 Token 的 <strong><code>decode_step</code></strong>。</p>
+<h3 id="51-transformerblockpre-norm-llama-残差数据流">5.1 <code>transformer_block(...)</code>：Pre-norm LLaMA 残差数据流</h3>
+<pre><code class="hljs language-text">输入 x: [B, T, d_model]
+  │
+  ├──────────────────────────────────────────────┐  (残差通路 1)
+  ▼                                              │
+RMSNorm(x, attn_norm_w)                          │
+  ├──► Q = h @ W_q  -&gt; reshape [B, T, H, D]    ──► apply_rope(Q, positions, cos, sin)
+  ├──► K = h @ W_k  -&gt; reshape [B, T, H_kv, D] ──► apply_rope(K, positions, cos, sin) ──┐
+  └──► V = h @ W_v  -&gt; reshape [B, T, H_kv, D] ─────────────────────────────────────────┤
+                                                                                        ▼
+                                                         new_layer_cache = update_kv_cache(layer_cache, K, V, cache_index)
+                                                                                        │
+  ┌─────────────────────────────────────────────────────────────────────────────────────┘
+  ▼
+attn_out = gqa_attention(Q, new_layer_cache.k, new_layer_cache.v, attn_mask)   # [B, T, H, D]
+  ▼
+proj_out = attn_out.reshape(B, T, H * D) @ W_o                                  # [B, T, d_model]
+  │                                                                             │
+  ▼─────────────────────────────────────────────(+)◄────────────────────────────┘
+h_mid: [B, T, d_model]
+  │
+  ├──────────────────────────────────────────────┐  (残差通路 2)
+  ▼                                              │
+RMSNorm(h_mid, ffn_norm_w)                       │
+  ▼                                              │
+mlp_out = swiglu_mlp(h_norm, W_gate, W_up, W_down)
+  │                                              │
+  ▼─────────────────────────────────────────────(+)◄────────────────────────────┘
+输出 (out: [B, T, d_model], new_layer_cache: LayerKVCache)
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">关键执行顺序 · RoPE 必须先于 KV Cache 写入</div>
+<p><code>apply_rope</code> 必须作用在 <strong>写入 KV Cache 之前的 <code>K</code></strong>（与 <code>Q</code> 同步施加），而不是把未旋转的原始 <code>K</code> 存进缓存。原因有二：</p>
+<ol>
+<li>每条序列的每个历史 Token 在写入那一刻其绝对位置 $p$ 就已唯一确定，存入旋转后的 <code>K_rot</code> 后，未来成百上千步 Decode 无需重复对全历史 Key 再算 RoPE；</li>
+<li>Value 向量 <code>V</code> <strong>不施加 RoPE</strong>，直接写入 <code>layer_cache.v</code>。</li>
+</ol>
+</div>
+<h3 id="52-prefillparams-promptids-promptmask-config-maxseqlen-cos-sin">5.2 <code>prefill(params, prompt_ids, prompt_mask, config, max_seq_len, cos, sin)</code></h3>
+<p>Prefill 接收左填充的批 Prompt（<code>prompt_ids: [B, P]</code>、<code>prompt_mask: [B, P]</code>），执行以下五个确定性步骤：</p>
+<ol>
+<li><strong>初始化静态缓存与有效掩码</strong>：
+<ul>
+<li><code>cache = init_kv_cache(config, B, max_seq_len, dtype=compute_dtype)</code>；</li>
+<li><code>cache_valid_mask = jnp.zeros((B, max_seq_len), dtype=jnp.bool_)</code>，并将前 $P$ 列写入 <code>prompt_mask.astype(jnp.bool_)</code>。</li>
+</ul>
+</li>
+<li><strong>推导每条序列独立的 RoPE 位置（核心数学）</strong>：
+给定二值左填充掩码 $m_{b, i} \in \{0, 1\}$（左侧若干 0 后紧跟右侧连续 1），真实 Token 的从 0 起始递增位置为：
+\[\text{positions}[b, i] = \max\!\left(\sum_{j=0}^{i} m_{b, j} - 1,\; 0\right) = \operatorname{clip}\!\big(\operatorname{cumsum}(m_b) - 1,\; 0\big)\]
+同时，每条序列在进入第一步 Decode 时的下一个 RoPE 位置为该序列的真实 Prompt 长度：
+\[\text{next\_positions}[b] = \sum_{j=0}^{P-1} m_{b, j} \in \mathbb{Z}_{\ge 0}\]
+<em>算例校验</em>：若 <code>prompt_mask[1] = [0, 0, 1, 1, 1]</code>，则 <code>cumsum = [0, 0, 1, 2, 3]</code>，减 1 后裁剪下界 0 得 <code>positions[1] = [0, 0, 0, 1, 2]</code>，<code>next_positions[1] = 3</code>——与无填充单条序列 <code>[t0, t1, t2]</code> 的位置序列 <code>[0, 1, 2]</code> 和下一步位置 <code>3</code> 完全吻合！</li>
+<li><strong>构造 Prefill 因果有效掩码</strong>：<code>attn_mask = make_attention_mask(cache_valid_mask, cache_index=0, query_len=P)</code>。</li>
+<li><strong>词嵌入与逐层前向</strong>：查表 <code>x = params.embed_tokens[prompt_ids]</code>（形状 <code>[B, P, d_model]</code>），依次流经全部 $L$ 层 <code>transformer_block</code>（每层均传入 <code>cache_index=0</code>，将 K/V 写入 <code>[0, P)</code>）。</li>
+<li><strong>末位归一化与词表投影</strong>：施加最终 <code>rms_norm(x, params.final_norm_weight)</code> 并乘以 <code>lm_head</code> 得到 logits（注意核对仓库 <code>prefill</code> 返回的是末位 <code>[B, V]</code> 还是全序列 <code>[B, P, V]</code>——因左填充把每条序列最后真实 Token 对齐到 <code>P - 1</code>，取 <code>[:, -1, :]</code> 即可获得每条序列预测首个生成 Token 的 logits）。</li>
+</ol>
+<h3 id="53-decodestepparams-tokenids-positions-cache-cachevalidmask-cach">5.3 <code>decode_step(params, token_ids, positions, cache, cache_valid_mask, cache_index, cos, sin, config)</code></h3>
+<p><code>decode_step</code> 执行单步自回归推理（$T = 1$）：</p>
+<ol>
+<li><strong>统一形状</strong>：若输入 <code>token_ids</code> 为 <code>[B]</code>、<code>positions</code> 为 <code>[B]</code>，先扩维为 <code>[B, 1]</code>；</li>
+<li><strong>激活当前缓存槽位有效位</strong>：将 <code>cache_valid_mask</code> 在 <code>cache_index</code> 处全部置为 <code>True</code>：<pre><code class="hljs language-python"><span class="hljs-comment"># 使用 dynamic_update_slice 或标量索引 .at[:, cache_index].set(True) 均兼容 XLA 单次编译</span>
+ones_col = jnp.ones((B, <span class="hljs-number">1</span>), dtype=jnp.bool_)
+cache_valid_mask = jax.lax.dynamic_update_slice(cache_valid_mask, ones_col, (<span class="hljs-number">0</span>, cache_index))
+</code></pre>
+<em>(必须先更新 <code>cache_valid_mask</code> 再调用 <code>make_attention_mask</code>，否则当前新写入槽位 <code>cache_index</code> 自身会被掩码屏蔽！)</em></li>
+<li><strong>构造单步掩码</strong>：<code>attn_mask = make_attention_mask(cache_valid_mask, cache_index, query_len=1)</code>（形状 <code>[B, 1, 1, S]</code>）。</li>
+<li><strong>词嵌入 + 逐层 <code>transformer_block</code> + Final RMSNorm + <code>lm_head</code></strong>：写入新 K/V 至单一槽位 <code>cache_index</code>，返回下一步词表 logits（<code>[B, V]</code>）、更新后的 <code>cache</code> 以及更新后的 <code>cache_valid_mask</code>。</li>
+</ol>
+<h3 id="54-prefill-与-decode-系统画像对比">5.4 Prefill 与 Decode 系统画像对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">Prefill 阶段 (<code>T = P</code>)</th>
+<th style="text-align:left">Decode 阶段 (<code>T = 1</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>线性投影形态</strong></td>
+<td style="text-align:left">矩阵-矩阵乘（GEMM）：<code>[B·P, d] @ [d, d']</code></td>
+<td style="text-align:left">窄矩阵乘（GEMV / 小 Batch GEMM）：<code>[B, d] @ [d, d']</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>权重算术强度（BF16）</strong></td>
+<td style="text-align:left">$\text{AI} \approx B \cdot P\;\text{FLOP/Byte}$</td>
+<td style="text-align:left">$\text{AI} \approx B\;\text{FLOP/Byte}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TPU v5e 性能瓶颈</strong></td>
+<td style="text-align:left">当 $B \cdot P > 240$ 时进入 <strong>MXU 计算受限</strong></td>
+<td style="text-align:left">$B \in \{1, 4, 16, 32\} \ll 240$，深度 <strong>HBM 带宽受限</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>主要性能指标</strong></td>
+<td style="text-align:left">TTFT（首字延迟，Time To First Token）</td>
+<td style="text-align:left">TPOT（每生成 Token 延迟）与吞吐（<code>tok/s</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>KV Cache 访问模式</strong></td>
+<td style="text-align:left">写入 <code>[0, P)</code> 连续块，注意力读取自身 <code>[0, P)</code></td>
+<td style="text-align:left">仅写入单槽位 <code>cache_index</code>，但需<strong>读取全部历史 <code>[0, cache_index]</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<details class="details-box"><summary>Problem 4 参考实现范式与左填充等价性自查</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">transformer_block</span>(<span class="hljs-params">
+    x, layer_params, layer_cache, positions, cos, sin, cache_index, attn_mask, config
+</span>):
+    B, T, _ = x.shape
+    <span class="hljs-comment"># 1. Pre-norm + Attention</span>
+    h = rms_norm(x, layer_params.attn_norm, config.rms_norm_eps)
+    q = (h @ layer_params.w_q).reshape(B, T, config.num_heads, config.head_dim)
+    k = (h @ layer_params.w_k).reshape(B, T, config.num_kv_heads, config.head_dim)
+    v = (h @ layer_params.w_v).reshape(B, T, config.num_kv_heads, config.head_dim)
+
+    q = apply_rope(q, positions, cos, sin)
+    k = apply_rope(k, positions, cos, sin)
+
+    new_layer_cache = update_kv_cache(layer_cache, k, v, cache_index)
+    attn_out = gqa_attention(q, new_layer_cache.k, new_layer_cache.v, attn_mask)
+    x = x + (attn_out.reshape(B, T, config.num_heads * config.head_dim) @ layer_params.w_o)
+
+    <span class="hljs-comment"># 2. Pre-norm + SwiGLU MLP</span>
+    h_mlp = rms_norm(x, layer_params.ffn_norm, config.rms_norm_eps)
+    x = x + swiglu_mlp(h_mlp, layer_params.w_gate, layer_params.w_up, layer_params.w_down)
+    <span class="hljs-keyword">return</span> x, new_layer_cache
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">prefill</span>(<span class="hljs-params">params, prompt_ids, prompt_mask, config, max_seq_len, cos, sin</span>):
+    B, P = prompt_ids.shape
+    mask_bool = prompt_mask.astype(jnp.bool_)
+    <span class="hljs-comment"># 独立 RoPE 位置与下一步起始位置</span>
+    positions = jnp.maximum(jnp.cumsum(mask_bool.astype(jnp.int32), axis=<span class="hljs-number">1</span>) - <span class="hljs-number">1</span>, <span class="hljs-number">0</span>)
+    next_positions = jnp.<span class="hljs-built_in">sum</span>(mask_bool.astype(jnp.int32), axis=<span class="hljs-number">1</span>)
+
+    x = params.embed_tokens[prompt_ids]
+    cache = init_kv_cache(config, B, max_seq_len, dtype=x.dtype)
+
+    cache_valid_mask = jnp.zeros((B, max_seq_len), dtype=jnp.bool_)
+    cache_valid_mask = jax.lax.dynamic_update_slice(cache_valid_mask, mask_bool, (<span class="hljs-number">0</span>, <span class="hljs-number">0</span>))
+    attn_mask = make_attention_mask(cache_valid_mask, cache_index=<span class="hljs-number">0</span>, query_len=P)
+
+    new_cache = []
+    <span class="hljs-keyword">for</span> layer_params, layer_cache <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(params.layers, cache):
+        x, updated_lc = transformer_block(
+            x, layer_params, layer_cache, positions, cos, sin, <span class="hljs-number">0</span>, attn_mask, config
+        )
+        new_cache.append(updated_lc)
+
+    x = rms_norm(x, params.final_norm, config.rms_norm_eps)
+    <span class="hljs-comment"># 仅取最后真实位置 P - 1（若 docstring 要求返回全序列 [B, P, V]，则不切片直接投影）</span>
+    logits = x[:, -<span class="hljs-number">1</span>, :] @ params.lm_head
+    <span class="hljs-keyword">return</span> logits, <span class="hljs-built_in">tuple</span>(new_cache), cache_valid_mask, next_positions
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">decode_step</span>(<span class="hljs-params">
+    params, token_ids, positions, cache, cache_valid_mask, cache_index, cos, sin, config
+</span>):
+    B = token_ids.shape[<span class="hljs-number">0</span>]
+    tok_2d = token_ids[:, <span class="hljs-literal">None</span>] <span class="hljs-keyword">if</span> token_ids.ndim == <span class="hljs-number">1</span> <span class="hljs-keyword">else</span> token_ids
+    pos_2d = positions[:, <span class="hljs-literal">None</span>] <span class="hljs-keyword">if</span> positions.ndim == <span class="hljs-number">1</span> <span class="hljs-keyword">else</span> positions
+
+    <span class="hljs-comment"># 先将当前 cache_index 槽位标记为有效，再生成掩码</span>
+    cache_valid_mask = jax.lax.dynamic_update_slice(
+        cache_valid_mask, jnp.ones((B, <span class="hljs-number">1</span>), dtype=jnp.bool_), (<span class="hljs-number">0</span>, cache_index)
+    )
+    attn_mask = make_attention_mask(cache_valid_mask, cache_index, query_len=<span class="hljs-number">1</span>)
+
+    x = params.embed_tokens[tok_2d]  <span class="hljs-comment"># [B, 1, d_model]</span>
+    new_cache = []
+    <span class="hljs-keyword">for</span> layer_params, layer_cache <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(params.layers, cache):
+        x, updated_lc = transformer_block(
+            x, layer_params, layer_cache, pos_2d, cos, sin, cache_index, attn_mask, config
+        )
+        new_cache.append(updated_lc)
+
+    x = rms_norm(x, params.final_norm, config.rms_norm_eps)
+    logits = (x[:, <span class="hljs-number">0</span>, :] @ params.lm_head)  <span class="hljs-comment"># [B, V]</span>
+    <span class="hljs-keyword">return</span> logits, <span class="hljs-built_in">tuple</span>(new_cache), cache_valid_mask
+</code></pre>
+<p><strong>自查要点</strong>：</p>
+<ol>
+<li>核对 <code>params</code> 字段名（例如 <code>embed_tokens</code> / <code>w_tok</code>、<code>lm_head</code> 是否与嵌入矩阵共享权重即 weight tying：<code>params.embed_tokens.T</code>）以及 <code>prefill</code> 返回的 <code>logits</code> 形状约定（<code>[B, V]</code> 还是 <code>[B, P, V]</code>）。</li>
+<li>验证 <code>decode_step</code> 单次追踪：用 <code>@jax.jit</code> 包裹后以 <code>cache_index = 5, 6, 7</code> 连续调用，应仅触发 <strong>1 次</strong> Python trace。</li>
+<li><strong>验证命令</strong>：在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;4&quot;)</code>。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="6-problem-5采样策略与-jaxlaxscan-批生成引擎modelgeneratepy">6. Problem 5：采样策略与 <code>jax.lax.scan</code> 批生成引擎（<code>model/generate.py</code>）</h2>
+<p>Problem 5 把 <code>prefill</code>、<code>decode_step</code> 和采样器组装成完整的 JIT 编译批生成接口，要求满足严苛的编译、随机性与批等价契约。</p>
+<h3 id="61-samplenexttokenlogits-rngkey-temperature00-topk0">6.1 <code>sample_next_token(logits, rng_key, temperature=0.0, top_k=0)</code></h3>
+<ul>
+<li><strong>输入/输出契约</strong>：<code>logits: [B, V]</code> $\to$ <code>next_token: [B]</code>（强制 <code>int32</code>）。</li>
+<li><strong>分支语义</strong>：
+<ol>
+<li><strong>贪婪解码（<code>temperature &lt;= 0.0</code>）</strong>：确定性取最大值索引 <code>jnp.argmax(logits, axis=-1).astype(jnp.int32)</code>，忽略 <code>rng_key</code> 与 <code>top_k</code>。</li>
+<li><strong>温度缩放随机采样（<code>temperature &gt; 0.0</code>）</strong>：
+<ul>
+<li>当 <code>0 &lt; top_k &lt; V</code> 时，仅保留每行前 <code>top_k</code> 高的 logits，其余词表位置屏蔽为 $-\infty$：
+\[\tilde{\ell}_{b, v} = \begin{cases} \ell_{b, v} / \tau, & \ell_{b, v} \ge \ell_{b, (k)} \\ -\infty, & \ell_{b, v} < \ell_{b, (k)} \end{cases}\]
+其中 $\ell_{b, (k)}$ 为第 $b$ 行第 $k$ 大的 logit（通过 <code>top_vals, _ = jax.lax.top_k(logits, top_k)</code> 取 <code>kth = top_vals[:, -1:]</code> 获得，相比对全词表排序 $O(V \log V)$ 更高效）。</li>
+<li>当 <code>top_k &lt;= 0</code> 或 <code>top_k &gt;= V</code> 时，直接计算 $\tilde{\ell} = \ell / \tau$；</li>
+<li>调用 <code>jax.random.categorical(rng_key, scaled_logits, axis=-1).astype(jnp.int32)</code> 完成 Gumbel-Max 类别采样。</li>
+</ul>
+</li>
+</ol>
+</li>
+</ul>
+<div class="intuition-box">
+<div class="box-label">采样细节 · 为什么 Top-k 过滤可在除以 temperature 前后等价进行，但必须在 float32 中执行</div>
+<p>由于 $\tau = \text{temperature} > 0$ 是严格正标量，缩放不改变任意两个 logits 的大小次序；但若输入 <code>logits</code> 为 <code>bfloat16</code>，直接除以极小温度（如 $\tau = 0.1$）可能造成上溢，且 <code>jax.random.categorical</code> 内部使用 <code>float32</code> Gumbel 噪声。先将 <code>logits</code> 转为 <code>jnp.float32</code>，再做 Top-$k$ 阈值屏蔽与温度缩放，可彻底避免数值失真。</p>
+<p>此外，当多个词元恰好与第 $k$ 大 logit 数值相等时，<code>logits &gt;= kth</code> 掩码法与直接对 <code>top_k</code> 索引空间采样在极少数并列边界上可能略有差异；若要严格只从 <code>jax.lax.top_k</code> 返回的恰好 $k$ 个候选中采样，可直接对 <code>top_vals / temperature</code> 调 <code>jax.random.categorical</code>，再用 <code>jnp.take_along_axis(top_indices, sampled[:, None], axis=-1).squeeze(-1)</code> 还原词表 ID——既更快（只在长度 $k$ 而非全词表 $V$ 上做 Gumbel-Max）又严格无并列歧义！</p>
+</div>
+<h3 id="62-generate-与-jaxlaxscan-状态机设计">6.2 <code>generate(...)</code> 与 <code>jax.lax.scan</code> 状态机设计</h3>
+<ul>
+<li><strong>函数签名与静态参数契约</strong>：<pre><code class="hljs language-python"><span class="hljs-meta">@functools.partial(<span class="hljs-params">
+    jax.jit,
+    static_argnames=(<span class="hljs-params"><span class="hljs-string">&quot;config&quot;</span>, <span class="hljs-string">&quot;max_new_tokens&quot;</span>, <span class="hljs-string">&quot;temperature&quot;</span>, <span class="hljs-string">&quot;top_k&quot;</span></span>),
+</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">generate</span>(<span class="hljs-params">
+    params, prompt_ids, prompt_mask, config, max_new_tokens, rng_key,
+    temperature=<span class="hljs-number">0.0</span>, top_k=<span class="hljs-number">0</span>,
+</span>):
+</code></pre>
+四个静态参数缺一不可：<code>config</code> 决定层数与头数循环展开、<code>max_new_tokens</code> 决定静态 <code>max_seq_len = P + max_new_tokens</code> 及 <code>scan</code> 长度、<code>temperature</code> 与 <code>top_k</code> 让采样分支和 <code>lax.top_k</code> 的 $k$ 在编译期静态折叠。</li>
+<li><strong>精确处理 <code>max_new_tokens == 1</code> 与首步拼接</strong>：
+<ul>
+<li><code>prefill</code> 结束时已经产出了第 1 个新 Token 对应的 logits，采样得到 <code>first_token: [B]</code>（占用输出序列的第 0 位）；</li>
+<li>剩余需要通过 <code>decode_step</code> 生成的 Token 数为 <code>num_decode_steps = max_new_tokens - 1</code>；</li>
+<li>若 <code>max_new_tokens == 1</code>：直接返回 <code>first_token[:, None]</code>（不进入额外解码步，避免无意义冗余前向）；</li>
+<li>若 <code>max_new_tokens &gt; 1</code>：启动 <code>jax.lax.scan(scan_body, init_carry, xs=None, length=max_new_tokens - 1)</code>，每步用 <code>cur_token</code> 跑 <code>decode_step</code> 写入 <code>cache_index</code>、采样 <code>next_token</code>，并将 <code>next_token</code> 作为该步输出 <code>y</code>；最终 <code>scan</code> 返回形状 <code>[max_new_tokens - 1, B]</code>，转置为 <code>[B, max_new_tokens - 1]</code> 后与 <code>first_token[:, None]</code> 沿 <code>axis=1</code> 拼接，输出 <code>[B, max_new_tokens]</code>（<code>int32</code>，不含 Prompt）。</li>
+</ul>
+</li>
+<li><strong>每步 PRNG 密钥分裂</strong>：
+<ul>
+<li>首步采样前先 <code>rng_key, first_key = jax.random.split(rng_key)</code>；</li>
+<li><code>scan_body</code> 内部每步执行 <code>rng_key, step_key = jax.random.split(rng_key)</code>，把 <code>step_key</code> 传给 <code>sample_next_token</code>，把新的 <code>rng_key</code> 放回 <code>carry</code>。切忌在循环中复用同一个 <code>rng_key</code>（会导致每步使用完全相同的 Gumbel 噪声序列）。</li>
+</ul>
+</li>
+<li><strong>左填充批等价性保证</strong>：
+在贪婪采样下，对任意一条序列，无论它单独以 <code>B = 1</code> 无填充运行，还是混入 <code>B &gt; 1</code> 的左填充批次中运行，生成的每一个 Token 都必须<strong>逐位完全一致</strong>。这同时检验了前面全部 4 道题的正确性：
+<ol>
+<li><code>prefill</code> 中 <code>positions</code> 与 <code>next_positions</code> 对 PAD 的精确剔除；</li>
+<li><code>make_attention_mask</code> 对 PAD 键槽位的彻底屏蔽；</li>
+<li><code>gqa_attention</code> 无 <code>NaN</code> 泄漏；</li>
+<li><code>decode_step</code> 同步递增标量 <code>cache_index += 1</code> 与向量 <code>positions += 1</code>。</li>
+</ol>
+</li>
+</ul>
+<details class="details-box"><summary>Problem 5 参考实现范式与静态图避坑指南</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">import</span> functools
+<span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">sample_next_token</span>(<span class="hljs-params">
+    logits: jnp.ndarray,   <span class="hljs-comment"># [B, V]</span>
+    rng_key: jax.Array,
+    temperature: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.0</span>,
+    top_k: <span class="hljs-built_in">int</span> = <span class="hljs-number">0</span>,
+</span>) -&gt; jnp.ndarray:
+    <span class="hljs-keyword">if</span> temperature &lt;= <span class="hljs-number">0.0</span>:
+        <span class="hljs-keyword">return</span> jnp.argmax(logits, axis=-<span class="hljs-number">1</span>).astype(jnp.int32)
+
+    logits_f32 = logits.astype(jnp.float32)
+    vocab_size = logits_f32.shape[-<span class="hljs-number">1</span>]
+    <span class="hljs-keyword">if</span> <span class="hljs-number">0</span> &lt; top_k &lt; vocab_size:
+        <span class="hljs-comment"># 直接在 top_k 候选集内采样，兼顾 O(k) 采样效率与严格 k 个候选语义</span>
+        top_vals, top_idx = jax.lax.top_k(logits_f32, top_k)     <span class="hljs-comment"># [B, k]</span>
+        sampled_local = jax.random.categorical(
+            rng_key, top_vals / temperature, axis=-<span class="hljs-number">1</span>
+        )                                                        <span class="hljs-comment"># [B]</span>
+        sampled = jnp.take_along_axis(
+            top_idx, sampled_local[:, <span class="hljs-literal">None</span>], axis=-<span class="hljs-number">1</span>
+        ).squeeze(-<span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> sampled.astype(jnp.int32)
+
+    <span class="hljs-keyword">return</span> jax.random.categorical(
+        rng_key, logits_f32 / temperature, axis=-<span class="hljs-number">1</span>
+    ).astype(jnp.int32)
+
+
+<span class="hljs-meta">@functools.partial(<span class="hljs-params">
+    jax.jit,
+    static_argnames=(<span class="hljs-params"><span class="hljs-string">&quot;config&quot;</span>, <span class="hljs-string">&quot;max_new_tokens&quot;</span>, <span class="hljs-string">&quot;temperature&quot;</span>, <span class="hljs-string">&quot;top_k&quot;</span></span>),
+</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">generate</span>(<span class="hljs-params">
+    params,
+    prompt_ids: jnp.ndarray,    <span class="hljs-comment"># [B, P]</span>
+    prompt_mask: jnp.ndarray,   <span class="hljs-comment"># [B, P]</span>
+    config,
+    max_new_tokens: <span class="hljs-built_in">int</span>,
+    rng_key: jax.Array,
+    temperature: <span class="hljs-built_in">float</span> = <span class="hljs-number">0.0</span>,
+    top_k: <span class="hljs-built_in">int</span> = <span class="hljs-number">0</span>,
+</span>) -&gt; jnp.ndarray:
+    B, P = prompt_ids.shape
+    max_seq_len = P + max_new_tokens
+    cos, sin = precompute_rope_freqs(max_seq_len, config.head_dim, config.rope_theta)
+
+    <span class="hljs-comment"># 1. Prefill: 填充 KV Cache [0, P)</span>
+    logits, cache, cache_valid_mask, next_positions = prefill(
+        params, prompt_ids, prompt_mask, config, max_seq_len, cos, sin
+    )
+    <span class="hljs-comment"># 若 prefill 返回 [B, P, V]，取 logits[:, -1, :]</span>
+    first_logits = logits[:, -<span class="hljs-number">1</span>, :] <span class="hljs-keyword">if</span> logits.ndim == <span class="hljs-number">3</span> <span class="hljs-keyword">else</span> logits
+
+    rng_key, first_key = jax.random.split(rng_key)
+    first_token = sample_next_token(first_logits, first_key, temperature, top_k)  <span class="hljs-comment"># [B]</span>
+
+    <span class="hljs-keyword">if</span> max_new_tokens == <span class="hljs-number">1</span>:
+        <span class="hljs-keyword">return</span> first_token[:, <span class="hljs-literal">None</span>]
+
+    <span class="hljs-comment"># 2. Decode: jax.lax.scan 迭代 max_new_tokens - 1 步</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">scan_body</span>(<span class="hljs-params">carry, _</span>):
+        cur_token, cur_pos, cur_cache, cur_valid_mask, cur_idx, cur_key = carry
+        step_logits, next_cache, next_valid_mask = decode_step(
+            params,
+            cur_token,
+            cur_pos,
+            cur_cache,
+            cur_valid_mask,
+            cur_idx,
+            cos,
+            sin,
+            config,
+        )
+        next_key, step_key = jax.random.split(cur_key)
+        next_token = sample_next_token(step_logits, step_key, temperature, top_k)
+        next_carry = (
+            next_token,
+            cur_pos + <span class="hljs-number">1</span>,
+            next_cache,
+            next_valid_mask,
+            cur_idx + <span class="hljs-number">1</span>,
+            next_key,
+        )
+        <span class="hljs-keyword">return</span> next_carry, next_token
+
+    init_carry = (
+        first_token,
+        next_positions,
+        cache,
+        cache_valid_mask,
+        jnp.int32(P),
+        rng_key,
+    )
+    _, rest_tokens = jax.lax.scan(scan_body, init_carry, <span class="hljs-literal">None</span>, length=max_new_tokens - <span class="hljs-number">1</span>)
+    <span class="hljs-comment"># rest_tokens: [max_new_tokens - 1, B] -&gt; [B, max_new_tokens - 1]</span>
+    rest_tokens = jnp.swapaxes(rest_tokens, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> jnp.concatenate([first_token[:, <span class="hljs-literal">None</span>], rest_tokens], axis=<span class="hljs-number">1</span>).astype(jnp.int32)
+</code></pre>
+<p><strong>常见编译坑排查</strong>：</p>
+<ol>
+<li><strong><code>init_carry</code> 的 <code>cur_idx</code> 必须是 <code>jnp.int32(P)</code></strong>：若直接传 Python <code>int</code> 而 <code>scan_body</code> 里 <code>cur_idx + 1</code> 变成 JAX <code>int32</code> 数组，在部分 JAX 版本或开启 <code>x64</code> 时可能引发 carry pytree weak_type/dtype 不匹配错误。统一显式用 <code>jnp.int32(P)</code> 初始化最稳妥。</li>
+<li><strong><code>max_seq_len</code> 容量边界</strong>：最后一步 <code>decode_step</code> 写入的槽位是 $P + (\text{max\_new\_tokens} - 2)$，因此 <code>max_seq_len = P + max_new_tokens</code>（甚至 $P + \text{max\_new\_tokens} - 1$）已绝对充足，不会越界截断。</li>
+<li><strong>随机采样下的批等价性说明</strong>：在 <code>temperature &gt; 0</code> 时，若批量对整个 <code>[B, V]</code> 传入同一个 <code>rng_key</code>，<code>jax.random.categorical</code> 沿批维生成的噪声流与单独 <code>B = 1</code> 运行不同（因为随机数生成器切分形状不同）；批等价性测试针对确定性贪婪解码（<code>temperature = 0.0</code>），或当每条样本使用独立 key 时亦等价。</li>
+<li><strong>验证命令</strong>：在 <code>hw_inference.ipynb</code> 中运行 <code>run_section(model, &quot;5&quot;)</code>。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="7-完整验收套件tpu-v5e-roofline-理论建模与提交清单">7. 完整验收套件、TPU v5e Roofline 理论建模与提交清单</h2>
+<h3 id="71-四重验收测试runall">7.1 四重验收测试（<code>run_all</code>）</h3>
+<p>在 <code>hw_inference.ipynb</code> 底部执行全量验收单元格：</p>
+<pre><code class="hljs language-python">exit_code = run_all(model, benchmark=<span class="hljs-literal">True</span>)
+<span class="hljs-keyword">assert</span> exit_code == <span class="hljs-number">0</span>, <span class="hljs-string">&quot;Some tests failed! See output above.&quot;</span>
+</code></pre>
+<p>该套件在单颗 TPU v5e 运行时上一次性验证四项指标：</p>
+<ol>
+<li><strong>5 个分节正确性</strong>：逐一核对 <code>layers</code>、<code>kv_cache</code>、<code>attention</code>、<code>transformer</code>、<code>generate</code> 与 <code>data/test_data.npz</code> 黄金基准的数值精度；</li>
+<li><strong>XLA 单次追踪编译（Single-Trace）</strong>：验证 <code>update_kv_cache</code> 与 <code>decode_step</code> 在不同 <code>cache_index</code> 下仅触发 1 次编译；</li>
+<li><strong>KV-Cache 端到端加速比</strong>：JIT + <code>jax.lax.scan</code> 静态 KV Cache 相比无缓存逐步重算必须达到 <strong>$\ge 100\times$</strong> 加速；</li>
+<li><strong>TPU v5e 批大小 Roofline 基准</strong>：在 <code>bfloat16</code> 下评测 $B \in \{1, 4, 16, 32\}$ 的实测 TPOT 与吞吐量（<code>tok/s</code>），并与 TPU v5e HBM/MXU 理论屋顶线比对。</li>
+</ol>
+<h3 id="72-理论推导一为何-kv-cache-laxscan-可达-ge-100times-加速">7.2 理论推导一：为何 KV Cache + <code>lax.scan</code> 可达 $\ge 100\times$ 加速？</h3>
+<p>设 Prompt 长度为 $P$，新生成 Token 数为 $G$，模型有 $L$ 层、隐维 $d$：</p>
+<ol>
+<li><strong>无 KV Cache 逐步重算的计算复杂度</strong>：
+第 $t$ 步（$t = 0, \dots, G - 1$）必须把长度为 $N_t = P + t$ 的完整序列重新过一遍全部线性层与注意力层：
+\[F_{\text{no-cache}} = L \sum_{t=0}^{G-1} \Big(\underbrace{c_{\text{proj}} \, d^2 (P + t)}_{\text{QKV/O/SwiGLU 线性层}} + \underbrace{4 \, d \, (P + t)^2}_{\text{二次注意力}}\Big)\]
+利用求和公式 $\sum_{t=0}^{G-1}(P+t) = G P + \frac{G(G-1)}{2}$ 与 $\sum_{t=0}^{G-1}(P+t)^2 = G P^2 + P G(G-1) + \frac{G(G-1)(2G-1)}{6}$，总计算量按 <strong>$O(G P d^2 + G^2 d^2 + G^3 d)$</strong> 增长！同时在无缓存的逐步拼接循环中，每步输入长度 $P+t$ 改变还会触发 XLA 重编译或 Host-Device 同步停顿。</li>
+<li><strong>静态 KV Cache + <code>lax.scan</code> 的计算复杂度</strong>：
+Prefill 仅执行一次 $O(P d^2 + P^2 d)$，随后 $G$ 步 Decode 每步只需处理 1 个 Token：
+\[F_{\text{kv-cache}} = L \Big[c_{\text{proj}} d^2 (P + G) + 4 d \Big(P^2 + G P + \frac{G(G-1)}{2}\Big)\Big]\]
+<ul>
+<li>仅从 FLOPs 账本看，线性投影计算量直接压缩了约 $\frac{P + G/2}{1 + P/G} \approx G$ 倍；</li>
+<li>叠加 <code>@jax.jit</code> + <code>jax.lax.scan</code> 将 $G$ 步循环压入单次设备端可执行程序，消除全部 Python 解释器调度与 Host-TPU 同步延迟，实测总加速比可轻松跨越 <strong>$100\times$</strong> 门槛。</li>
+</ul>
+</li>
+</ol>
+<h3 id="73-理论推导二tpu-v5e-hbm-mxu-roofline-性能模型">7.3 理论推导二：TPU v5e HBM / MXU Roofline 性能模型</h3>
+<p>单颗 <strong>Google Cloud TPU v5e</strong> 芯片的核心硬件参数如下（源自 Google DeepMind <em>How To Scale Your Model</em> 与 Cloud TPU v5e 架构规格）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件指标</th>
+<th style="text-align:left">TPU v5e 单芯片规格</th>
+<th style="text-align:left">工程含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>MXU 算力（<code>bfloat16</code>）</strong></td>
+<td style="text-align:left"><strong>$197\;\text{TFLOPS}$</strong>（$1.97 \times 10^{14}\;\text{FLOP/s}$）</td>
+<td style="text-align:left">决定计算受限区（Prefill / 大 Batch）的理论上限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HBM2e 带宽</strong></td>
+<td style="text-align:left"><strong>$819\;\text{GB/s}$</strong>（$8.19 \times 10^{11}\;\text{B/s}$）</td>
+<td style="text-align:left">决定访存受限区（中小 Batch Decode）的 TPOT 下界</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HBM2e 容量</strong></td>
+<td style="text-align:left"><strong>$16\;\text{GB}$</strong></td>
+<td style="text-align:left">约束模型权重 + 静态 KV Cache 的总容量上限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>临界算术强度（Ridge Point）</strong></td>
+<td style="text-align:left">$\text{OI}_{\text{ridge}} = \dfrac{197 \times 10^{12}}{819 \times 10^{9}} \approx \mathbf{240.5\;\text{FLOP/Byte}}$</td>
+<td style="text-align:left">算术强度低于此值为带宽受限，高于此值为算力受限</td>
+</tr>
+</tbody>
+</table></div>
+<div class="formula-card">
+<div class="box-label">TPU v5e Decode 阶段 Roofline 闭式方程（bfloat16）</div>
+<p>设模型总活跃权重参数量为 $P_{\text{params}}$（不含词表外冗余），层数为 $L$，查询头数 $H$、KV 头数 $H_{\text{kv}}$、头维 $D$，批大小为 $B$，当前平均上下文长度为 $S$，权重与 KV Cache 均以 <code>bfloat16</code>（2 Bytes/元素）存储。</p>
+<ol>
+<li>
+<p><strong>单步 Decode 的 HBM 数据搬运量</strong>：</p>
+<ul>
+<li>读取整网权重（所有 $B$ 条请求<strong>共享同一份权重读取</strong>）：$V_{\text{weights}} = 2 \, P_{\text{params}}\;\text{Bytes}$；</li>
+<li>读取全部 $B$ 条请求的静态 KV Cache（每层 K 与 V 各一份）：$V_{\text{KV}}(B, S) = 2 \times 2 \times B L H_{\text{kv}} D S = 4 B L H_{\text{kv}} D S\;\text{Bytes}$；</li>
+<li>总 HBM 流量与<strong>访存下界时间</strong>：
+\[T_{\text{HBM}}(B, S) = \frac{2 P_{\text{params}} + 4 B L H_{\text{kv}} D S}{\text{BW}_{\text{HBM}}}\]</li>
+</ul>
+</li>
+<li>
+<p><strong>单步 Decode 的 MXU 计算量与算力下界时间</strong>：</p>
+<ul>
+<li>线性投影 FLOPs：$2 B P_{\text{params}}$；注意力 FLOPs：$4 B L H D S$；
+\[T_{\text{MXU}}(B, S) = \frac{2 B P_{\text{params}} + 4 B L H D S}{\text{FLOPS}_{\text{MXU}}}\]</li>
+</ul>
+</li>
+<li>
+<p><strong>Roofline 理论 TPOT 与吞吐上限</strong>：
+\[\text{TPOT}_{\text{roofline}}(B, S) = \max\!\big(T_{\text{HBM}}(B, S),\; T_{\text{MXU}}(B, S)\big), \qquad \text{Throughput}_{\text{roofline}}(B, S) = \frac{B}{\text{TPOT}_{\text{roofline}}(B, S)}\]</p>
+</li>
+<li>
+<p><strong>临界批大小推导（权重主导区）</strong>：
+当 $V_{\text{KV}} \ll V_{\text{weights}}$ 时，令 $T_{\text{HBM}} = T_{\text{MXU}}$：
+\[\frac{2 P_{\text{params}}}{\text{BW}_{\text{HBM}}} = \frac{2 B_{\text{crit}} P_{\text{params}}}{\text{FLOPS}_{\text{MXU}}} \implies B_{\text{crit}} = \frac{\text{FLOPS}_{\text{MXU}}}{\text{BW}_{\text{HBM}}} \approx \mathbf{240}\]</p>
+</li>
+</ol>
+</div>
+<p><strong>对照作业基准（$B = 1, 4, 16, 32$，<code>bfloat16</code>）应当观察到的典型现象</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">批大小 $B$</th>
+<th style="text-align:center">相对临界点 $B_{\text{crit}} \approx 240$</th>
+<th style="text-align:left">性能瓶颈机制</th>
+<th style="text-align:left">TPOT 变化趋势</th>
+<th style="text-align:left">总吞吐（$\text{tok/s} = B/\text{TPOT}$）趋势</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$B = 1$</strong></td>
+<td style="text-align:center">$B \ll 240$（$\text{AI} \approx 1$）</td>
+<td style="text-align:left">极度 HBM 带宽受限（MXU 利用率 $< 0.5\%$）</td>
+<td style="text-align:left">接近单次读取整网权重的下界 $2 P_{\text{params}} / 819\;\text{GB/s}$</td>
+<td style="text-align:left">最低（单路延迟最优）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$B = 4$</strong></td>
+<td style="text-align:center">$B \ll 240$（$\text{AI} \approx 4$）</td>
+<td style="text-align:left">仍深度 HBM 带宽受限</td>
+<td style="text-align:left">与 $B = 1$ <strong>几乎持平</strong>（略增少量 KV 流量）</td>
+<td style="text-align:left">相对 $B=1$ 接近 <strong>$4\times$ 线性提升</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$B = 16$</strong></td>
+<td style="text-align:center">$B \ll 240$（$\text{AI} \approx 16$）</td>
+<td style="text-align:left">HBM 带宽受限，KV 读取占比开始抬头</td>
+<td style="text-align:left">轻微上升（取决于序列长 $S$ 与 $H_{\text{kv}}$）</td>
+<td style="text-align:left">接近 <strong>$12\times\text{–}15\times$ 提升</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$B = 32$</strong></td>
+<td style="text-align:center">$B < 240$（$\text{AI} \approx 32$）</td>
+<td style="text-align:left">权重仍处带宽受限区；若 $S$ 较大则 KV 流量显著占比</td>
+<td style="text-align:left">温和上升，但远慢于 $B$ 的增幅</td>
+<td style="text-align:left">持续大幅攀升，系统有效带宽利用率最高</td>
+</tr>
+</tbody>
+</table></div>
+<div class="takeaway">
+<p><strong>为什么实测 TPOT 会略高于理论 Roofline？</strong></p>
+<ol>
+<li><strong>非融合与 VPU 开销</strong>：RMSNorm、RoPE、Softmax 与掩码操作运行在向量处理单元（VPU）上；虽经 XLA 自动融合，但短小测试模型下固定核发射与片上调度开销不可忽略；</li>
+<li><strong>静态全长 KV 扫描</strong>：本作业用 <code>gqa_attention</code> 直接对整个 <code>[B, max_seq_len, H_kv, D]</code> 执行 <code>einsum</code> 并用掩码置零未写入区，意味着每一步 Decode 实际读取的 KV 字节数对应 <strong><code>max_seq_len</code></strong> 而非当前有效长度 $S$！当 <code>max_seq_len</code> 远大于当前步数时，实际 KV HBM 流量高于理想有效长度模型（在生产级 TPU 引擎中会通过 <a href="../lec11-pallas-splash-attention/">Lecture 11：Pallas 内核</a> 动态提前退出循环消除这部分无效读取）；</li>
+<li><strong>TPU 内存填充对齐（Layout Padding）</strong>：TPU XLA 内部偏好将张量次要维按 <code>(8, 128)</code> 瓦片对齐；若小模型的 <code>head_dim</code> 或 <code>batch_size</code>（如 $B=1, 4$）远小于 8/128，硬件会插入隐式对齐填充，降低有效 HBM 带宽利用率。</li>
+</ol>
+</div>
+<h3 id="74-工程自检-qampa-与排错速查">7.4 工程自检 Q&amp;A 与排错速查</h3>
+<details class="details-box"><summary>工程自检 Q&amp;A：6 道高频系统与调试追问</summary><div class="details-body"><p><strong>Q1：<code>run_all</code> 报 <code>update_kv_cache</code> 或 <code>decode_step</code> 触发了多次 XLA 编译（Single-Trace 检查失败），如何定位？</strong></p>
+<ul>
+<li>检查是否把 <code>cache_index</code> 放进了 <code>static_argnames</code>，或者在函数内部对 <code>cache_index</code> 做了 Python <code>int(cache_index)</code>、<code>if cache_index == 0:</code> 或 Python 切片 <code>cache[:, cache_index:cache_index+T]</code>；</li>
+<li>检查 <code>make_attention_mask</code> 中 <code>cache_index</code> 是否保持为 JAX 标量运算（<code>cache_index + jnp.arange(query_len)</code>），而不是 <code>jnp.arange(cache_index, cache_index + query_len)</code>——注意 <code>jnp.arange(start, stop)</code> 要求边界在编译期静态确定，传入 Tracer 会直接报错或触发重编译！</li>
+</ul>
+<p><strong>Q2：为什么 <code>jnp.arange(cache_index, cache_index + query_len)</code> 非法，而 <code>cache_index + jnp.arange(query_len)</code> 合法？</strong></p>
+<ul>
+<li><code>jnp.arange</code> 的输出形状由起止差决定，JAX 在 trace 阶段无法静态证明 <code>stop - start == query_len</code>（两个 Tracer 相减的结果仍是 Tracer）；</li>
+<li>改写为 <code>cache_index + jnp.arange(query_len)</code> 后，<code>jnp.arange(query_len)</code> 的长度在编译期完全静态已知（<code>query_len</code> 为静态整数），再做一次逐元素加法即可。</li>
+</ul>
+<p><strong>Q3：单条 <code>B = 1</code> 运行与左填充 <code>B = 2</code> 批运行生成的第 1 个 Token 一致，但从第 2 个 Token 开始分叉，原因是什么？</strong></p>
+<ul>
+<li>最常见原因有两个：（1）<code>decode_step</code> 忘记更新 <code>cur_pos = cur_pos + 1</code> 或更新了 <code>cache_index</code> 却误将标量 <code>cache_index</code> 当作 RoPE <code>positions</code> 传给 <code>apply_rope</code>（对左填充序列，二者差了左填充 PAD 数量！）；（2）在 <code>decode_step</code> 中，先调用了 <code>make_attention_mask</code> 才把 <code>cache_valid_mask[:, cache_index]</code> 设为 <code>True</code>，导致当前新 Token 看不到自己。</li>
+</ul>
+<p><strong>Q4：为什么 <code>gqa_attention</code> 在 <code>float32</code> 测试全通过，切到 <code>bfloat16</code> Roofline 基准时数值误差超标或出现 <code>NaN</code>？</strong></p>
+<ul>
+<li>检查三处是否完成 <code>float32</code> 累加：<code>rms_norm</code> 的平方均值与 <code>rsqrt</code>、<code>apply_rope</code> 的三角旋转与拼接、<code>gqa_attention</code> 的注意力分数缩放与 <code>softmax</code>；同时确认掩码使用的是有限大负值（<code>-1e30</code>）配合掩码清零，而非 <code>-jnp.inf</code>。</li>
+</ul>
+<p><strong>Q5：为什么 <code>bfloat16</code> 基准测试下 <code>B = 1</code> 到 <code>B = 32</code> 的吞吐几乎线性增长，但延迟（TPOT）没有跟着扩大 32 倍？</strong></p>
+<ul>
+<li>因为 TPU v5e 的 BF16 屋顶线拐点在 $B_{\text{crit}} \approx 240$。当 $B \le 32$ 时，读完一遍权重的时间远大于 MXU 做 $B$ 倍乘加的时间——多塞进来的请求免费复用了已经在片上的模型权重，只要 KV Cache 读取量尚未反超权重体积，TPOT 几乎保持恒定，吞吐随之线性放大。</li>
+</ul>
+<p><strong>Q6：如果把 <code>generate</code> 的 <code>jax.lax.scan</code> 换成普通 Python <code>for</code> 循环会发生什么？</strong></p>
+<ul>
+<li>若循环在 <code>@jax.jit</code> 内部：XLA 会把 <code>max_new_tokens - 1</code> 份 <code>decode_step</code> 物理复制展开成一张超长计算图，编译耗时暴增甚至 OOM；</li>
+<li>若循环在 <code>@jax.jit</code> 外部：每一步都必须回到 Python 主线程下发一次设备调度并同步标量/控制流，Host 调度延迟彻底淹没小模型单步毫秒级计算，难以通过 $\ge 100\times$ 加速测试。</li>
+</ul>
+</div></details>
+<h3 id="75-打包与-canvas-提交检查清单">7.5 打包与 Canvas 提交检查清单</h3>
+<p>提交前请逐项核对以下要求：</p>
+<ol>
+<li>在 <strong>TPU v5e</strong> 运行时中完整执行 <code>hw_inference.ipynb</code>，确保所有单元测试与 <code>run_all(model, benchmark=True)</code> 输出 <code>exit_code == 0</code>，且 Notebook 中<strong>完整保留</strong>所有评分与 Roofline 基准输出（不要 Clear Outputs）；</li>
+<li>将整个 <code>llmsys-hw7</code> 文件夹（包含已完成的 <code>model/</code> 源码文件与带输出的 <code>hw_inference.ipynb</code>）打包为 <code>.zip</code> 压缩包上传至 Canvas；</li>
+<li>打包时<strong>必须排除</strong>隐藏与缓存目录（<code>.git</code>、<code>__pycache__</code>、<code>.ipynb_checkpoints</code>），可使用如下命令干净打包：</li>
+</ol>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cd</span> /path/to/parent_of_llmsys-hw7
+zip -r llmsys-hw7.zip llmsys-hw7 \
+  -x <span class="hljs-string">&quot;llmsys-hw7/.git/*&quot;</span> \
+  -x <span class="hljs-string">&quot;*/__pycache__/*&quot;</span> \
+  -x <span class="hljs-string">&quot;*/.ipynb_checkpoints/*&quot;</span> \
+  -x <span class="hljs-string">&quot;*.pyc&quot;</span>
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw6-rlhf/"><span class="pager-dir">← 上一节 (HW6)</span><span class="pager-title">HW6 · RLHF 对齐系统</span></a>
+        <div></div>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-任务全景运行环境与端到端系统架构">1. 任务全景、运行环境与端到端系统架构</a></li><li class="toc-h3"><a href="#11-五大题目源码模块与增量验收闭环">1.1 五大题目、源码模块与增量验收闭环</a></li><li class="toc-h3"><a href="#12-运行环境要求与官方背景资料">1.2 运行环境要求与官方背景资料</a></li><li class="toc-h3"><a href="#13-纯-jax-推理引擎端到端数据流">1.3 纯 JAX 推理引擎端到端数据流</a></li><li class="toc-h2"><a href="#2-problem-1核心-llama-算子与数值精度modellayerspy">2. Problem 1：核心 LLaMA 算子与数值精度（model/layers.py）</a></li><li class="toc-h3"><a href="#21-rmsnormx-weight-eps1e-6">2.1 rms_norm(x, weight, eps=1e-6)</a></li><li class="toc-h3"><a href="#22-applyropex-positions-cos-sin">2.2 apply_rope(x, positions, cos, sin)</a></li><li class="toc-h3"><a href="#23-swiglumlpx-wgate-wup-wdown">2.3 swiglu_mlp(x, w_gate, w_up, w_down)</a></li><li class="toc-h2"><a href="#3-problem-2静态形状-kv-cache-与左填充对齐modelkvcachepy">3. Problem 2：静态形状 KV Cache 与左填充对齐（model/kv_cache.py）</a></li><li class="toc-h3"><a href="#31-左填充静态-kv-cache-布局b-2-p-5-s-8">3.1 左填充静态 KV Cache 布局（$B = 2, P = 5, S = 8$）</a></li><li class="toc-h3"><a href="#32-initkvcache-与静态显存预算推导">3.2 init_kv_cache 与静态显存预算推导</a></li><li class="toc-h3"><a href="#33-updatekvcache-与-xla-零重编译机制">3.3 update_kv_cache 与 XLA 零重编译机制</a></li><li class="toc-h2"><a href="#4-problem-3因果有效掩码与零复制-gqamodelattentionpy">4. Problem 3：因果有效掩码与零复制 GQA（model/attention.py）</a></li><li class="toc-h3"><a href="#41-makeattentionmaskcachevalidmask-cacheindex-querylen">4.1 make_attention_mask(cache_valid_mask, cache_index, query_len)</a></li><li class="toc-h3"><a href="#42-gqaattentionq-kcache-vcache-attnmask零复制分组视图与算术强度推导">4.2 gqa_attention(q, k_cache, v_cache, attn_mask)：零复制分组视图与算术强度推导</a></li><li class="toc-h2"><a href="#5-problem-4transformer-blockprefill-与-decodemodeltransformerpy">5. Problem 4：Transformer Block、Prefill 与 Decode（model/transformer.py）</a></li><li class="toc-h3"><a href="#51-transformerblockpre-norm-llama-残差数据流">5.1 transformer_block(...)：Pre-norm LLaMA 残差数据流</a></li><li class="toc-h3"><a href="#52-prefillparams-promptids-promptmask-config-maxseqlen-cos-sin">5.2 prefill(params, prompt_ids, prompt_mask, config, max_seq_len, cos, sin)</a></li><li class="toc-h3"><a href="#53-decodestepparams-tokenids-positions-cache-cachevalidmask-cach">5.3 decode_step(params, token_ids, positions, cache, cache_valid_mask, cache_index, cos, sin, config)</a></li><li class="toc-h3"><a href="#54-prefill-与-decode-系统画像对比">5.4 Prefill 与 Decode 系统画像对比</a></li><li class="toc-h2"><a href="#6-problem-5采样策略与-jaxlaxscan-批生成引擎modelgeneratepy">6. Problem 5：采样策略与 jax.lax.scan 批生成引擎（model/generate.py）</a></li><li class="toc-h3"><a href="#61-samplenexttokenlogits-rngkey-temperature00-topk0">6.1 sample_next_token(logits, rng_key, temperature=0.0, top_k=0)</a></li><li class="toc-h3"><a href="#62-generate-与-jaxlaxscan-状态机设计">6.2 generate(...) 与 jax.lax.scan 状态机设计</a></li><li class="toc-h2"><a href="#7-完整验收套件tpu-v5e-roofline-理论建模与提交清单">7. 完整验收套件、TPU v5e Roofline 理论建模与提交清单</a></li><li class="toc-h3"><a href="#71-四重验收测试runall">7.1 四重验收测试（run_all）</a></li><li class="toc-h3"><a href="#72-理论推导一为何-kv-cache-laxscan-可达-ge-100times-加速">7.2 理论推导一：为何 KV Cache + lax.scan 可达 $\ge 100\times$ 加速？</a></li><li class="toc-h3"><a href="#73-理论推导二tpu-v5e-hbm-mxu-roofline-性能模型">7.3 理论推导二：TPU v5e HBM / MXU Roofline 性能模型</a></li><li class="toc-h3"><a href="#74-工程自检-qampa-与排错速查">7.4 工程自检 Q&amp;amp;A 与排错速查</a></li><li class="toc-h3"><a href="#75-打包与-canvas-提交检查清单">7.5 打包与 Canvas 提交检查清单</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

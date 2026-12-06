@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 12：分布式数据并行训练（Distributed Data Parallel） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="集合通信原语、Ring/Tree AllReduce、梯度分桶与通信计算重叠" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec12-data-parallel/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/" class="active"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L12 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 12：分布式数据并行训练（Distributed Data Parallel）</h1>
+        <p class="chapter-subtitle">集合通信原语、Ring/Tree AllReduce、梯度分桶与通信计算重叠</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec12-data-parallel/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为卡内基梅隆大学（CMU）11-868 Fall 2026《大语言模型系统》（LLM Systems）第 12 讲，由李磊（Lei Li）主讲，主题为<strong>分布式数据并行训练</strong>（Distributed Data Parallel Training）。讲义围绕大语言模型规模扩张背景下的多机多卡数据并行展开，依次剖析经典参数服务器（Parameter Server）架构、多 GPU 互联硬件与 NCCL 集合通信原语、单向环广播的切块流水线优化、基于 Ring AllReduce（Scatter-Reduce + AllGather）的去中心化梯度同步算法，以及 PyTorch DDP 通过梯度分桶（Gradient Bucketing）与异步反向通信重叠实现通信隐藏的底层 C++ Reducer 与分布式进程启动机制。</p>
+<h2 id="一大规模模型训练概览与经典参数服务器slides-0107">一、大规模模型训练概览与经典参数服务器（Slides 01–07）</h2>
+<h3 id="slide-01-分布式数据并行训练课程封面">Slide 01 · 分布式数据并行训练（课程封面）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-01.jpg" alt="Slide 01：分布式数据并行训练课程封面" loading="lazy" /><figcaption>Slide 01：分布式数据并行训练课程封面</figcaption></figure>
+<ul>
+<li><strong>课程系列</strong>：LLM Systems（大语言模型系统）</li>
+<li><strong>讲义标题</strong>：Distributed Data Parallel Training（分布式数据并行训练）</li>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>开课院系</strong>：卡内基梅隆大学计算机科学学院语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+</ul>
+<hr>
+<h3 id="slide-02-课程大纲">Slide 02 · 课程大纲</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-02.jpg" alt="Slide 02：本讲内容大纲" loading="lazy" /><figcaption>Slide 02：本讲内容大纲</figcaption></figure>
+<p>本讲共包含四个核心部分（Outline）：</p>
+<ul>
+<li><strong>大规模模型训练概览</strong>（Overview of large-scale model training）</li>
+<li><strong>多 GPU 通信</strong>（Multi-GPU communication）</li>
+<li><strong>基于 AllReduce 的数据并行训练</strong>（Data Parallel Training via AllReduce）</li>
+<li><strong>分布式数据并行训练：隐藏通信开销</strong>（Distributed Data Parallel Training: hiding communication）</li>
+</ul>
+<hr>
+<h3 id="slide-03-大语言模型的参数规模演进">Slide 03 · 大语言模型的参数规模演进</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-03.jpg" alt="Slide 03：2017 至 2026 年大语言模型参数规模演进散点图" loading="lazy" /><figcaption>Slide 03：2017 至 2026 年大语言模型参数规模演进散点图</figcaption></figure>
+<p>页面展示题为 <strong>Scale of LLMs</strong>（大语言模型规模）的对数坐标散点图：</p>
+<ul>
+<li><strong>横轴</strong>：年份，范围从 2016 至 2026 年。</li>
+<li><strong>纵轴</strong>：模型参数量 <code>size(B)</code>（单位：十亿参数，对数刻度，标注 <code>0</code>、<code>0</code>、<code>1</code>、<code>10</code>、<code>100</code>、<code>1,000</code>、<code>10,000</code>，其中底部两个 <code>0</code> 分别对应 $0.01\text{B}$ 与 $0.1\text{B}$ 量级的取整显示）。</li>
+<li><strong>代表性模型演进轨迹</strong>：
+<ul>
+<li>2017 年：<strong>Transformer</strong>（不足 $0.1\text{B}$）</li>
+<li>2018 年：<strong>GPT1</strong>（约 $0.1\text{B}$ 级）</li>
+<li>2019 年：<strong>GPT2</strong>（约 $1.5\text{B}$）</li>
+<li>2020 年：<strong>GPT3</strong>（$175\text{B}$）</li>
+<li>2021 年：<strong>Gopher</strong>（$280\text{B}$）</li>
+<li>2022 年：<strong>PALM</strong>（$540\text{B}$）</li>
+<li>2023 年：<strong>GPT4</strong>（逾 $1,000\text{B}$ / 万亿级）</li>
+<li>2024 年：<strong>LLaMA3.1</strong>（$405\text{B}$）、<strong>DeepSeek-v3</strong>（$671\text{B}$）</li>
+<li>2025 年：<strong>Qwen3</strong>（百亿至千亿级）、<strong>Kimi K2</strong>（约 $1,000\text{B}$ / 万亿级）</li>
+<li>2026 年：<strong>DeepSeek-V4-Pro</strong>（千亿至数万亿级）、<strong>Kimi K3</strong>（图右上角以红色大字特别标注 <strong>2.8T</strong>，即 $2.8$ 万亿参数）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-04-训练数据规模演进">Slide 04 · 训练数据规模演进</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-04.jpg" alt="Slide 04：2017 至 2026 年大语言模型训练数据 Token 规模演进散点图" loading="lazy" /><figcaption>Slide 04：2017 至 2026 年大语言模型训练数据 Token 规模演进散点图</figcaption></figure>
+<p>页面展示题为 <strong>Scale of Training Data</strong>（训练数据规模）的对数坐标散点图：</p>
+<ul>
+<li><strong>横轴</strong>：年份，范围从 2016 至 2026 年。</li>
+<li><strong>纵轴</strong>：训练语料规模 <code>Tokens (B)</code>（单位：十亿 Token，对数刻度，从 <code>0</code>、<code>1</code>、<code>10</code>、<code>100</code>、<code>1,000</code>、<code>10,000</code> 至 <code>100,000</code>）。</li>
+<li><strong>代表性模型训练数据量演进轨迹</strong>：
+<ul>
+<li>2017 年：<strong>Transformer</strong>（不足 $1\text{B}$ Token）</li>
+<li>2018 年：<strong>GPT1</strong>（接近 $1\text{B}$ Token）</li>
+<li>2019 年：<strong>GPT2</strong>（约数十 B Token）</li>
+<li>2020 年：<strong>GPT3</strong>（约 $300\text{B}$ Token）</li>
+<li>2021 年：<strong>Gopher</strong>（约 $300\text{B}$ Token）</li>
+<li>2022 年：<strong>PALM</strong>（接近 $1,000\text{B}$ / 万亿级 Token）</li>
+<li>2023 年：<strong>GPT4</strong>（约 $13\text{T}$ / 万亿级以上 Token）</li>
+<li>2024 年：<strong>DeepSeek-v3</strong> 与 <strong>LLaMA3.1</strong>（均处于约 $15\text{T}$ Token 附近，数据点重合）</li>
+<li>2025 年：<strong>Kimi K2</strong>（约 $15\text{T}$ Token 级）、<strong>Qwen3</strong>（逾 $30\text{T}$ Token，图上方以红色字标注 <strong>15T</strong> 级别基准参考）</li>
+<li>2026 年：<strong>DeepSeek-V4-Pro</strong>（同样处于逾 $30\text{T}$ Token 的数万亿级规模）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-05-大规模分布式训练实例">Slide 05 · 大规模分布式训练实例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-05.jpg" alt="Slide 05：DeepSeek V3 与 LLaMA 3.1 大规模分布式预训练算力消耗对比" loading="lazy" /><figcaption>Slide 05：DeepSeek V3 与 LLaMA 3.1 大规模分布式预训练算力消耗对比</figcaption></figure>
+<p><strong>大规模分布式训练</strong>（Large-scale Distribution Training）的两个典型工业级算力案例：</p>
+<ul>
+<li><strong>DeepSeek V3（671B 参数）预训练</strong>（Pretraining for Deepseek V3 (671B)）：
+<ul>
+<li>使用 <code>2,048</code> 张 H800 GPU</li>
+<li>持续训练 <code>2</code> 个月</li>
+<li>总计消耗 <code>266.4 万</code> H800 GPU 小时（<code>2.664 million H800 GPU hours</code>）</li>
+</ul>
+</li>
+<li><strong>LLaMA 3.1（405B 参数）</strong>（LLaMA 3.1 (405B)）：
+<ul>
+<li>使用 <code>16,000</code> 张 H100 GPU</li>
+<li>总计消耗 <code>3,084 万</code> GPU 小时（<code>30.84 million GPU hours</code>）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-06-可扩展训练的并行策略分类">Slide 06 · 可扩展训练的并行策略分类</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-06.jpg" alt="Slide 06：按切分数据与切分模型划分的可扩展分布式训练策略树状图" loading="lazy" /><figcaption>Slide 06：按切分数据与切分模型划分的可扩展分布式训练策略树状图</figcaption></figure>
+<p><strong>可扩展训练策略</strong>（Strategies for Scalable Training）的层次分类图将并行训练方法归纳为两大分支：</p>
+<ul>
+<li><strong>切分数据</strong>（Partition the data）：每个计算节点保留完整模型副本，将训练数据分片并行处理。
+<ul>
+<li><strong>数据并行</strong>（Data parallel）</li>
+<li><strong>参数服务器</strong>（Parameter server）</li>
+</ul>
+</li>
+<li><strong>切分模型</strong>（Partition the Model）：当单卡显存无法容纳整个模型或需进一步扩展规模时，将模型本身切分到多张卡上。
+<ul>
+<li><strong>流水线并行</strong>（Pipeline parallel）</li>
+<li><strong>张量并行</strong>（Tensor parallel）</li>
+<li><strong>专家并行</strong>（Expert Parallel）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-07-经典分布式训练参数服务器架构">Slide 07 · 经典分布式训练：参数服务器架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-07.jpg" alt="Slide 07：经典参数服务器架构的 5 步执行流程图" loading="lazy" /><figcaption>Slide 07：经典参数服务器架构的 5 步执行流程图</figcaption></figure>
+<p><strong>经典分布式训练：参数服务器</strong>（Classical Distributed Training: Parameter Server）架构图由左侧数据集（<code>Data</code>）、上方四个工作节点（<code>worker</code>）、中部蓝色推送通道以及底部的<strong>参数服务器</strong>（<code>Parameter server</code>）组成。每个工作节点保存一份神经网络模型副本，完整迭代包含 5 个编号步骤：</p>
+<ol>
+<li><strong>步骤 1（pull，拉取参数）</strong>：右侧双线箭头从底部的 <code>Parameter server</code> 指向各工作节点中的模型，各 <code>worker</code> 从参数服务器拉取最新全局模型参数。</li>
+<li><strong>步骤 2（partition，数据切分）</strong>：左侧双线箭头将全局数据集 <code>Data</code> 切分（<code>partition</code>）成若干分片，分别分发至各个 <code>worker</code> 的本地数据分片中。</li>
+<li><strong>步骤 3（计算本地梯度 <code>local grad</code>）</strong>：四个 <code>worker</code> 各自基于当前模型副本与本地数据分片独立执行前向与反向传播，产出各自的本地梯度 <code>local grad</code>。</li>
+<li><strong>步骤 4（push，工作节点推送至服务器）</strong>：四个 <code>worker</code> 将各自的 <code>local grad</code> 向下推送（<code>push (worker to server)</code>）汇入参数服务器。</li>
+<li><strong>步骤 5（聚合梯度并更新参数）</strong>：底部的 <code>Parameter server</code> 汇总所有工作节点发来的梯度并执行参数更新（<code>aggregate grads, update parameters</code>），随后进入下一轮的步骤 1（<code>pull</code>）。</li>
+</ol>
+<hr>
+<h2 id="二多-gpu-通信与-nccl-集合原语slides-0833">二、多 GPU 通信与 NCCL 集合原语（Slides 08–33）</h2>
+<h3 id="slide-08-大纲导航多-gpu-通信">Slide 08 · 大纲导航：多 GPU 通信</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-08.jpg" alt="Slide 08：大纲切换至第二部分多 GPU 通信" loading="lazy" /><figcaption>Slide 08：大纲切换至第二部分多 GPU 通信</figcaption></figure>
+<p>大纲指示箭头移至第二项：</p>
+<ul>
+<li>大规模模型训练概览（Overview of large-scale model training）</li>
+<li><strong>→ 多 GPU 通信</strong>（Multi-GPU communication）</li>
+<li>基于 AllReduce 的数据并行训练（Data Parallel Training via AllReduce）</li>
+<li>分布式数据并行训练：隐藏通信开销（Distributed Data Parallel Training: hiding communication）</li>
+</ul>
+<hr>
+<h3 id="slide-09-多-gpu-通信与-nccl-概述">Slide 09 · 多 GPU 通信与 NCCL 概述</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-09.jpg" alt="Slide 09：多 GPU 通信需求与 NCCL 核心特性" loading="lazy" /><figcaption>Slide 09：多 GPU 通信需求与 NCCL 核心特性</figcaption></figure>
+<p><strong>多 GPU 通信</strong>（Multi-GPU Communication）的核心定位与软件库基础：</p>
+<ul>
+<li>大语言模型训练过程中传递梯度所必需的基础能力（Required for passing gradients in LLM training）。</li>
+<li><strong>NCCL</strong>（Nvidia Collective Communication Library，NVIDIA 集合通信库）：
+<ul>
+<li>提供跨 GPU 通信的编程接口（provides inter-GPU communication APIs）。</li>
+<li>同时支持<strong>集合通信</strong>原语与<strong>点对点发送/接收</strong>原语（both collective and point-to-point send/receive primitives）。</li>
+<li>支持多种底层互联技术（supports various of interconnect technologies）：
+<ul>
+<li><strong>PCIe</strong></li>
+<li><strong>NVLink</strong></li>
+<li><strong>InfiniBand</strong></li>
+<li><strong>IP sockets</strong>（基于 IP 套接字的网络通信）</li>
+</ul>
+</li>
+<li>所有通信操作均绑定到特定的 <strong>CUDA 流</strong>（Operations are tied to a CUDA stream）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-10-基于-pcie-的典型-gpu-服务器拓扑">Slide 10 · 基于 PCIe 的典型 GPU 服务器拓扑</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-10.jpg" alt="Slide 10：双路 CPU 与 8 张 PCIe Gen5 x16 GPU 的服务器互联拓扑图" loading="lazy" /><figcaption>Slide 10：双路 CPU 与 8 张 PCIe Gen5 x16 GPU 的服务器互联拓扑图</figcaption></figure>
+<p><strong>GPU 服务器</strong>（GPU Server）的经典 PCIe 互联硬件拓扑结构如下：</p>
+<ul>
+<li><strong>双路 CPU 互联</strong>：顶部左右各有一颗 <code>CPU</code>，两颗 CPU 之间通过 <code>2+1 xGMI</code> 总线直连；每颗 CPU 外侧各连接一张 <code>PCIe x16</code> 接口扩展卡（如网卡）。</li>
+<li><strong>PCIe GPU 挂载</strong>：每颗 CPU 下方各挂载 <code>4</code> 张双宽 GPU（<code>4x PCIe Gen5 x16 double width GPUs</code>），整台服务器共配置 <code>8</code> 张 GPU。</li>
+<li><strong>带宽特性</strong>：<code>PCIe Gen5</code> 提供 <code>128 GB/s</code> 双向总带宽，即单向各 <code>64 GB/s</code>（<code>PCIe Gen5 provides 128GB/s bidirectional bandwidth (64GB/s ea)</code>）。在这种树状拓扑下，跨 CPU 插槽的 GPU 间通信必须经过 PCIe 根复合体与 CPU 间总线，易形成带宽瓶颈。</li>
+</ul>
+<hr>
+<h3 id="slide-11-配备-nvswitch-的-gpu-服务器拓扑">Slide 11 · 配备 NVSwitch 的 GPU 服务器拓扑</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-11.jpg" alt="Slide 11：配备 8 张 H100 与 4 颗 NVSwitch 的全互联 GPU 服务器架构图" loading="lazy" /><figcaption>Slide 11：配备 8 张 H100 与 4 颗 NVSwitch 的全互联 GPU 服务器架构图</figcaption></figure>
+<p><strong>配备 NVSwitch 的 GPU 架构</strong>（GPU with NVSwitch）展示了典型的 8 卡 H100 服务器（如 DGX H100）全互联拓扑：</p>
+<ul>
+<li><strong>左侧硬件架构图自上而下</strong>：
+<ul>
+<li><strong>顶层 CPU</strong>：2 颗 <code>CPU</code> 互连，每颗 CPU 下行分出 4 条链路连接至蓝色网卡/交换芯片模块。</li>
+<li><strong>网络与 PCIe 交换层</strong>：共 <code>8</code> 颗蓝色 <code>CX7 HCA/NIC w/ PCIe Switch</code>（ConnectX-7 主机通道适配器/网卡及 PCIe 交换芯片），每颗垂直对接下方 <code>1</code> 张绿色 <code>H100</code> GPU，同时外接紫色 <code>OSFP</code> 光模块端口用于跨节点通信。</li>
+<li><strong>GPU 计算层</strong>：<code>8</code> 张绿色 <code>H100</code> GPU 并排部署。</li>
+<li><strong>NVSwitch 交换层</strong>：下方配置 <code>4</code> 颗深绿色 <code>NVSwitch</code> 芯片，上方 <code>8</code> 张 <code>H100</code> GPU 均与全部 <code>4</code> 颗 <code>NVSwitch</code> 呈绿色全连接交叉布线，底部延伸出多组紫色 <code>OSFP</code> 外部高速互连接口。</li>
+</ul>
+</li>
+<li><strong>右侧核心带宽与通信能力说明</strong>：
+<ul>
+<li><strong>NVLink</strong> 为单卡提供 <code>900 GB/s</code> 聚合带宽（NVLink provides 900GB/s in aggregated bandwidth）。</li>
+<li><strong>NVSwitch</strong> 提供无阻塞的<strong>全对全通信</strong>能力（NVSwitch provides all-to-all communication）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-12-nccl-核心集合通信原语列表">Slide 12 · NCCL 核心集合通信原语列表</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-12.jpg" alt="Slide 12：NCCL 五大核心集合通信原语清单" loading="lazy" /><figcaption>Slide 12：NCCL 五大核心集合通信原语清单</figcaption></figure>
+<p><strong>NCCL 原语</strong>（NCCL Primitives）主要包括以下五种集合通信操作：</p>
+<ul>
+<li><strong>Broadcast</strong>（广播）</li>
+<li><strong>Reduce</strong>（规约）</li>
+<li><strong>ReduceScatter</strong>（规约散射）</li>
+<li><strong>AllGather</strong>（全收集）</li>
+<li><strong>AllReduce</strong>（全规约）</li>
+</ul>
+<hr>
+<h3 id="slide-13-broadcast广播原语">Slide 13 · Broadcast（广播）原语</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-13.jpg" alt="Slide 13：NCCL Broadcast 数据流示意图与 C API 函数签名" loading="lazy" /><figcaption>Slide 13：NCCL Broadcast 数据流示意图与 C API 函数签名</figcaption></figure>
+<p><strong>Broadcast</strong>（广播）定义与图示说明：</p>
+<ul>
+<li><strong>语义</strong>：广播操作将根进程（<code>root rank</code>）上包含 $N$ 个元素的缓冲区复制到所有进程/设备（<code>all ranks (devices)</code>）。</li>
+<li><strong>图示说明</strong>：左侧 4 个进程（<code>rank 0</code> 至 <code>rank 3</code>）中仅 <code>rank 2 (root)</code> 持有输入缓冲区 <code>in</code>；经 <code>Broadcast</code> 操作后，右侧 <code>rank 0</code>、<code>rank 1</code>、<code>rank 2</code>、<code>rank 3</code> 均获得完全相同的输出缓冲区 <code>out</code>，满足 $\text{out}[i] = \text{in}[i]$。</li>
+<li><strong>NCCL C API 签名</strong>：</li>
+</ul>
+<pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclBroadcast</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> count,
+    ncclDataType_t datatype,
+    <span class="hljs-type">int</span> root,
+    ncclComm_t comm,
+    cudaStream_t stream
+)</span>;
+</code></pre>
+<hr>
+<h3 id="slide-14-reduce规约原语">Slide 14 · Reduce（规约）原语</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-14.jpg" alt="Slide 14：NCCL Reduce 数据流示意图与 C API 函数签名" loading="lazy" /><figcaption>Slide 14：NCCL Reduce 数据流示意图与 C API 函数签名</figcaption></figure>
+<p><strong>Reduce</strong>（规约）定义与图示说明：</p>
+<ul>
+<li><strong>语义</strong>：跨所有设备计算规约操作（如最大值 <code>max</code>、最小值 <code>min</code>、求和 <code>sum</code>），并将结果写入指定的单个目标进程/设备（<code>root</code>）。</li>
+<li><strong>图示说明</strong>：左侧 <code>rank 0</code> 至 <code>rank 3</code> 分别持有不同颜色的输入缓冲区 <code>in0</code>（蓝）、<code>in1</code>（红）、<code>in2</code>（绿）、<code>in3</code>（黄）；经 <code>Reduce</code> 后，仅右侧 <code>rank 2 (root)</code> 写入规约输出 <code>out</code>，满足 $\text{out}[i] = \sum_X \text{in}_X[i]$（图中写作 <code>out[i] = sum(inX[i])</code>）。</li>
+<li><strong>NCCL C API 签名</strong>：</li>
+</ul>
+<pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclReduce</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> count,
+    ncclDataType_t datatype,
+    ncclRedOp_t op,
+    <span class="hljs-type">int</span> root,
+    ncclComm_t comm,
+    cudaStream_t stream
+)</span>;
+</code></pre>
+<hr>
+<h3 id="slide-15-allreduce全规约原语">Slide 15 · AllReduce（全规约）原语</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-15.jpg" alt="Slide 15：NCCL AllReduce 数据流示意图与 C API 函数签名" loading="lazy" /><figcaption>Slide 15：NCCL AllReduce 数据流示意图与 C API 函数签名</figcaption></figure>
+<p><strong>AllReduce（= Reduce &amp; Broadcast）</strong> 定义与图示说明：</p>
+<ul>
+<li><strong>语义</strong>：跨所有设备执行规约计算（<code>sum</code>、<code>min</code>、<code>max</code> 等），并将最终规约结果写入<strong>每一个进程</strong>（every rank）的接收缓冲区中。从逻辑效果上看，等价于先执行一次 <code>Reduce</code> 再执行一次 <code>Broadcast</code>。</li>
+<li><strong>图示说明</strong>：左侧 <code>rank 0</code> 至 <code>rank 3</code> 分别持有 <code>in0</code>、<code>in1</code>、<code>in2</code>、<code>in3</code>；经 <code>AllReduce</code> 后，右侧全部 4 个 rank 均得到相同的完整规约输出 <code>out</code>，满足 $\text{out}[i] = \sum_X \text{in}_X[i]$（图中写作 <code>out[i] = sum(inX[i])</code>）。</li>
+<li><strong>NCCL C API 签名</strong>（注意与 <code>ncclReduce</code> 相比不再需要 <code>root</code> 参数）：</li>
+</ul>
+<pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclAllReduce</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> count,
+    ncclDataType_t datatype,
+    ncclRedOp_t op,
+    ncclComm_t comm,
+    cudaStream_t stream
+)</span>;
+</code></pre>
+<hr>
+<h3 id="slide-16-reducescatter规约散射原语">Slide 16 · ReduceScatter（规约散射）原语</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-16.jpg" alt="Slide 16：NCCL ReduceScatter 数据流示意图与 C API 函数签名" loading="lazy" /><figcaption>Slide 16：NCCL ReduceScatter 数据流示意图与 C API 函数签名</figcaption></figure>
+<p><strong>ReduceScatter</strong>（规约散射）定义与图示说明：</p>
+<ul>
+<li><strong>语义</strong>：跨所有设备执行规约运算（<code>sum</code>、<code>min</code>、<code>max</code> 等），并将规约结果切分为不同分片、分别<strong>散射</strong>（scattered）写入各个 rank 的接收缓冲区中。</li>
+<li><strong>图示说明</strong>：左侧每个 rank 的输入缓冲区（<code>in0</code> 至 <code>in3</code>）按虚线均分为 4 个连续分块；经 <code>ReduceScatter</code> 后，右侧 <code>rank 0</code> 仅保留第 0 块的规约结果 <code>out0</code>，<code>rank 1</code> 仅保留第 1 块的规约结果 <code>out1</code>，<code>rank 2</code> 保留 <code>out2</code>，<code>rank 3</code> 保留 <code>out3</code>。对任意进程 $Y$ 的输出元素满足 $\text{out}_Y[i] = \sum_X \text{in}_X[Y \cdot \text{count} + i]$（图中写作 <code>outY[i] = sum(inX[Y*count+i])</code>）。</li>
+<li><strong>NCCL C API 签名</strong>（其中 <code>recvcount</code> 为每个 rank 接收分片的元素数量）：</li>
+</ul>
+<pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclReduceScatter</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> recvcount,
+    ncclDataType_t datatype,
+    ncclRedOp_t op,
+    ncclComm_t comm,
+    cudaStream_t stream
+)</span>;
+</code></pre>
+<hr>
+<h3 id="slide-17-allgather全收集原语与-allreduce-分解恒等式">Slide 17 · AllGather（全收集）原语与 AllReduce 分解恒等式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-17.jpg" alt="Slide 17：NCCL AllGather 数据流示意图、API 签名与 AllReduce 分解关系" loading="lazy" /><figcaption>Slide 17：NCCL AllGather 数据流示意图、API 签名与 AllReduce 分解关系</figcaption></figure>
+<p><strong>AllGather</strong>（全收集）定义与图示说明：</p>
+<ul>
+<li><strong>语义</strong>：从 $k$ 个 rank 上各自收集 $N$ 个数值，拼接成总大小为 $k \times N$ 的完整输出，并将该拼接结果分发给所有 rank（设备）。</li>
+<li><strong>图示说明</strong>：左侧 <code>rank 0</code> 至 <code>rank 3</code> 各自持有单个分片 <code>in0</code>（蓝）、<code>in1</code>（红）、<code>in2</code>（绿）、<code>in3</code>（黄）；经 <code>AllGather</code> 后，右侧全部 4 个 rank 都获得由 4 种颜色分片依次拼接而成的完整缓冲区 <code>out</code>，满足 $\text{out}[Y \cdot \text{count} + i] = \text{in}_Y[i]$（图中写作 <code>out[Y*count+i] = inY[i]</code>）。</li>
+<li><strong>NCCL C API 签名</strong>（其中 <code>sendcount</code> 为每个 rank 发送分片的元素数量）：</li>
+</ul>
+<pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclAllGather</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> sendcount,
+    ncclDataType_t datatype,
+    ncclComm_t comm,
+    cudaStream_t stream
+)</span>;
+</code></pre>
+<ul>
+<li><strong>核心分解恒等式</strong>（页面底部强调）：
+\[\text{AllReduce} = \text{ReduceScatter} \ \& \ \text{AllGather}\]
+即将一次全规约分解为“先规约散射、再全收集”两个阶段，这正是高效 Ring AllReduce 算法的理论基石。</li>
+</ul>
+<hr>
+<h3 id="slide-18-cuda-中-nccl-支持的数据指针类型">Slide 18 · CUDA 中 NCCL 支持的数据指针类型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-18.jpg" alt="Slide 18：NCCL 通信缓冲区支持的 CUDA 数据指针类型" loading="lazy" /><figcaption>Slide 18：NCCL 通信缓冲区支持的 CUDA 数据指针类型</figcaption></figure>
+<p><strong>CUDA 中的数据指针</strong>（Data Pointers in CUDA）——传入 NCCL 通信原语的 <code>sendbuff</code> / <code>recvbuff</code> 可以指向以下三类内存：</p>
+<ul>
+<li>位于当前 CUDA 设备本地的<strong>设备显存</strong>（device memory local to the CUDA device）。</li>
+<li>通过 <code>cudaHostRegister</code> 注册或通过 <code>cudaGetDevicePointer</code> 映射得到的<strong>主机内存</strong>（host memory registered using <code>cudaHostRegister</code> or <code>cudaGetDevicePointer</code>）。</li>
+<li><strong>托管内存与统一内存</strong>（managed and unified memory）。</li>
+</ul>
+<hr>
+<h3 id="slide-19-nccl-点对点通信接口">Slide 19 · NCCL 点对点通信接口</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-19.jpg" alt="Slide 19：NCCL Group 包装的点对点 Send 与 Recv 调用方式" loading="lazy" /><figcaption>Slide 19：NCCL Group 包装的点对点 Send 与 Recv 调用方式</figcaption></figure>
+<p><strong>点对点通信</strong>（Point-to-Point Communication）需使用 NCCL 组调用接口（<code>ncclGroupStart</code> / <code>ncclGroupEnd</code>）将发送与接收操作打包发起，以避免双向收发死锁并合并调度开销：</p>
+<pre><code class="hljs language-c">ncclGroupStart();
+ncclSend(sendbuff, sendcount, sendtype, peer, comm, stream);
+ncclRecv(recvbuff, recvcount, recvtype, peer, comm, stream);
+ncclGroupEnd();
+</code></pre>
+<hr>
+<h3 id="slide-20-broadcast-与-reduce-的底层环形拓扑实现">Slide 20 · Broadcast 与 Reduce 的底层环形拓扑实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-20.jpg" alt="Slide 20：NCCL 在双路 PCIe 8 卡服务器上构建逻辑环路的示意图" loading="lazy" /><figcaption>Slide 20：NCCL 在双路 PCIe 8 卡服务器上构建逻辑环路的示意图</figcaption></figure>
+<p><strong>Broadcast 与 Reduce 是如何实现的？</strong>（How Broadcast/Reduce is Implemented?）</p>
+<ul>
+<li><strong>核心机制</strong>：NCCL 使用<strong>环形拓扑</strong>（rings）在所有 GPU 之间搬运数据并执行广播与规约操作（NCCL uses rings to move data across all GPUs and perform broadcast/reductions）。</li>
+<li><strong>图示解析</strong>：图示一台双路 <code>CPU</code>（蓝色方块）、双 <code>PCI</code> 交换总线（灰色横条）挂载共 8 张绿色 <code>GPU</code> 的服务器。红色闭合折线依次串联左侧 4 张 GPU → 经左侧 PCI 与 CPU 跨越 CPU 间互联 → 穿过右侧 CPU 与 PCI 依次串联右侧 4 张 GPU，再沿上行通道返回左侧，构成一条覆盖全部 8 卡的<strong>逻辑环路</strong>（Logical Ring），确保每条物理链路在环形传递中仅承担均衡且无冲突的流量。</li>
+</ul>
+<hr>
+<h3 id="slide-21-单向环广播朴素版初始状态">Slide 21 · 单向环广播（朴素版）：初始状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-21.jpg" alt="Slide 21：单向环广播朴素实现初始状态（仅 GPU0 持有数据）" loading="lazy" /><figcaption>Slide 21：单向环广播朴素实现初始状态（仅 GPU0 持有数据）</figcaption></figure>
+<p><strong>单向环广播</strong>（Broadcast with unidirectional ring）——朴素整块传输分析的初始状态：</p>
+<ul>
+<li><strong>集群规模与符号定义</strong>：共 $K = 4$ 张 GPU（<code>GPU0</code>、<code>GPU1</code>、<code>GPU2</code>、<code>GPU3</code>）组成单向环。
+<ul>
+<li>$N$：待传输的数据总字节数（<code>N = bytes to transfer</code>）。</li>
+<li>$B$：相邻 GPU 之间的单向链路带宽（<code>B = bandwidth</code>）。</li>
+</ul>
+</li>
+<li><strong>初始状态</strong>：只有 <code>GPU0</code>（绿色填满）持有完整的 $N$ 字节数据；<code>GPU1</code>、<code>GPU2</code>、<code>GPU3</code>（灰白矩形）均为空。</li>
+</ul>
+<hr>
+<h3 id="slide-22-单向环广播朴素版第-1-步">Slide 22 · 单向环广播（朴素版）：第 1 步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-22.jpg" alt="Slide 22：单向环广播朴素实现第 1 步（GPU0 整块发送至 GPU1）" loading="lazy" /><figcaption>Slide 22：单向环广播朴素实现第 1 步（GPU0 整块发送至 GPU1）</figcaption></figure>
+<ul>
+<li><strong>动作</strong>：<code>GPU0</code>（紫色高亮边框）将全部 $N$ 字节数据一次性发送给下游的 <code>GPU1</code>，<code>GPU1</code> 变为绿色填满状态。</li>
+<li><strong>本步耗时</strong>：$\text{Step 1}: t = N / B$。</li>
+<li><strong>参数回顾</strong>：$N = \text{bytes to transfer}$，$B = \text{bandwidth}$。</li>
+</ul>
+<hr>
+<h3 id="slide-23-单向环广播朴素版第-2-步">Slide 23 · 单向环广播（朴素版）：第 2 步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-23.jpg" alt="Slide 23：单向环广播朴素实现第 2 步（GPU1 整块发送至 GPU2）" loading="lazy" /><figcaption>Slide 23：单向环广播朴素实现第 2 步（GPU1 整块发送至 GPU2）</figcaption></figure>
+<ul>
+<li><strong>动作</strong>：<code>GPU1</code> 完整接收后（紫色高亮边框），再将全部 $N$ 字节数据转发给 <code>GPU2</code>，<code>GPU2</code> 变为绿色填满状态。</li>
+<li><strong>累计步数与耗时</strong>：
+<ul>
+<li>$\text{Step 1}: t = N / B$</li>
+<li>$\text{Step 2}: t = N / B$</li>
+</ul>
+</li>
+<li><strong>参数回顾</strong>：$N = \text{bytes to transfer}$，$B = \text{bandwidth}$。</li>
+</ul>
+<hr>
+<h3 id="slide-24-单向环广播朴素版第-3-步与总耗时分析">Slide 24 · 单向环广播（朴素版）：第 3 步与总耗时分析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-24.jpg" alt="Slide 24：单向环广播朴素实现第 3 步及总耗时 (K-1)N/B" loading="lazy" /><figcaption>Slide 24：单向环广播朴素实现第 3 步及总耗时 (K-1)N/B</figcaption></figure>
+<ul>
+<li><strong>动作</strong>：<code>GPU2</code>（紫色高亮边框）将全部 $N$ 字节数据转发给 <code>GPU3</code>，全部 4 张 GPU 均完成数据接收。</li>
+<li><strong>逐步与总耗时计算</strong>：
+<ul>
+<li>$\text{Step 1}: t = N / B$</li>
+<li>$\text{Step 2}: t = N / B$</li>
+<li>$\text{Step 3}: t = N / B$</li>
+<li>推广至 $K$ 张 GPU 时，总耗时为：
+\[\text{total time} = (K - 1)\frac{N}{B}\]</li>
+</ul>
+</li>
+<li><strong>性能缺陷</strong>：总延迟随 GPU 数量 $K$ 线性膨胀；在每一步中，仅有 1 条环路链路处于工作状态，其余 $K - 2$ 条链路完全闲置。</li>
+</ul>
+<hr>
+<h3 id="slide-25-单向环广播切块流水线版初始状态">Slide 25 · 单向环广播（切块流水线版）：初始状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-25.jpg" alt="Slide 25：单向环广播切块流水线优化的初始状态" loading="lazy" /><figcaption>Slide 25：单向环广播切块流水线优化的初始状态</figcaption></figure>
+<p>针对朴素单向环链路利用率极低的问题，重新回到 <code>GPU0</code> 持有完整 $N$ 字节数据、<code>GPU1</code> 至 <code>GPU3</code> 为空的初始状态，引入<strong>消息切块与流水线传输</strong>（pipelining / batching）优化方案。</p>
+<ul>
+<li>符号定义不变：$N = \text{bytes to transfer}$，$B = \text{bandwidth}$。</li>
+</ul>
+<hr>
+<h3 id="slide-26-单向环广播切块流水线版第-1-步">Slide 26 · 单向环广播（切块流水线版）：第 1 步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-26.jpg" alt="Slide 26：将数据切分为 S 块后第 1 步（GPU0 发送第 1 块至 GPU1）" loading="lazy" /><figcaption>Slide 26：将数据切分为 S 块后第 1 步（GPU0 发送第 1 块至 GPU1）</figcaption></figure>
+<ul>
+<li><strong>核心策略</strong>：<strong>将数据切分为 $S$ 条消息分块</strong>（<code>break data into S messages</code>），每块大小为 $N / S$ 字节。</li>
+<li><strong>第 1 步动作</strong>：<code>GPU0</code> 将最顶部的第 1 个分块（紫色方框高亮）发送至 <code>GPU1</code>，<code>GPU1</code> 顶部填入第 1 块绿色数据。</li>
+<li><strong>本步耗时</strong>：$\text{Step 1}: t = \frac{N}{SB}$。</li>
+</ul>
+<hr>
+<h3 id="slide-27-单向环广播切块流水线版第-2-步">Slide 27 · 单向环广播（切块流水线版）：第 2 步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-27.jpg" alt="Slide 27：切块流水线第 2 步（GPU0 发第 2 块的同时 GPU1 转发第 1 块）" loading="lazy" /><figcaption>Slide 27：切块流水线第 2 步（GPU0 发第 2 块的同时 GPU1 转发第 1 块）</figcaption></figure>
+<ul>
+<li><strong>第 2 步动作（双链路并行）</strong>：
+<ul>
+<li><code>GPU1</code> 立即将刚收到的第 1 个分块转发给 <code>GPU2</code>；</li>
+<li>与此同时，<code>GPU0</code> 并行将第 2 个分块发送给 <code>GPU1</code>。</li>
+</ul>
+</li>
+<li><strong>当前进度</strong>：<code>GPU1</code> 已收到前 2 块，<code>GPU2</code> 已收到第 1 块。</li>
+<li><strong>耗时记录</strong>：
+<ul>
+<li>$\text{Step 1}: t = N / SB$</li>
+<li>$\text{Step 2}: t = N / SB$</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-28-单向环广播切块流水线版第-3-步">Slide 28 · 单向环广播（切块流水线版）：第 3 步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-28.jpg" alt="Slide 28：切块流水线第 3 步（全部 3 条链路满载并行传输）" loading="lazy" /><figcaption>Slide 28：切块流水线第 3 步（全部 3 条链路满载并行传输）</figcaption></figure>
+<ul>
+<li><strong>第 3 步动作（全链路满载）</strong>：三条单向链路同时工作——<code>GPU2</code> 将第 1 块发往 <code>GPU3</code>，<code>GPU1</code> 将第 2 块发往 <code>GPU2</code>，<code>GPU0</code> 将第 3 块发往 <code>GPU1</code>。</li>
+<li><strong>当前进度</strong>：<code>GPU1</code> 收到前 3 块，<code>GPU2</code> 收到前 2 块，<code>GPU3</code> 收到第 1 块，流水线完全填满。</li>
+<li><strong>耗时记录</strong>：
+<ul>
+<li>$\text{Step 1}: t = N / SB$</li>
+<li>$\text{Step 2}: t = N / SB$</li>
+<li>$\text{Step 3}: t = N / SB$</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-29-单向环广播切块流水线版第-4-步">Slide 29 · 单向环广播（切块流水线版）：第 4 步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-29.jpg" alt="Slide 29：切块流水线第 4 步（稳态流水推进）" loading="lazy" /><figcaption>Slide 29：切块流水线第 4 步（稳态流水推进）</figcaption></figure>
+<ul>
+<li><strong>第 4 步动作（稳态推进）</strong>：<code>GPU2</code> 将第 2 块发往 <code>GPU3</code>，<code>GPU1</code> 将第 3 块发往 <code>GPU2</code>，<code>GPU0</code> 将第 4 块发往 <code>GPU1</code>。</li>
+<li><strong>当前进度</strong>：<code>GPU1</code> 收到前 4 块，<code>GPU2</code> 收到前 3 块，<code>GPU3</code> 收到前 2 块。</li>
+<li><strong>耗时记录</strong>：
+<ul>
+<li>$\text{Step 1}: t = N / SB$</li>
+<li>$\text{Step 2}: t = N / SB$</li>
+<li>$\text{Step 3}: t = N / SB$</li>
+<li>$\text{Step 4}: t = N / SB$</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-30-单向环广播切块流水线版完成状态与渐近最优复杂度">Slide 30 · 单向环广播（切块流水线版）：完成状态与渐近最优复杂度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-30.jpg" alt="Slide 30：切块流水线广播完成状态及总耗时公式 (K-2+S)N/(SB) 约等于 N/B" loading="lazy" /><figcaption>Slide 30：切块流水线广播完成状态及总耗时公式 (K-2+S)N/(SB) 约等于 N/B</figcaption></figure>
+<ul>
+<li><strong>完成状态</strong>：流水线持续推进直至第 $S$ 个分块抵达 <code>GPU3</code>，所有 4 张 GPU 均被绿色填满，广播完毕。</li>
+<li><strong>总步数与总耗时推导</strong>：
+<ul>
+<li>首块从 <code>GPU0</code> 到达 <code>GPU3</code> 需 $K - 1$ 步，此后每步均有 1 块到达 <code>GPU3</code>，剩余 $S - 1$ 块还需 $S - 1$ 步；</li>
+<li>幻灯片给出总步数表达式为 $(K - 2 + S)$ 步（注：在 $K$ 卡单向链/环模型中严格步数为 $(K - 1) + (S - 1) = K - 2 + S$ 步！完全精确！），每步耗时 $\frac{N}{SB}$，故总时间为：
+\[\text{total time} = (K - 2 + S)\frac{N}{SB} = \left(1 + \frac{K - 2}{S}\right)\frac{N}{B} \approx \frac{N}{B}\]</li>
+</ul>
+</li>
+<li><strong>核心结论</strong>：当切块数 $S \gg K$ 时，广播总耗时趋近于单卡发送下界 $N / B$，几乎<strong>与 GPU 数量 $K$ 无关</strong>（带宽最优）。</li>
+</ul>
+<hr>
+<h3 id="slide-31-nccl-多设备通信完整代码示例">Slide 31 · NCCL 多设备通信完整代码示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-31.jpg" alt="Slide 31：单进程管理多张 GPU 初始化 NCCL、执行 AllReduce 与流同步的 C++ 示例" loading="lazy" /><figcaption>Slide 31：单进程管理多张 GPU 初始化 NCCL、执行 AllReduce 与流同步的 C++ 示例</figcaption></figure>
+<p><strong>示例</strong>（Example）展示了单个线程/进程管理多张 GPU（<code>nDev</code> 张设备）时，使用 <code>ncclGroupStart</code> / <code>ncclGroupEnd</code> 初始化通信域、发起 <code>ncclAllReduce</code> 并在 CUDA 流上同步的标准 C++ 代码流程：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// initializing NCCL, group API is required around ncclCommInitRank as it is</span>
+<span class="hljs-comment">// called across multiple GPUs in each thread/process</span>
+<span class="hljs-built_in">NCCLCHECK</span>(<span class="hljs-built_in">ncclGroupStart</span>());
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; i++) {
+  <span class="hljs-built_in">CUDACHECK</span>(<span class="hljs-built_in">cudaSetDevice</span>(localRank * nDev + i));
+  <span class="hljs-built_in">NCCLCHECK</span>(<span class="hljs-built_in">ncclCommInitRank</span>(comms + i, nRanks * nDev, id, myRank * nDev + i));
+}
+<span class="hljs-built_in">NCCLCHECK</span>(<span class="hljs-built_in">ncclGroupEnd</span>());
+
+<span class="hljs-comment">// calling NCCL communication API. Group API is required when using</span>
+<span class="hljs-comment">// multiple devices per thread/process</span>
+<span class="hljs-built_in">NCCLCHECK</span>(<span class="hljs-built_in">ncclGroupStart</span>());
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; i++)
+  <span class="hljs-built_in">NCCLCHECK</span>(<span class="hljs-built_in">ncclAllReduce</span>((<span class="hljs-type">const</span> <span class="hljs-type">void</span>*)sendbuff[i], (<span class="hljs-type">void</span>*)recvbuff[i], size, ncclFloat, ncclSum, comms[i], s[i]));
+<span class="hljs-built_in">NCCLCHECK</span>(<span class="hljs-built_in">ncclGroupEnd</span>());
+
+<span class="hljs-comment">// synchronizing on CUDA stream to complete NCCL communication</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; i++)
+  <span class="hljs-built_in">CUDACHECK</span>(<span class="hljs-built_in">cudaStreamSynchronize</span>(s[i]));
+</code></pre>
+<p>（注：原幻灯片排版中第一段 <code>NCCLCHECK(ncclGroupStart());</code> 与注释第二行处于同一视觉行，此处按合法 C++ 语法独立成行展示。）</p>
+<hr>
+<h3 id="slide-32-用-nccl-原语映射经典参数服务器架构">Slide 32 · 用 NCCL 原语映射经典参数服务器架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-32.jpg" alt="Slide 32：在参数服务器架构中分别用 ncclReduce 与 ncclBroadcast 标注 Push 与 Pull" loading="lazy" /><figcaption>Slide 32：在参数服务器架构中分别用 ncclReduce 与 ncclBroadcast 标注 Push 与 Pull</figcaption></figure>
+<p>在 Slide 07 的参数服务器架构图基础上，用红色标注明确对应底层的 NCCL 集合通信原语：</p>
+<ul>
+<li><strong>步骤 4（<code>push (worker to server)</code>）</strong> $\longrightarrow$ <strong><code>ncclReduce</code></strong>：全部工作节点将各自的 <code>local grad</code> 规约求和并发送至作为 <code>root</code> 的参数服务器。</li>
+<li><strong>步骤 1（<code>pull</code>）</strong> $\longrightarrow$ <strong><code>ncclBroadcast</code></strong>：参数服务器完成步骤 5（<code>aggregate grads, update parameters</code>）后，作为 <code>root</code> 将更新后的全局参数广播给全部工作节点。</li>
+</ul>
+<hr>
+<h3 id="slide-33-使用-nccl-实现参数服务器的通信与同步剖析">Slide 33 · 使用 NCCL 实现参数服务器的通信与同步剖析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-33.jpg" alt="Slide 33：使用 NCCL 实现参数服务器的 Pull、Push 与同步瓶颈分析" loading="lazy" /><figcaption>Slide 33：使用 NCCL 实现参数服务器的 Pull、Push 与同步瓶颈分析</figcaption></figure>
+<p><strong>使用 NCCL 实现参数服务器</strong>（Implementing Parameter Server using NCCL）的操作映射与同步代价：</p>
+<ul>
+<li><strong>拉取参数（Pull）</strong>：<strong><code>ncclBroadcast</code></strong>
+<ul>
+<li>参数服务器将最新模型参数发送给所有工作节点（Parameter server to send parameters to all workers）。</li>
+</ul>
+</li>
+<li><strong>推送梯度（Push）</strong>：<strong><code>ncclReduce</code></strong>
+<ul>
+<li>各工作节点将本地梯度发送至参数服务器并求和（workers send grads to server and sum）。</li>
+</ul>
+</li>
+<li><strong>同步开销</strong>（Synchronization）：
+<ul>
+<li>所有工作节点必须等待参数服务器广播发完参数（workers need to wait for server to send param）。</li>
+<li>参数服务器必须等待全部 $N$ 个工作节点将梯度发送完毕（server need to wait for work to send grad * N）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="三基于-allreduce-的数据并行训练与-ring-allreduce-算法slides-3449">三、基于 AllReduce 的数据并行训练与 Ring AllReduce 算法（Slides 34–49）</h2>
+<h3 id="slide-34-大纲导航基于-allreduce-的数据并行训练">Slide 34 · 大纲导航：基于 AllReduce 的数据并行训练</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-34.jpg" alt="Slide 34：大纲切换至第三部分基于 AllReduce 的数据并行训练" loading="lazy" /><figcaption>Slide 34：大纲切换至第三部分基于 AllReduce 的数据并行训练</figcaption></figure>
+<p>大纲指示箭头移至第三项：</p>
+<ul>
+<li>大规模模型训练概览（Overview of large-scale model training）</li>
+<li>多 GPU 通信（Multi-GPU communication）</li>
+<li><strong>→ 基于 AllReduce 的数据并行训练</strong>（Data Parallel Training via AllReduce）</li>
+<li>分布式数据并行训练：隐藏通信开销（Distributed Data Parallel Training: hiding communication）</li>
+</ul>
+<hr>
+<h3 id="slide-35-基于-allreduce-的数据并行训练流程">Slide 35 · 基于 AllReduce 的数据并行训练流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-35.jpg" alt="Slide 35：去中心化 AllReduce 数据并行训练的 4 步执行流程图" loading="lazy" /><figcaption>Slide 35：去中心化 AllReduce 数据并行训练的 4 步执行流程图</figcaption></figure>
+<p><strong>数据并行训练</strong>（Data Parallel Training）彻底移除了中心化的参数服务器，四个对称的工作节点（<code>worker</code>）均持有完整模型副本，单步训练简化为 4 个步骤：</p>
+<ol>
+<li><strong>步骤 1（partition，数据切分）</strong>：左侧全局数据集 <code>Data</code> 经双线箭头切分并分配给 4 个工作节点的本地数据分片。</li>
+<li><strong>步骤 2（计算本地梯度 <code>local grad</code>）</strong>：各 <code>worker</code> 独立使用当前模型副本与本地数据分片完成前向与反向计算，得到各自的 <code>local grad</code>。</li>
+<li><strong>步骤 3（AllReduce 计算平均梯度）</strong>：跨越全部 4 个工作节点的蓝色集合通信层执行 <strong><code>AllReduce (compute average grad)</code></strong>，使每个 <code>worker</code> 都获得所有节点梯度的平均值。</li>
+<li><strong>步骤 4（本地参数更新 <code>param update</code>）</strong>：每个 <code>worker</code> 利用完全一致的平均梯度，在本地独立执行优化器参数更新（<code>param update</code>），从而无需再广播参数即可保持所有副本参数严格同步。</li>
+</ol>
+<hr>
+<h3 id="slide-36-如何同步梯度朴素-all-reduce-方案">Slide 36 · 如何同步梯度：朴素 All-Reduce 方案</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-36.jpg" alt="Slide 36：四个工作节点全连接两两交换梯度的朴素 All-Reduce 示意图" loading="lazy" /><figcaption>Slide 36：四个工作节点全连接两两交换梯度的朴素 All-Reduce 示意图</figcaption></figure>
+<p><strong>如何同步梯度？</strong>（How to Synchronize Gradients?）——<strong>朴素全规约</strong>（Naïve all-reduce）：</p>
+<ul>
+<li><strong>图示解析</strong>：四个蓝色方框分别代表 <code>Worker A</code>、<code>Worker B</code>、<code>Worker C</code>、<code>Worker D</code>，各自持有一个包含 4 个梯度元素的向量：
+<ul>
+<li><code>Worker A</code>：<code>[17, 11, 1, 9]</code></li>
+<li><code>Worker B</code>：<code>[5, 13, 23, 14]</code></li>
+<li><code>Worker C</code>：<code>[3, 6, 10, 8]</code></li>
+<li><code>Worker D</code>：<code>[12, 7, 2, 12]</code></li>
+</ul>
+</li>
+<li><strong>通信模式与瓶颈</strong>：图中任意两个 Worker 之间均存在双向箭头（全连接网格，共 $\binom{4}{2} = 6$ 条双向边）。在朴素全规约中，每个节点需将完整梯度向量发送给其余所有 $K - 1$ 个节点并在本地求和，总通信连接数呈 $O(K^2)$ 增长，单节点带宽压力随卡数线性恶化，无法扩展至大规模集群。</li>
+</ul>
+<hr>
+<h3 id="slide-37-ring-allreduce-演示初始状态">Slide 37 · Ring AllReduce 演示：初始状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-37.jpg" alt="Slide 37：Ring AllReduce 初始状态（4 个工作节点按顺时针成环，各自持有 4 个分块）" loading="lazy" /><figcaption>Slide 37：Ring AllReduce 初始状态（4 个工作节点按顺时针成环，各自持有 4 个分块）</figcaption></figure>
+<p><strong>Ring AllReduce</strong> 算法通过 4 个组成顺时针单向逻辑环的工作节点演示（<code>worker 0</code> $\to$ <code>worker 1</code> $\to$ <code>worker 2</code> $\to$ <code>worker 3</code> $\to$ <code>worker 0</code>）。每个节点的梯度数组均被切分为 $K = 4$ 个等长分块（索引 0、1、2、3）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">工作节点</th>
+<th style="text-align:center">分块 0</th>
+<th style="text-align:center">分块 1</th>
+<th style="text-align:center">分块 2</th>
+<th style="text-align:center">分块 3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>worker 0</code></td>
+<td style="text-align:center"><code>a0</code></td>
+<td style="text-align:center"><code>a1</code></td>
+<td style="text-align:center"><code>a2</code></td>
+<td style="text-align:center"><code>a3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 1</code></td>
+<td style="text-align:center"><code>b0</code></td>
+<td style="text-align:center"><code>b1</code></td>
+<td style="text-align:center"><code>b2</code></td>
+<td style="text-align:center"><code>b3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 2</code></td>
+<td style="text-align:center"><code>c0</code></td>
+<td style="text-align:center"><code>c1</code></td>
+<td style="text-align:center"><code>c2</code></td>
+<td style="text-align:center"><code>c3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 3</code></td>
+<td style="text-align:center"><code>d0</code></td>
+<td style="text-align:center"><code>d1</code></td>
+<td style="text-align:center"><code>d2</code></td>
+<td style="text-align:center"><code>d3</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-38-ring-allreducescatter-reduce-第-1-轮发送阶段">Slide 38 · Ring AllReduce（Scatter-Reduce 第 1 轮）：发送阶段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-38.jpg" alt="Slide 38：Scatter-Reduce 第 1 轮发送阶段，每个节点沿环发送各自对应的 1 个分块" loading="lazy" /><figcaption>Slide 38：Scatter-Reduce 第 1 轮发送阶段，每个节点沿环发送各自对应的 1 个分块</figcaption></figure>
+<p>进入 <strong>Scatter-Reduce</strong>（规约散射）阶段第 1 轮，4 个工作节点<strong>同时</strong>向下游邻居发送 1 个数据分块：</p>
+<ul>
+<li><code>worker 0</code> $\xrightarrow{\text{a0}}$ <code>worker 1</code>（发送分块 0）</li>
+<li><code>worker 1</code> $\xrightarrow{\text{b1}}$ <code>worker 2</code>（发送分块 1）</li>
+<li><code>worker 2</code> $\xrightarrow{\text{c2}}$ <code>worker 3</code>（发送分块 2）</li>
+<li><code>worker 3</code> $\xrightarrow{\text{d3}}$ <code>worker 0</code>（发送分块 3）</li>
+</ul>
+<hr>
+<h3 id="slide-39-ring-allreducescatter-reduce-第-1-轮本地累加后状态">Slide 39 · Ring AllReduce（Scatter-Reduce 第 1 轮）：本地累加后状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-39.jpg" alt="Slide 39：Scatter-Reduce 第 1 轮完成后各节点对应分块实现两项求和" loading="lazy" /><figcaption>Slide 39：Scatter-Reduce 第 1 轮完成后各节点对应分块实现两项求和</figcaption></figure>
+<p>每个工作节点收到上游发来的分块后，将其与本地相同索引位置的分块相加，更新后各节点数组状态如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">工作节点</th>
+<th style="text-align:center">分块 0</th>
+<th style="text-align:center">分块 1</th>
+<th style="text-align:center">分块 2</th>
+<th style="text-align:center">分块 3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>worker 0</code></td>
+<td style="text-align:center"><code>a0</code></td>
+<td style="text-align:center"><code>a1</code></td>
+<td style="text-align:center"><code>a2</code></td>
+<td style="text-align:center"><strong><code>a3+d3</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 1</code></td>
+<td style="text-align:center"><strong><code>a0+b0</code></strong></td>
+<td style="text-align:center"><code>b1</code></td>
+<td style="text-align:center"><code>b2</code></td>
+<td style="text-align:center"><code>b3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 2</code></td>
+<td style="text-align:center"><code>c0</code></td>
+<td style="text-align:center"><strong><code>b1+c1</code></strong></td>
+<td style="text-align:center"><code>c2</code></td>
+<td style="text-align:center"><code>c3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 3</code></td>
+<td style="text-align:center"><code>d0</code></td>
+<td style="text-align:center"><code>d1</code></td>
+<td style="text-align:center"><strong><code>d2+c2</code></strong></td>
+<td style="text-align:center"><code>d3</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-40-ring-allreducescatter-reduce-第-2-轮发送阶段">Slide 40 · Ring AllReduce（Scatter-Reduce 第 2 轮）：发送阶段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-40.jpg" alt="Slide 40：Scatter-Reduce 第 2 轮发送阶段，各节点转发上一轮累加得到的部分和" loading="lazy" /><figcaption>Slide 40：Scatter-Reduce 第 2 轮发送阶段，各节点转发上一轮累加得到的部分和</figcaption></figure>
+<p>进入 <strong>Scatter-Reduce</strong> 第 2 轮，每个节点将上一轮刚刚完成累加的部分和分块继续沿顺时针方向发送给下游：</p>
+<ul>
+<li><code>worker 0</code> $\xrightarrow{\text{a3+d3}}$ <code>worker 1</code>（发送分块 3）</li>
+<li><code>worker 1</code> $\xrightarrow{\text{a0+b0}}$ <code>worker 2</code>（发送分块 0）</li>
+<li><code>worker 2</code> $\xrightarrow{\text{b1+c1}}$ <code>worker 3</code>（发送分块 1）</li>
+<li><code>worker 3</code> $\xrightarrow{\text{c2+d2}}$ <code>worker 0</code>（发送分块 2）</li>
+</ul>
+<hr>
+<h3 id="slide-41-ring-allreducescatter-reduce-第-2-轮本地累加后状态">Slide 41 · Ring AllReduce（Scatter-Reduce 第 2 轮）：本地累加后状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-41.jpg" alt="Slide 41：Scatter-Reduce 第 2 轮完成后各节点对应分块实现三项求和" loading="lazy" /><figcaption>Slide 41：Scatter-Reduce 第 2 轮完成后各节点对应分块实现三项求和</figcaption></figure>
+<p>各节点将收到的两项部分和与本地同位置分块再次累加，得到三项部分和：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">工作节点</th>
+<th style="text-align:center">分块 0</th>
+<th style="text-align:center">分块 1</th>
+<th style="text-align:center">分块 2</th>
+<th style="text-align:center">分块 3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>worker 0</code></td>
+<td style="text-align:center"><code>a0</code></td>
+<td style="text-align:center"><code>a1</code></td>
+<td style="text-align:center"><strong><code>a2+c2+d2</code></strong></td>
+<td style="text-align:center"><code>a3+d3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 1</code></td>
+<td style="text-align:center"><code>a0+b0</code></td>
+<td style="text-align:center"><code>b1</code></td>
+<td style="text-align:center"><code>b2</code></td>
+<td style="text-align:center"><strong><code>a3+b3+d3</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 2</code></td>
+<td style="text-align:center"><strong><code>a0+b0+c0</code></strong></td>
+<td style="text-align:center"><code>b1+c1</code></td>
+<td style="text-align:center"><code>c2</code></td>
+<td style="text-align:center"><code>c3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 3</code></td>
+<td style="text-align:center"><code>d0</code></td>
+<td style="text-align:center"><strong><code>b1+c1+d1</code></strong></td>
+<td style="text-align:center"><code>c2+d2</code></td>
+<td style="text-align:center"><code>d3</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-42-ring-allreducescatter-reduce-第-3-轮发送阶段">Slide 42 · Ring AllReduce（Scatter-Reduce 第 3 轮）：发送阶段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-42.jpg" alt="Slide 42：Scatter-Reduce 第 3 轮发送阶段，各节点转发三项部分和" loading="lazy" /><figcaption>Slide 42：Scatter-Reduce 第 3 轮发送阶段，各节点转发三项部分和</figcaption></figure>
+<p>进入 <strong>Scatter-Reduce</strong> 第 3 轮（即第 $K - 1 = 3$ 轮，也是规约散射的最后一轮），各节点沿环发送上一步得到的三项部分和：</p>
+<ul>
+<li><code>worker 0</code> $\xrightarrow{\text{a2+c2+d2}}$ <code>worker 1</code>（发送分块 2）</li>
+<li><code>worker 1</code> $\xrightarrow{\text{a3+b3+d3}}$ <code>worker 2</code>（发送分块 3）</li>
+<li><code>worker 2</code> $\xrightarrow{\text{a0+b0+c0}}$ <code>worker 3</code>（发送分块 0）</li>
+<li><code>worker 3</code> $\xrightarrow{\text{b1+c1+d1}}$ <code>worker 0</code>（发送分块 1）</li>
+</ul>
+<hr>
+<h3 id="slide-43-ring-allreducescatter-reduce-第-3-轮完成全部四项规约">Slide 43 · Ring AllReduce（Scatter-Reduce 第 3 轮）：完成全部四项规约</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-43.jpg" alt="Slide 43：Scatter-Reduce 第 3 轮本地累加后每个节点各拥有 1 个完整全局规约分块" loading="lazy" /><figcaption>Slide 43：Scatter-Reduce 第 3 轮本地累加后每个节点各拥有 1 个完整全局规约分块</figcaption></figure>
+<p>完成第 3 轮累加后，4 个工作节点各自在互不重叠的一个分块位置上集齐了全部 4 份梯度的完整总和：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">工作节点</th>
+<th style="text-align:center">分块 0</th>
+<th style="text-align:center">分块 1</th>
+<th style="text-align:center">分块 2</th>
+<th style="text-align:center">分块 3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>worker 0</code></td>
+<td style="text-align:center"><code>a0</code></td>
+<td style="text-align:center"><strong><code>a1+b1+c1+d1</code></strong></td>
+<td style="text-align:center"><code>a2+c2+d2</code></td>
+<td style="text-align:center"><code>a3+d3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 1</code></td>
+<td style="text-align:center"><code>a0+b0</code></td>
+<td style="text-align:center"><code>b1</code></td>
+<td style="text-align:center"><strong><code>a2+b2+c2+d2</code></strong></td>
+<td style="text-align:center"><code>a3+b3+d3</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 2</code></td>
+<td style="text-align:center"><code>a0+b0+c0</code></td>
+<td style="text-align:center"><code>b1+c1</code></td>
+<td style="text-align:center"><code>c2</code></td>
+<td style="text-align:center"><strong><code>a3+b3+c3+d3</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>worker 3</code></td>
+<td style="text-align:center"><strong><code>a0+b0+c0+d0</code></strong></td>
+<td style="text-align:center"><code>b1+c1+d1</code></td>
+<td style="text-align:center"><code>c2+d2</code></td>
+<td style="text-align:center"><code>d3</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-44-ring-allreducescatter-reduce-结束状态确认">Slide 44 · Ring AllReduce：Scatter-Reduce 结束状态确认</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-44.jpg" alt="Slide 44：Scatter-Reduce 结束时的完整缓冲状态保留帧" loading="lazy" /><figcaption>Slide 44：Scatter-Reduce 结束时的完整缓冲状态保留帧</figcaption></figure>
+<p>本页保留展示 Scatter-Reduce 全部 $K - 1 = 3$ 轮结束时的缓冲快照，承接向下一阶段过渡：</p>
+<ul>
+<li><code>worker 0</code> 已拥有完整分块 1（<code>a1+b1+c1+d1</code>）；</li>
+<li><code>worker 1</code> 已拥有完整分块 2（<code>a2+b2+c2+d2</code>）；</li>
+<li><code>worker 2</code> 已拥有完整分块 3（<code>a3+b3+c3+d3</code>）；</li>
+<li><code>worker 3</code> 已拥有完整分块 0（<code>a0+b0+c0+d0</code>）。</li>
+</ul>
+<p>其余位置仍残留中间部分和或原始值，在接下来的 AllGather 阶段将被覆盖。</p>
+<hr>
+<h3 id="slide-45-ring-allreduce聚焦已完成的散射规约分块">Slide 45 · Ring AllReduce：聚焦已完成的散射规约分块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-45.jpg" alt="Slide 45：隐去非最终分块后清晰展示 Scatter-Reduce 产出的 4 个分布式最终分块" loading="lazy" /><figcaption>Slide 45：隐去非最终分块后清晰展示 Scatter-Reduce 产出的 4 个分布式最终分块</figcaption></figure>
+<p>为便于观察第二阶段的输入，本页隐去未完成规约的冗余槽位，仅高亮保留各节点经 <strong>Scatter-Reduce</strong> 产出的最终完整分块：</p>
+<ul>
+<li><code>worker 0</code>：分块 1 = <code>a1+b1+c1+d1</code></li>
+<li><code>worker 1</code>：分块 2 = <code>a2+b2+c2+d2</code></li>
+<li><code>worker 2</code>：分块 3 = <code>a3+b3+c3+d3</code></li>
+<li><code>worker 3</code>：分块 0 = <code>a0+b0+c0+d0</code></li>
+</ul>
+<p>这恰好构成了标准 <code>AllGather</code> 操作的起始状态。</p>
+<hr>
+<h3 id="slide-46-ring-allreduceallgather-阶段完成全局同步">Slide 46 · Ring AllReduce：AllGather 阶段完成全局同步</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-46.jpg" alt="Slide 46：执行 AllGather 后各节点集齐全部 4 个完整规约分块" loading="lazy" /><figcaption>Slide 46：执行 AllGather 后各节点集齐全部 4 个完整规约分块</figcaption></figure>
+<p>经过第二阶段 <strong>AllGather</strong>（同样沿顺时针环传递 $K - 1 = 3$ 轮，每轮直接覆盖对应槽位而不再相加），全部工作节点均集齐 4 个完整的全局规约分块：</p>
+<ul>
+<li>最终每个节点的 4 个分块均为：<code>[a0+b0+c0+d0, a1+b1+c1+d1, a2+b2+c2+d2, a3+b3+c3+d3]</code>。</li>
+<li>（注：原幻灯片图面中 <code>worker 1</code> 的第 4 格因绘图遗漏显示为空白，逻辑上与 <code>worker 0</code>、<code>worker 2</code>、<code>worker 3</code> 一致，同样填有 <code>a3+b3+c3+d3</code>。）</li>
+<li><strong>通信量总结</strong>：整个 Ring AllReduce 共耗时 $2(K - 1)$ 步，每步每卡收发 $N / K$ 字节，单卡总发送与接收量各为 $2 \frac{K - 1}{K} N$，当 $K$ 增大时趋近于常数 $2N$，彻底消除了卡数扩展瓶颈。</li>
+</ul>
+<hr>
+<h3 id="slide-47-ring-allreduce-代码实现scatter-reduce-阶段">Slide 47 · Ring AllReduce 代码实现：Scatter-Reduce 阶段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-47.jpg" alt="Slide 47：基于 MPI 实现 Ring AllReduce 中 Scatter-Reduce 阶段的 C/C++ 代码" loading="lazy" /><figcaption>Slide 47：基于 MPI 实现 Ring AllReduce 中 Scatter-Reduce 阶段的 C/C++ 代码</figcaption></figure>
+<p><strong>Ring all-reduce：实现 Scatter-reduce</strong>（Ring all-reduce: Implementing Scatter-reduce）核心循环代码（基于 MPI 接口）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size - <span class="hljs-number">1</span>; i++) {
+    <span class="hljs-type">int</span> recv_chunk = (rank - i - <span class="hljs-number">1</span> + size) % size;
+    <span class="hljs-type">int</span> send_chunk = (rank - i + size) % size;
+    <span class="hljs-type">float</span>* segment_send = &amp;(output[segment_ends[send_chunk] -
+                            segment_sizes[send_chunk]]);
+
+    <span class="hljs-built_in">MPI_Irecv</span>(buffer, segment_sizes[recv_chunk],
+              datatype, recv_from, <span class="hljs-number">0</span>, MPI_COMM_WORLD, &amp;recv_req);
+
+    <span class="hljs-built_in">MPI_Send</span>(segment_send, segment_sizes[send_chunk],
+             MPI_FLOAT, send_to, <span class="hljs-number">0</span>, MPI_COMM_WORLD);
+
+    <span class="hljs-type">float</span> *segment_update = &amp;(output[segment_ends[recv_chunk] -
+                              segment_sizes[recv_chunk]]);
+
+    <span class="hljs-comment">// Wait for recv to complete before reduction</span>
+    <span class="hljs-built_in">MPI_Wait</span>(&amp;recv_req, &amp;recv_status);
+
+    <span class="hljs-built_in">reduce</span>(segment_update, buffer, segment_sizes[recv_chunk]);
+}
+</code></pre>
+<p><strong>代码要点说明</strong>：</p>
+<ul>
+<li>外层循环执行 <code>size - 1</code> 轮（对应 $K - 1$ 步），每轮按 <code>(rank - i + size) % size</code> 与 <code>(rank - i - 1 + size) % size</code> 精确索引本轮待发送分块 <code>send_chunk</code> 与待接收分块 <code>recv_chunk</code>。</li>
+<li>先发起非阻塞接收 <code>MPI_Irecv</code> 将上游分块读入临时缓冲区 <code>buffer</code>，同时通过 <code>MPI_Send</code> 发送本节点的 <code>segment_send</code>，防止环内所有进程同时阻塞发送引发死锁。</li>
+<li>通过 <code>MPI_Wait</code> 确认接收完成后，调用 <code>reduce</code> 将 <code>buffer</code> 累加规约至 <code>output</code> 的目标分块 <code>segment_update</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-48-ring-allreduce-代码实现all-gather-阶段">Slide 48 · Ring AllReduce 代码实现：All-Gather 阶段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-48.jpg" alt="Slide 48：基于 MPI 实现 Ring AllReduce 中 All-Gather 阶段的 C/C++ 代码" loading="lazy" /><figcaption>Slide 48：基于 MPI 实现 Ring AllReduce 中 All-Gather 阶段的 C/C++ 代码</figcaption></figure>
+<p><strong>Ring all-reduce：实现 All-gather</strong>（Ring all-reduce: Implementing All-gather）核心循环代码（基于 MPI 接口）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> (<span class="hljs-type">size_t</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-built_in">size_t</span>(size - <span class="hljs-number">1</span>); ++i) {
+    <span class="hljs-type">int</span> send_chunk = (rank - i + <span class="hljs-number">1</span> + size) % size;
+    <span class="hljs-type">int</span> recv_chunk = (rank - i + size) % size;
+
+    <span class="hljs-comment">// Segment to send - at every iteration we send segment (r+1-i)</span>
+    <span class="hljs-type">float</span>* segment_send = &amp;(output[segment_ends[send_chunk] -
+                            segment_sizes[send_chunk]]);
+
+    <span class="hljs-comment">// Segment to recv - at every iteration we receive segment (r-i)</span>
+    <span class="hljs-type">float</span>* segment_recv = &amp;(output[segment_ends[recv_chunk] -
+                            segment_sizes[recv_chunk]]);
+
+    <span class="hljs-built_in">MPI_Sendrecv</span>(segment_send, segment_sizes[send_chunk],
+                 datatype, send_to, <span class="hljs-number">0</span>, segment_recv,
+                 segment_sizes[recv_chunk], datatype, recv_from,
+                 <span class="hljs-number">0</span>, MPI_COMM_WORLD, &amp;recv_status);
+}
+</code></pre>
+<p><strong>代码要点说明</strong>：</p>
+<ul>
+<li>同样循环 <code>size - 1</code> 轮；第 <code>i</code> 轮发送已完整规约好的分块 <code>(rank + 1 - i) % size</code>，并接收上游发来的完整分块 <code>(rank - i) % size</code>。</li>
+<li>因为无需再执行本地加法规约，直接调用成对通信函数 <code>MPI_Sendrecv</code> 将上游数据原位写入 <code>segment_recv</code> 覆盖旧数据即可。</li>
+</ul>
+<hr>
+<h3 id="slide-49-参数服务器与-allreduce-数据并行对比">Slide 49 · 参数服务器与 AllReduce 数据并行对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-49.jpg" alt="Slide 49：参数服务器与 AllReduce 数据并行的同步次数与本地更新代价对比" loading="lazy" /><figcaption>Slide 49：参数服务器与 AllReduce 数据并行的同步次数与本地更新代价对比</figcaption></figure>
+<p><strong>参数服务器 vs. AllReduce 数据并行</strong>（Parameter Server vs AllReduce Data Parallel）：</p>
+<ul>
+<li><strong>参数服务器</strong>（Parameter Server）：
+<ul>
+<li>每轮迭代需要<strong>同步两次</strong>：一次用于拉取参数，另一次用于推送本地梯度（needs to synchronize twice (parameters and local gradients)）。</li>
+</ul>
+</li>
+<li><strong>AllReduce 数据并行</strong>（AllReduce Data Parallel）：
+<ul>
+<li>每个本地工作节点都需要独立执行一次参数更新（each local worker needs to update parameters）。</li>
+<li>这看起来似乎存在计算冗余（redundant?）？</li>
+<li>实际上，<strong>在 GPU 本地执行优化器更新的速度远快于跨 GPU 传输参数数据</strong>（local updating is much faster than transferring data across gpus），因此用极低开销的本地重复更新换取省去一轮全局参数广播是高度划算的。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="四分布式数据并行ddp通信隐藏梯度分桶与工程实践slides-5062">四、分布式数据并行（DDP）：通信隐藏、梯度分桶与工程实践（Slides 50–62）</h2>
+<h3 id="slide-50-大纲导航分布式数据并行与通信隐藏">Slide 50 · 大纲导航：分布式数据并行与通信隐藏</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-50.jpg" alt="Slide 50：大纲切换至第四部分分布式数据并行训练与通信隐藏" loading="lazy" /><figcaption>Slide 50：大纲切换至第四部分分布式数据并行训练与通信隐藏</figcaption></figure>
+<p>大纲指示箭头移至第四项：</p>
+<ul>
+<li>大规模模型训练概览（Overview of large-scale model training）</li>
+<li>多 GPU 通信（Multi-GPU communication）</li>
+<li>基于 AllReduce 的数据并行训练（Data Parallel Training via AllReduce）</li>
+<li><strong>→ 分布式数据并行训练：隐藏通信开销</strong>（Distributed Data Parallel Training: hiding communication）</li>
+</ul>
+<hr>
+<h3 id="slide-51-多机多卡分布式数据并行ddp架构">Slide 51 · 多机多卡分布式数据并行（DDP）架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-51.jpg" alt="Slide 51：4 个节点各配多张 GPU 的分布式数据并行架构示意图" loading="lazy" /><figcaption>Slide 51：4 个节点各配多张 GPU 的分布式数据并行架构示意图</figcaption></figure>
+<p><strong>分布式数据并行</strong>（Distributed Data Parallel）将单机多卡数据并行无缝扩展至多机集群：</p>
+<ul>
+<li>与数据并行核心原理相同（Same as Data Parallel）。</li>
+<li><strong>多节点、每节点多 GPU</strong>（multiple nodes, each with multiple GPUs）：
+<ul>
+<li>在多个计算节点上创建相同的模型副本（Create replicas of a model on multiple nodes）。</li>
+<li>每个模型副本独立执行前向传播与反向传播（Each model performs the forward pass and the backward pass independently）。</li>
+<li>跨节点聚合平均梯度（Gather average gradients across nodes）。</li>
+<li>优化器在各个副本上本地运行且完全一致（Optimizers run locally (identical)）。</li>
+</ul>
+</li>
+<li><strong>右侧架构图</strong>：展示 <code>node 0</code>、<code>node 1</code>、<code>node 2</code>、<code>node 3</code> 四个计算节点，每个节点下方配有多张 GPU 卡图标，上方承载一份完整的神经网络模型副本。</li>
+</ul>
+<hr>
+<h3 id="slide-52-在-ddp-中用计算隐藏通信开销">Slide 52 · 在 DDP 中用计算隐藏通信开销</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-52.jpg" alt="Slide 52：通信与计算重叠动机及不同单次 AllReduce 参数量下的 NCCL 总耗时箱线图" loading="lazy" /><figcaption>Slide 52：通信与计算重叠动机及不同单次 AllReduce 参数量下的 NCCL 总耗时箱线图</figcaption></figure>
+<p><strong>在分布式数据并行中用计算隐藏通信</strong>（Hiding Communication with Computation in Distributed Data Parallel）：</p>
+<ul>
+<li><strong>朴素方案</strong>：等待<strong>整个</strong>反向传播全部结束后再统一同步梯度（Naïve solution: synchronize gradients after the <em>entire</em> backward pass finishes）。
+<ul>
+<li>改进洞察：我们可以将<strong>梯度计算与梯度同步重叠执行</strong>（We can overlap gradient computation and synchronization!）——反向传播自输出层向输入层逐层推进，先算完的浅层/后端参数梯度不必等待前面所有层算完即可启动通信。</li>
+</ul>
+</li>
+<li><strong>核心权衡</strong>：但同步频率应当如何把握？过于频繁的细粒度同步会显著拖慢执行速度（But how often should we synchronize? Too much synchronization slows down execution）。</li>
+<li><strong>关键思想</strong>：<strong>通信与计算重叠</strong>（Key idea: overlapping comm with comp）。</li>
+<li><strong>右侧实测图表解析——<code>(a) NCCL</code> 性能箱线图</strong>：
+<ul>
+<li><strong>横轴</strong>：单次 AllReduce 传输的参数数量（<code>Number of Parameters per AllReduce</code>，对数刻度：<code>1K</code>、<code>10K</code>、<code>100K</code>、<code>1M</code>、<code>10M</code>）。</li>
+<li><strong>纵轴</strong>：NCCL 通信总执行时间（<code>Total NCCL Execution Time (Sec)</code>，对数刻度：$10^{-4}\text{s}$ 至超过 $10^{0}\text{s}$）。</li>
+<li><strong>实验结论</strong>：在总传输参数量固定时，单次 AllReduce 包含的参数越少（如 <code>1K</code> 级别），由于频繁启动通信内核的固定延迟开销主导，NCCL 总耗时高达秒级（$> 10^0\text{s}$）；而将参数打包为更大批次（如 <code>1M</code> 至 <code>10M</code> 级别）后，总耗时呈近线性跨数量级下降至 $10^{-4}\text{s}$ 量级。因此必须将梯度合并成适度大小的“桶”进行批量异步通信。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-53-通过梯度分桶gradient-bucketing隐藏通信">Slide 53 · 通过梯度分桶（Gradient Bucketing）隐藏通信</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-53.jpg" alt="Slide 53：PyTorch DDP 将参数梯度分组放入 Bucket 并执行异步 AllReduce 的示意图" loading="lazy" /><figcaption>Slide 53：PyTorch DDP 将参数梯度分组放入 Bucket 并执行异步 AllReduce 的示意图</figcaption></figure>
+<p><strong>通过梯度分桶隐藏通信</strong>（Hiding Comm by Gradient Bucketing）：</p>
+<ul>
+<li><strong>核心机制</strong>：当一个桶（bucket）内所有参数的梯度均计算就绪时，立即对该桶发起异步 <code>allreduce</code>（Asynchronously allreduce when a bucket of parameter grads are ready）。</li>
+<li><strong>图示解析</strong>：展示 <code>Process 0</code> 与 <code>Process 1</code> 两个进程各自持有 4 个模型参数（蓝色圆角块 <code>param0</code> 至 <code>param3</code>）及其对应梯度（橙色圆角块 <code>grad0</code> 至 <code>grad3</code>）。
+<ul>
+<li><code>grad3</code> 与 <code>grad2</code> 被打包归入灰色容器 <strong><code>bucket0</code></strong>（反向传播中最先就绪）；</li>
+<li><code>grad1</code> 与 <code>grad0</code> 被打包归入灰色容器 <strong><code>bucket1</code></strong>（反向传播中较后就绪）。</li>
+<li>两进程对应的 <code>bucket0</code> 之间与 <code>bucket1</code> 之间分别通过红色连线独立执行 <code>allreduce</code>。</li>
+</ul>
+</li>
+<li><strong>参考文献脚注</strong>：<code>Shen Li et al. PyTorch Distributed: Experiences on Accelerating Data Parallel Training. VLDB 2020.</code></li>
+</ul>
+<hr>
+<h3 id="slide-54-梯度分桶的容量配置与映射时机">Slide 54 · 梯度分桶的容量配置与映射时机</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-54.jpg" alt="Slide 54：DDP 构造函数中 bucket_cap_mb 配置与静态分桶映射规则" loading="lazy" /><figcaption>Slide 54：DDP 构造函数中 bucket_cap_mb 配置与静态分桶映射规则</figcaption></figure>
+<p><strong>梯度分桶</strong>（Gradient Bucketing）配置与构造规则：</p>
+<ul>
+<li>桶的容量上限可通过在 DDP 构造函数中设置 <strong><code>bucket_cap_mb</code></strong> 参数进行配置（Bucket size can be configured by setting the <code>bucket_cap_mb</code> argument in DDP constructor）。</li>
+<li>参数梯度到各个桶的映射关系在 <strong>DDP 构造阶段</strong>（construction time）即依据桶大小上限与各参数张量尺寸确定下来（The mapping from parameter gradients to buckets is determined at the construction time, based on the bucket size limit and parameter sizes）。</li>
+<li>右侧复用 <code>Process 0</code> 与 <code>Process 1</code> 的 <code>bucket0</code> / <code>bucket1</code> 分桶示意图。</li>
+<li><strong>参考文献脚注</strong>：<code>Shen Li et al. PyTorch Distributed: Experiences on Accelerating Data Parallel Training. VLDB 2020.</code></li>
+</ul>
+<hr>
+<h3 id="slide-55-梯度分桶的参数逆序分配策略">Slide 55 · 梯度分桶的参数逆序分配策略</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-55.jpg" alt="Slide 55：按 Model.parameters() 逆序将模型参数分配至梯度桶的规则说明" loading="lazy" /><figcaption>Slide 55：按 Model.parameters() 逆序将模型参数分配至梯度桶的规则说明</figcaption></figure>
+<p><strong>梯度分桶</strong>（Gradient Bucketing）的参数排布顺序：</p>
+<ul>
+<li>模型参数大致按照给定模型 <strong><code>Model.parameters()</code> 的逆序</strong>分配进各个桶中（Model parameters are allocated into buckets in (roughly) the reverse order of <code>Model.parameters()</code> from the given model）。例如右侧图中 <code>param3</code>、<code>param2</code> 先进入 <code>bucket0</code>，<code>param1</code>、<code>param0</code> 后进入 <code>bucket1</code>。</li>
+<li>之所以采用逆序，是因为 DDP 预期在反向传播过程中，各层参数的梯度大致按与前向定义相反的顺序依次计算就绪（DDP expects gradients to become ready during the backward pass in approximately that order），从而让编号靠前的桶能够尽早装满并触发通信。</li>
+<li><strong>参考文献脚注</strong>：<code>Shen Li et al. PyTorch Distributed: Experiences on Accelerating Data Parallel Training. VLDB 2020.</code></li>
+</ul>
+<hr>
+<h3 id="slide-56-reducer-触发异步-allreduce-实现计算通信重叠">Slide 56 · Reducer 触发异步 AllReduce 实现计算通信重叠</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-56.jpg" alt="Slide 56：单个梯度桶就绪后由 Reducer 发起异步 allReduce 实现反向计算与通信重叠" loading="lazy" /><figcaption>Slide 56：单个梯度桶就绪后由 Reducer 发起异步 allReduce 实现反向计算与通信重叠</figcaption></figure>
+<p><strong>梯度分桶</strong>（Gradient Bucketing）的异步执行机制：</p>
+<ul>
+<li>当某一个桶内的所有梯度都准备就绪时，<strong>Reducer</strong> 会立即针对该桶启动一次<strong>异步 <code>allReduce</code></strong>，以计算所有进程间的平均梯度（When gradients in one bucket are all ready, the Reducer kicks off an asynchronous <code>allReduce</code> on that bucket to calculate average of gradients across all processes）。</li>
+<li><strong>核心收益</strong>（原页红色高亮）：<strong>将反向传播计算与 AllReduce 通信重叠执行</strong>（Overlapping computation (backward) with communication (AllReduce)）。</li>
+<li><strong>参考文献脚注</strong>：<code>Shen Li et al. PyTorch Distributed: Experiences on Accelerating Data Parallel Training. VLDB 2020.</code></li>
+</ul>
+<hr>
+<h3 id="slide-57-pytorch-ddp-梯度规约的完整自动微分与内存交互图">Slide 57 · PyTorch DDP 梯度规约的完整自动微分与内存交互图</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-57.jpg" alt="Slide 57：PyTorch DDP 跨两进程 Autograd 反向传播、梯度拷贝至 Bucket 与异步 AllReduce 交互详图" loading="lazy" /><figcaption>Slide 57：PyTorch DDP 跨两进程 Autograd 反向传播、梯度拷贝至 Bucket 与异步 AllReduce 交互详图</figcaption></figure>
+<p><strong>梯度规约</strong>（Gradient Reduction）详细架构图完整刻画了 <code>Process 1</code>（包含 <code>local model 1</code> 与 <code>DDP1</code>）和 <code>Process 2</code>（包含 <code>local model 2</code> 与 <code>DDP2</code>）在反向传播期间的内部协作机制：</p>
+<ul>
+<li><strong>图例说明</strong>：
+<ul>
+<li>深灰色方块：模型参数（<code>Parameter</code>，包括 $w_1, b_1, w_2, b_2$）</li>
+<li>橙色方块：梯度张量（<code>Gradient</code>，包括 $g_{w1}, g_{b1}, g_{w2}, g_{b2}$）</li>
+<li>黑色实线箭头：自动微分计算图边（<code>Autograd Edge</code>）</li>
+<li>黑色虚线双向箭头：梯度拷贝（<code>Copy</code>）</li>
+<li>红色实线端点连线：跨进程集合通信（<code>Communication</code>）</li>
+</ul>
+</li>
+<li><strong>自底向上执行轨迹</strong>：
+<ol>
+<li>反向传播从底部的 <code>loss</code> 出发，经 <code>mse_loss</code> 流入输出层矩阵乘加节点 <code>addmm2</code>，计算出该层参数 $w_2, b_2$ 的本地梯度 $g_{w2}, g_{b2}$。</li>
+<li>绑定在参数上的 Autograd 钩子将 $g_{w2}, g_{b2}$ 拷贝（或直接视图映射）至 <code>DDP</code> 管理的 <strong><code>bucket1</code></strong>；一旦 <code>bucket1</code> 内梯度全部就绪，立即在 <code>DDP1</code> 与 <code>DDP2</code> 之间启动 <strong><code>allreduce1</code></strong>。</li>
+<li><strong>在 <code>allreduce1</code> 后台通信进行的同时</strong>，Autograd 引擎继续向上执行前一层 <code>addmm1</code> 的反向传播，计算 $w_1, b_1$ 的梯度 $g_{w1}, g_{b1}$ 并填入 <strong><code>bucket2</code></strong>，就绪后启动 <strong><code>allreduce2</code></strong>。</li>
+<li>当每个桶的 <code>allreduce</code> 异步通信完成后，平均后的全局梯度再写回本地模型对应的梯度张量中，供优化器更新使用。</li>
+</ol>
+</li>
+<li><strong>参考文献脚注</strong>：<code>Shen Li et al. PyTorch Distributed: Experiences on Accelerating Data Parallel Training. VLDB 2020.</code></li>
+</ul>
+<hr>
+<h3 id="slide-58-pytorch-ddp-底层-c-reducer-实现源码">Slide 58 · PyTorch DDP 底层 C++ Reducer 实现源码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-58.jpg" alt="Slide 58：PyTorch DDP C++ Reducer 类中 autograd_hook、mark_variable_ready、mark_bucket_ready 与 all_reduce_bucket 核心源码" loading="lazy" /><figcaption>Slide 58：PyTorch DDP C++ Reducer 类中 autograd_hook、mark_variable_ready、mark_bucket_ready 与 all_reduce_bucket 核心源码</figcaption></figure>
+<p><strong>DDP 实现</strong>（DDP Implementation）展示了 PyTorch <code>Reducer</code> 类中负责梯度就绪追踪与按序触发桶规约的四个核心 C++ 成员函数：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// The function `autograd_hook` is called after the gradient for a</span>
+<span class="hljs-comment">// model parameter has been accumulated into its gradient tensor.</span>
+<span class="hljs-comment">// This function is only to be called from the autograd thread.</span>
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">Reducer::autograd_hook</span><span class="hljs-params">(<span class="hljs-type">size_t</span> index)</span> </span>{
+    <span class="hljs-built_in">mark_variable_ready</span>(index);
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">Reducer::mark_variable_ready</span><span class="hljs-params">(<span class="hljs-type">size_t</span> variable_index)</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-keyword">auto</span>&amp; bucket_index = variable_locators_[variable_index];
+    <span class="hljs-keyword">auto</span>&amp; bucket = buckets_[bucket_index.bucket_index];
+
+    <span class="hljs-keyword">if</span> (--bucket.pending == <span class="hljs-number">0</span>) {
+        <span class="hljs-built_in">mark_bucket_ready</span>(bucket_index.bucket_index);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">Reducer::mark_bucket_ready</span><span class="hljs-params">(<span class="hljs-type">size_t</span> bucket_index)</span> </span>{
+    <span class="hljs-keyword">for</span> (; next_bucket_ &lt; buckets_.<span class="hljs-built_in">size</span>() &amp;&amp; buckets_[next_bucket_].pending == <span class="hljs-number">0</span>; next_bucket_++) {
+        num_buckets_ready_++;
+        <span class="hljs-keyword">auto</span>&amp; bucket = buckets_[next_bucket_];
+        <span class="hljs-built_in">all_reduce_bucket</span>(bucket);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">Reducer::all_reduce_bucket</span><span class="hljs-params">(Bucket&amp; bucket)</span> </span>{
+    <span class="hljs-keyword">auto</span> variables_for_bucket = <span class="hljs-built_in">get_variables_for_bucket</span>(next_bucket_, bucket);
+    <span class="hljs-type">const</span> <span class="hljs-keyword">auto</span>&amp; tensor = bucket.gradients;
+    <span class="hljs-function">GradBucket <span class="hljs-title">grad_bucket</span><span class="hljs-params">(next_bucket_, buckets_.size(), tensor, bucket.offsets,
+        bucket.lengths, bucket.sizes_vec, variables_for_bucket)</span></span>;
+    bucket.future_work = <span class="hljs-built_in">run_comm_hook</span>(grad_bucket);
+}
+</code></pre>
+<p><strong>底层设计细节解析</strong>：</p>
+<ul>
+<li><strong>钩子触发</strong>：每当某个参数的梯度累加完成，Autograd 线程调用 <code>autograd_hook(index)</code>，进而调用 <code>mark_variable_ready</code>。</li>
+<li><strong>倒计数检测</strong>：通过 <code>variable_locators_</code> 查表定位参数所属的桶，将该桶未就绪参数计数 <code>bucket.pending</code> 减 1；减至 <code>0</code> 时调用 <code>mark_bucket_ready</code>。</li>
+<li><strong>严格保序发射防死锁</strong>：注意 <code>mark_bucket_ready</code> 并不会盲目对当前 <code>bucket_index</code> 直接发起通信，而是从指针 <code>next_bucket_</code> 开始顺序扫描——只有当 <code>buckets_[next_bucket_].pending == 0</code> 时才推进并调用 <code>all_reduce_bucket</code>。这确保集群中<strong>所有进程以完全相同的桶序号顺序发起 AllReduce</strong>，避免因不同进程计算微差导致乱序触发集合通信而死锁。</li>
+<li><strong>异步句柄</strong>：<code>all_reduce_bucket</code> 构造 <code>GradBucket</code> 视图并调用 <code>run_comm_hook(grad_bucket)</code>，返回非阻塞的 <code>bucket.future_work</code> 句柄供反向传播结束时统一等待。</li>
+</ul>
+<hr>
+<h3 id="slide-59-配置分布式训练进程world-size-与-rank-体系">Slide 59 · 配置分布式训练进程：World Size 与 Rank 体系</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-59.jpg" alt="Slide 59：双节点 4 GPU 场景下的 World size、Global rank 与 Local rank 映射关系图" loading="lazy" /><figcaption>Slide 59：双节点 4 GPU 场景下的 World size、Global rank 与 Local rank 映射关系图</figcaption></figure>
+<p><strong>配置分布式进程</strong>（Setting up the Distributed Process）的三个核心标识符概念：</p>
+<ul>
+<li><strong>World size</strong>（全局进程总数）：参与本次分布式训练的总进程数 $W$（total number of processes $W$）。</li>
+<li><strong>Global rank</strong>（全局编号）：进程在整个分布式任务中的唯一全局 ID（global process id），取值范围 $0 \dots W - 1$。</li>
+<li><strong>Local rank</strong>（本地编号）：进程在当前单台物理节点内部的本地 ID（local process id），常用于绑定本机对应的 GPU 设备号。</li>
+<li><strong>右侧双节点 4 卡示意图</strong>（$W = 4$，每个节点运行 <code>train.py</code> 并配 2 张 GPU）：
+<ul>
+<li><strong><code>node 0</code></strong>：两张 GPU 分别对应 <code>global rank 0 / local rank 0</code> 与 <code>global rank 1 / local rank 1</code>。</li>
+<li><strong><code>node 1</code></strong>：两张 GPU 分别对应 <code>global rank 2 / local rank 0</code> 与 <code>global rank 3 / local rank 1</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-60-启动分布式进程launchpy-与环境变量约定">Slide 60 · 启动分布式进程：<code>launch.py</code> 与环境变量约定</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-60.jpg" alt="Slide 60：torch.distributed.launch 环境变量传递规范与训练脚本命令行参数解析代码" loading="lazy" /><figcaption>Slide 60：torch.distributed.launch 环境变量传递规范与训练脚本命令行参数解析代码</figcaption></figure>
+<p><strong>启动分布式进程</strong>（Launch Distributed Processes）：</p>
+<ul>
+<li>启动器 <code>launch.py</code>（位于 <code>torch/distributed/launch.py</code>）会通过<strong>环境变量</strong>向每个训练进程实例传递世界大小（world size）、全局编号（global rank）、主节点地址（master address）与主节点端口（master port），并通过<strong>命令行参数</strong>传入本地编号（local rank）。</li>
+<li><strong>环境变量</strong>（Env Vars）：<code>&quot;MASTER_ADDR&quot;</code>、<code>&quot;MASTER_PORT&quot;</code>、<code>&quot;RANK&quot;</code>、<code>&quot;WORLD_SIZE&quot;</code>。</li>
+<li><strong>入口参数解析代码</strong>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(<span class="hljs-string">&quot;--local_rank&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, default=<span class="hljs-number">0</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--local_world_size&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, default=<span class="hljs-number">1</span>)
+    args = parser.parse_args()
+    local_proc(args.local_world_size, args.local_rank)
+</code></pre>
+<hr>
+<h3 id="slide-61-启动本地进程与初始化进程组">Slide 61 · 启动本地进程与初始化进程组</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-61.jpg" alt="Slide 61：使用 dist.init_process_group 和 dist.destroy_process_group 管理分布式生命周期的 Python 代码" loading="lazy" /><figcaption>Slide 61：使用 dist.init_process_group 和 dist.destroy_process_group 管理分布式生命周期的 Python 代码</figcaption></figure>
+<p><strong>启动本地进程</strong>（Launching Local Process）展示了进程组初始化、执行本地训练与销毁清理的标准三段式封装：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">local_proc</span>(<span class="hljs-params">local_world_size, local_rank</span>):
+    dist.init_process_group(backend=<span class="hljs-string">&quot;nccl&quot;</span>)   <span class="hljs-comment"># start process group（启动进程组）</span>
+
+    local_train(local_world_size, local_rank)
+
+    dist.destroy_process_group()              <span class="hljs-comment"># tear down process group（销毁进程组）</span>
+</code></pre>
+<ul>
+<li>图中右侧红色注释分别标出：<code>dist.init_process_group(backend=&quot;nccl&quot;)</code> 用于<strong>启动进程组</strong>（<code>start process group</code>，指定 NCCL 作为 GPU 集合通信后端），<code>dist.destroy_process_group()</code> 用于训练结束后的<strong>销毁进程组</strong>（<code>tear down process group</code>）。</li>
+</ul>
+<hr>
+<h3 id="slide-62-pytorch-ddp-基础训练循环代码示例">Slide 62 · PyTorch DDP 基础训练循环代码示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-62.jpg" alt="Slide 62：PyTorch DDP 模型封装、前向传播、反向梯度同步与优化器更新的完整 demo_basic 示例" loading="lazy" /><figcaption>Slide 62：PyTorch DDP 模型封装、前向传播、反向梯度同步与优化器更新的完整 demo_basic 示例</figcaption></figure>
+<p>本页给出完整的 PyTorch DDP 单步训练演示函数 <code>demo_basic</code>（其中紫色高亮部分标出与单卡训练相比引入 DDP 封装的核心变更行）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">demo_basic</span>(<span class="hljs-params">local_world_size, local_rank</span>):
+    n = torch.cuda.device_count() // local_world_size
+    device_ids = <span class="hljs-built_in">list</span>(<span class="hljs-built_in">range</span>(local_rank * n, (local_rank + <span class="hljs-number">1</span>) * n))
+    model = MyModel().cuda(device_ids[<span class="hljs-number">0</span>])
+    ddp_model = DDP(model, device_ids)
+    loss_fn = nn.MSELoss()
+    optimizer = optim.SGD(ddp_model.parameters(), lr=<span class="hljs-number">0.001</span>)
+    optimizer.zero_grad()
+    outputs = ddp_model(torch.randn(<span class="hljs-number">20</span>, <span class="hljs-number">10</span>))
+    labels = torch.randn(<span class="hljs-number">20</span>, <span class="hljs-number">5</span>).to(device_ids[<span class="hljs-number">0</span>])
+    loss_fn(outputs, labels).backward()
+    optimizer.step()
+</code></pre>
+<p><strong>逐行逻辑解析</strong>：</p>
+<ul>
+<li>根据当前节点的 GPU 总数与 <code>local_world_size</code>，为当前 <code>local_rank</code> 划分专属的 CUDA 设备列表 <code>device_ids</code>。</li>
+<li>将 <code>MyModel()</code> 迁移至主设备 <code>device_ids[0]</code> 后，通过 <strong><code>ddp_model = DDP(model, device_ids)</code></strong> 完成分布式包装（构造时自动广播初始权重以确保副本一致，并完成梯度分桶与 Autograd 钩子注册）。</li>
+<li>优化器绑定 <code>ddp_model.parameters()</code>；前向调用 <strong><code>ddp_model(...)</code></strong>，随后调用 <code>loss_fn(outputs, labels).backward()</code> 时，底层 Reducer 自动在反向计算期间异步触发各梯度桶的 AllReduce；最终 <code>optimizer.step()</code> 利用同步完毕的全局平均梯度完成本地参数更新。</li>
+</ul>
+<hr>
+<h2 id="五课程总结与延伸阅读slides-6365">五、课程总结与延伸阅读（Slides 63–65）</h2>
+<h3 id="slide-63-课程总结一数据并行参数服务器与-nccl">Slide 63 · 课程总结（一）：数据并行、参数服务器与 NCCL</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-63.jpg" alt="Slide 63：课程总结第一页，回顾数据切分、参数服务器与 NCCL 环形通信优化" loading="lazy" /><figcaption>Slide 63：课程总结第一页，回顾数据切分、参数服务器与 NCCL 环形通信优化</figcaption></figure>
+<p><strong>总结</strong>（Summary，第 1 页）：</p>
+<ul>
+<li><strong>总体思想</strong>：切分训练数据，将前向与反向传播分布到多个设备并行执行（Overall idea: partition the data, distribute the forward/backward）。</li>
+<li><strong>参数服务器</strong>（Parameter Server）：
+<ul>
+<li>由服务器负责更新并分发参数，各工作节点负责计算本地梯度（server to update and distribute parameters, worker to get local grad）。</li>
+</ul>
+</li>
+<li><strong>NCCL 多 GPU 通信</strong>（NCCL Multi-GPU communication）：
+<ul>
+<li>利用环形拓扑（ring）与消息切块批处理（batching）降低广播操作延迟（using ring and batching to reduce the latency for Broadcast）。</li>
+<li>环形规约（Ring-reduce）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-64-课程总结二allreduce-与-ddp-通信隐藏">Slide 64 · 课程总结（二）：AllReduce 与 DDP 通信隐藏</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-64.jpg" alt="Slide 64：课程总结第二页，回顾 Ring AllReduce 与 DDP 梯度分桶通信重叠" loading="lazy" /><figcaption>Slide 64：课程总结第二页，回顾 Ring AllReduce 与 DDP 梯度分桶通信重叠</figcaption></figure>
+<p><strong>总结</strong>（Summary，第 2 页）：</p>
+<ul>
+<li><strong>基于 AllReduce 的数据并行训练</strong>（Data Parallel Training via All Reduce）：
+<ul>
+<li>高效的 <strong>Ring AllReduce</strong> 算法，分解为 <code>ScatterReduce + AllGather</code> 两个阶段（Efficient Ring AllReduce (ScatterReduce+AllGather)）。</li>
+</ul>
+</li>
+<li><strong>分布式数据并行训练</strong>（Distributed Data Parallel Training）：
+<ul>
+<li>梯度分桶机制（gradient bucketing）。</li>
+<li>将反向传播计算与 AllReduce 通信重叠以隐藏通信延迟（overlay backward and AllReduce communication）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-65-下一讲延伸阅读文献">Slide 65 · 下一讲延伸阅读文献</h3>
+<figure class="book-figure"><img src="../assets/slides/lec12-data-parallel/slide-65.jpg" alt="Slide 65：下一讲关于流水线并行与张量模型并行的三篇经典阅读论文清单" loading="lazy" /><figcaption>Slide 65：下一讲关于流水线并行与张量模型并行的三篇经典阅读论文清单</figcaption></figure>
+<p><strong>下一讲阅读材料</strong>（Reading for next lecture），衔接模型并行与大规模集群训练主题：</p>
+<ul>
+<li><strong>GPipe</strong>：Huang et al., <em>GPipe: Efficient Training of Giant Neural Networks using Pipeline Parallelism</em>, 2018.</li>
+<li><strong>Megatron-LM（模型并行）</strong>：Shoeybi et al., <em>Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism</em>, 2019.</li>
+<li><strong>Megatron-LM（大规模 GPU 集群高效训练）</strong>：Narayanan et al., <em>Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM</em>, SC 2021.</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec11-pallas-splash-attention/"><span class="pager-dir">← 上一节 (L11)</span><span class="pager-title">L11 · Pallas 与 SplashAttn</span></a>
+        <a class="pager-card next" href="../lec13-model-parallel/"><span class="pager-dir">下一节 (L13) →</span><span class="pager-title">L13 · 模型与流水线并行</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一大规模模型训练概览与经典参数服务器slides-0107">一、大规模模型训练概览与经典参数服务器（Slides 01–07）</a></li><li class="toc-h3"><a href="#slide-01-分布式数据并行训练课程封面">Slide 01 · 分布式数据并行训练（课程封面）</a></li><li class="toc-h3"><a href="#slide-02-课程大纲">Slide 02 · 课程大纲</a></li><li class="toc-h3"><a href="#slide-03-大语言模型的参数规模演进">Slide 03 · 大语言模型的参数规模演进</a></li><li class="toc-h3"><a href="#slide-04-训练数据规模演进">Slide 04 · 训练数据规模演进</a></li><li class="toc-h3"><a href="#slide-05-大规模分布式训练实例">Slide 05 · 大规模分布式训练实例</a></li><li class="toc-h3"><a href="#slide-06-可扩展训练的并行策略分类">Slide 06 · 可扩展训练的并行策略分类</a></li><li class="toc-h3"><a href="#slide-07-经典分布式训练参数服务器架构">Slide 07 · 经典分布式训练：参数服务器架构</a></li><li class="toc-h2"><a href="#二多-gpu-通信与-nccl-集合原语slides-0833">二、多 GPU 通信与 NCCL 集合原语（Slides 08–33）</a></li><li class="toc-h3"><a href="#slide-08-大纲导航多-gpu-通信">Slide 08 · 大纲导航：多 GPU 通信</a></li><li class="toc-h3"><a href="#slide-09-多-gpu-通信与-nccl-概述">Slide 09 · 多 GPU 通信与 NCCL 概述</a></li><li class="toc-h3"><a href="#slide-10-基于-pcie-的典型-gpu-服务器拓扑">Slide 10 · 基于 PCIe 的典型 GPU 服务器拓扑</a></li><li class="toc-h3"><a href="#slide-11-配备-nvswitch-的-gpu-服务器拓扑">Slide 11 · 配备 NVSwitch 的 GPU 服务器拓扑</a></li><li class="toc-h3"><a href="#slide-12-nccl-核心集合通信原语列表">Slide 12 · NCCL 核心集合通信原语列表</a></li><li class="toc-h3"><a href="#slide-13-broadcast广播原语">Slide 13 · Broadcast（广播）原语</a></li><li class="toc-h3"><a href="#slide-14-reduce规约原语">Slide 14 · Reduce（规约）原语</a></li><li class="toc-h3"><a href="#slide-15-allreduce全规约原语">Slide 15 · AllReduce（全规约）原语</a></li><li class="toc-h3"><a href="#slide-16-reducescatter规约散射原语">Slide 16 · ReduceScatter（规约散射）原语</a></li><li class="toc-h3"><a href="#slide-17-allgather全收集原语与-allreduce-分解恒等式">Slide 17 · AllGather（全收集）原语与 AllReduce 分解恒等式</a></li><li class="toc-h3"><a href="#slide-18-cuda-中-nccl-支持的数据指针类型">Slide 18 · CUDA 中 NCCL 支持的数据指针类型</a></li><li class="toc-h3"><a href="#slide-19-nccl-点对点通信接口">Slide 19 · NCCL 点对点通信接口</a></li><li class="toc-h3"><a href="#slide-20-broadcast-与-reduce-的底层环形拓扑实现">Slide 20 · Broadcast 与 Reduce 的底层环形拓扑实现</a></li><li class="toc-h3"><a href="#slide-21-单向环广播朴素版初始状态">Slide 21 · 单向环广播（朴素版）：初始状态</a></li><li class="toc-h3"><a href="#slide-22-单向环广播朴素版第-1-步">Slide 22 · 单向环广播（朴素版）：第 1 步</a></li><li class="toc-h3"><a href="#slide-23-单向环广播朴素版第-2-步">Slide 23 · 单向环广播（朴素版）：第 2 步</a></li><li class="toc-h3"><a href="#slide-24-单向环广播朴素版第-3-步与总耗时分析">Slide 24 · 单向环广播（朴素版）：第 3 步与总耗时分析</a></li><li class="toc-h3"><a href="#slide-25-单向环广播切块流水线版初始状态">Slide 25 · 单向环广播（切块流水线版）：初始状态</a></li><li class="toc-h3"><a href="#slide-26-单向环广播切块流水线版第-1-步">Slide 26 · 单向环广播（切块流水线版）：第 1 步</a></li><li class="toc-h3"><a href="#slide-27-单向环广播切块流水线版第-2-步">Slide 27 · 单向环广播（切块流水线版）：第 2 步</a></li><li class="toc-h3"><a href="#slide-28-单向环广播切块流水线版第-3-步">Slide 28 · 单向环广播（切块流水线版）：第 3 步</a></li><li class="toc-h3"><a href="#slide-29-单向环广播切块流水线版第-4-步">Slide 29 · 单向环广播（切块流水线版）：第 4 步</a></li><li class="toc-h3"><a href="#slide-30-单向环广播切块流水线版完成状态与渐近最优复杂度">Slide 30 · 单向环广播（切块流水线版）：完成状态与渐近最优复杂度</a></li><li class="toc-h3"><a href="#slide-31-nccl-多设备通信完整代码示例">Slide 31 · NCCL 多设备通信完整代码示例</a></li><li class="toc-h3"><a href="#slide-32-用-nccl-原语映射经典参数服务器架构">Slide 32 · 用 NCCL 原语映射经典参数服务器架构</a></li><li class="toc-h3"><a href="#slide-33-使用-nccl-实现参数服务器的通信与同步剖析">Slide 33 · 使用 NCCL 实现参数服务器的通信与同步剖析</a></li><li class="toc-h2"><a href="#三基于-allreduce-的数据并行训练与-ring-allreduce-算法slides-3449">三、基于 AllReduce 的数据并行训练与 Ring AllReduce 算法（Slides 34–49）</a></li><li class="toc-h3"><a href="#slide-34-大纲导航基于-allreduce-的数据并行训练">Slide 34 · 大纲导航：基于 AllReduce 的数据并行训练</a></li><li class="toc-h3"><a href="#slide-35-基于-allreduce-的数据并行训练流程">Slide 35 · 基于 AllReduce 的数据并行训练流程</a></li><li class="toc-h3"><a href="#slide-36-如何同步梯度朴素-all-reduce-方案">Slide 36 · 如何同步梯度：朴素 All-Reduce 方案</a></li><li class="toc-h3"><a href="#slide-37-ring-allreduce-演示初始状态">Slide 37 · Ring AllReduce 演示：初始状态</a></li><li class="toc-h3"><a href="#slide-38-ring-allreducescatter-reduce-第-1-轮发送阶段">Slide 38 · Ring AllReduce（Scatter-Reduce 第 1 轮）：发送阶段</a></li><li class="toc-h3"><a href="#slide-39-ring-allreducescatter-reduce-第-1-轮本地累加后状态">Slide 39 · Ring AllReduce（Scatter-Reduce 第 1 轮）：本地累加后状态</a></li><li class="toc-h3"><a href="#slide-40-ring-allreducescatter-reduce-第-2-轮发送阶段">Slide 40 · Ring AllReduce（Scatter-Reduce 第 2 轮）：发送阶段</a></li><li class="toc-h3"><a href="#slide-41-ring-allreducescatter-reduce-第-2-轮本地累加后状态">Slide 41 · Ring AllReduce（Scatter-Reduce 第 2 轮）：本地累加后状态</a></li><li class="toc-h3"><a href="#slide-42-ring-allreducescatter-reduce-第-3-轮发送阶段">Slide 42 · Ring AllReduce（Scatter-Reduce 第 3 轮）：发送阶段</a></li><li class="toc-h3"><a href="#slide-43-ring-allreducescatter-reduce-第-3-轮完成全部四项规约">Slide 43 · Ring AllReduce（Scatter-Reduce 第 3 轮）：完成全部四项规约</a></li><li class="toc-h3"><a href="#slide-44-ring-allreducescatter-reduce-结束状态确认">Slide 44 · Ring AllReduce：Scatter-Reduce 结束状态确认</a></li><li class="toc-h3"><a href="#slide-45-ring-allreduce聚焦已完成的散射规约分块">Slide 45 · Ring AllReduce：聚焦已完成的散射规约分块</a></li><li class="toc-h3"><a href="#slide-46-ring-allreduceallgather-阶段完成全局同步">Slide 46 · Ring AllReduce：AllGather 阶段完成全局同步</a></li><li class="toc-h3"><a href="#slide-47-ring-allreduce-代码实现scatter-reduce-阶段">Slide 47 · Ring AllReduce 代码实现：Scatter-Reduce 阶段</a></li><li class="toc-h3"><a href="#slide-48-ring-allreduce-代码实现all-gather-阶段">Slide 48 · Ring AllReduce 代码实现：All-Gather 阶段</a></li><li class="toc-h3"><a href="#slide-49-参数服务器与-allreduce-数据并行对比">Slide 49 · 参数服务器与 AllReduce 数据并行对比</a></li><li class="toc-h2"><a href="#四分布式数据并行ddp通信隐藏梯度分桶与工程实践slides-5062">四、分布式数据并行（DDP）：通信隐藏、梯度分桶与工程实践（Slides 50–62）</a></li><li class="toc-h3"><a href="#slide-50-大纲导航分布式数据并行与通信隐藏">Slide 50 · 大纲导航：分布式数据并行与通信隐藏</a></li><li class="toc-h3"><a href="#slide-51-多机多卡分布式数据并行ddp架构">Slide 51 · 多机多卡分布式数据并行（DDP）架构</a></li><li class="toc-h3"><a href="#slide-52-在-ddp-中用计算隐藏通信开销">Slide 52 · 在 DDP 中用计算隐藏通信开销</a></li><li class="toc-h3"><a href="#slide-53-通过梯度分桶gradient-bucketing隐藏通信">Slide 53 · 通过梯度分桶（Gradient Bucketing）隐藏通信</a></li><li class="toc-h3"><a href="#slide-54-梯度分桶的容量配置与映射时机">Slide 54 · 梯度分桶的容量配置与映射时机</a></li><li class="toc-h3"><a href="#slide-55-梯度分桶的参数逆序分配策略">Slide 55 · 梯度分桶的参数逆序分配策略</a></li><li class="toc-h3"><a href="#slide-56-reducer-触发异步-allreduce-实现计算通信重叠">Slide 56 · Reducer 触发异步 AllReduce 实现计算通信重叠</a></li><li class="toc-h3"><a href="#slide-57-pytorch-ddp-梯度规约的完整自动微分与内存交互图">Slide 57 · PyTorch DDP 梯度规约的完整自动微分与内存交互图</a></li><li class="toc-h3"><a href="#slide-58-pytorch-ddp-底层-c-reducer-实现源码">Slide 58 · PyTorch DDP 底层 C++ Reducer 实现源码</a></li><li class="toc-h3"><a href="#slide-59-配置分布式训练进程world-size-与-rank-体系">Slide 59 · 配置分布式训练进程：World Size 与 Rank 体系</a></li><li class="toc-h3"><a href="#slide-60-启动分布式进程launchpy-与环境变量约定">Slide 60 · 启动分布式进程：launch.py 与环境变量约定</a></li><li class="toc-h3"><a href="#slide-61-启动本地进程与初始化进程组">Slide 61 · 启动本地进程与初始化进程组</a></li><li class="toc-h3"><a href="#slide-62-pytorch-ddp-基础训练循环代码示例">Slide 62 · PyTorch DDP 基础训练循环代码示例</a></li><li class="toc-h2"><a href="#五课程总结与延伸阅读slides-6365">五、课程总结与延伸阅读（Slides 63–65）</a></li><li class="toc-h3"><a href="#slide-63-课程总结一数据并行参数服务器与-nccl">Slide 63 · 课程总结（一）：数据并行、参数服务器与 NCCL</a></li><li class="toc-h3"><a href="#slide-64-课程总结二allreduce-与-ddp-通信隐藏">Slide 64 · 课程总结（二）：AllReduce 与 DDP 通信隐藏</a></li><li class="toc-h3"><a href="#slide-65-下一讲延伸阅读文献">Slide 65 · 下一讲延伸阅读文献</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

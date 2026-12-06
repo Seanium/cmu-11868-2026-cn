@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 03：GPU 性能加速（GPU Acceleration） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="Shared Memory 分块、归约、Warp 同步、合并访存与计算访存比优化" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec03-gpu-acceleration/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/" class="active"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L03 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 03：GPU 性能加速（GPU Acceleration）</h1>
+        <p class="chapter-subtitle">Shared Memory 分块、归约、Warp 同步、合并访存与计算访存比优化</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec03-gpu-acceleration/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程概览与参考资料">一、课程概览与参考资料</h2>
+<h3 id="slide-01-gpu-性能加速课程封面">Slide 01 · GPU 性能加速（课程封面）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-01.jpg" alt="Slide 01：GPU 性能加速课程封面" loading="lazy" /><figcaption>Slide 01：GPU 性能加速课程封面</figcaption></figure>
+<ul>
+<li><strong>课程主题</strong>：GPU Acceleration（GPU 性能加速）</li>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>开课院系</strong>：卡内基梅隆大学计算机科学学院语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+<li><strong>课程系列</strong>：LLM Systems（大语言模型系统）</li>
+</ul>
+<hr>
+<h3 id="slide-02-推荐教材与官方文档">Slide 02 · 推荐教材与官方文档</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-02.jpg" alt="Slide 02：推荐教材与 CUDA 编程指南" loading="lazy" /><figcaption>Slide 02：推荐教材与 CUDA 编程指南</figcaption></figure>
+<p>本讲核心参考教材与 NVIDIA 官方技术文档如下：</p>
+<ul>
+<li><strong>《Programming Massively Parallel Processors》（第 4 版）</strong>（作者：Wen-mei W. Hwu、David B. Kirk、Izzat El Hajj，Morgan Kaufmann 出版；页面左侧展示该书封面）
+<ul>
+<li>CMU 校内 O'Reilly 在线访问链接：https://learning.oreilly.com/library/view/programming-massively-parallel/9780323984638/?sso_link=yes&amp;sso_link_from=cmu-edu</li>
+</ul>
+</li>
+<li><strong>CUDA Programming Guide（NVIDIA 官方 CUDA 编程指南）</strong>
+<ul>
+<li>官方文档链接：https://docs.nvidia.com/cuda/cuda-programming-guide</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-03-本讲提纲gpu-加速技术">Slide 03 · 本讲提纲：GPU 加速技术</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-03.jpg" alt="Slide 03：GPU 加速技术提纲" loading="lazy" /><figcaption>Slide 03：GPU 加速技术提纲</figcaption></figure>
+<p><strong>提纲：GPU 加速技术</strong>（Outline: GPU Acceleration techniques）</p>
+<ul>
+<li><strong>分块计算</strong>（Tiling，对应教材第 5 章）</li>
+<li><strong>内存并行性</strong>（Memory parallelism，对应教材第 5 章与第 6 章）</li>
+<li><strong>稀疏矩阵乘法</strong>（Sparse Matrix Multiplication）</li>
+<li><strong>cuBLAS</strong> 高性能线性代数库</li>
+</ul>
+<hr>
+<h2 id="二访存瓶颈cuda-内存层次与矩阵乘法分块tiling">二、访存瓶颈、CUDA 内存层次与矩阵乘法分块（Tiling）</h2>
+<h3 id="slide-04-内存访问效率至关重要">Slide 04 · 内存访问效率至关重要</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-04.jpg" alt="Slide 04：内存访问效率与计算访存比" loading="lazy" /><figcaption>Slide 04：内存访问效率与计算访存比</figcaption></figure>
+<p>以 <strong>NVIDIA A100 80G PCIe</strong> 为例，其核心算力与显存带宽规格如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">A100 80G PCIe 硬件指标</th>
+<th style="text-align:left">参数规格</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32 峰值算力</strong></td>
+<td style="text-align:left">19.5 TFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Tensor Float 32（TF32）峰值算力</strong></td>
+<td style="text-align:left">156 TFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPU 显存带宽</strong>（GPU Memory Bandwidth）</td>
+<td style="text-align:left">1,935 GB/s</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>每秒实际能执行多少次 FP32 运算？</strong>
+<ul>
+<li>实际吞吐不仅取决于计算单元峰值，还可能受限于显存的加载与存储（memory load/store）速率。</li>
+</ul>
+</li>
+<li><strong>计算访存比</strong>（Compute-to-global-memory-access-ratio，亦称算术强度 / Operational Intensity）
+<ul>
+<li>定义为：每从 GPU 全局内存（Global Memory）访问 1 字节（Byte）数据所执行的浮点运算次数（FLOPs），单位为 $\text{FLOP/B}$。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-05-矩阵乘法中的线程映射与访存">Slide 05 · 矩阵乘法中的线程映射与访存</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-05.jpg" alt="Slide 05：矩阵乘法网格划分与线程映射" loading="lazy" /><figcaption>Slide 05：矩阵乘法网格划分与线程映射</figcaption></figure>
+<ul>
+<li><strong>网格结构</strong>（Grid）
+<ul>
+<li>包含 4 个线程块，呈 $2 \times 2$ 排布；</li>
+<li>每个线程块包含 4 个线程，呈 $2 \times 2$ 排布。</li>
+</ul>
+</li>
+<li><strong>计算职责假设</strong>：每个线程负责计算结果矩阵 $P$ 中的一个输出元素。</li>
+</ul>
+<p>对应的 CUDA 启动配置如下：</p>
+<pre><code class="hljs">dim3 dimBlock(2, 2);
+dim3 dimGrid(2, 2);
+</code></pre>
+<p><strong>右侧示意图解析</strong>：设定 <code>BLOCK_WIDTH = 2</code>，将 $4 \times 4$ 的输出矩阵 $P$（元素从 $P_{0,0}$ 到 $P_{3,3}$）划分为 4 个 $2 \times 2$ 子块，分别对应 <code>Block(0,0)</code>、<code>Block(0,1)</code>、<code>Block(1,0)</code> 和 <code>Block(1,1)</code>。在左上角的 <code>Block(0,0)</code> 中，4 个线程分别映射到 4 个输出元素：</p>
+<ul>
+<li><code>Thread(0,0)</code> $\to P_{0,0}$</li>
+<li><code>Thread(0,1)</code> $\to P_{0,1}$</li>
+<li><code>Thread(1,0)</code> $\to P_{1,0}$</li>
+<li><code>Thread(1,1)</code> $\to P_{1,1}$</li>
+</ul>
+<hr>
+<h3 id="slide-06-示例朴素矩阵乘法核函数与算术强度分析">Slide 06 · 示例：朴素矩阵乘法核函数与算术强度分析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-06.jpg" alt="Slide 06：朴素矩阵乘法核函数与算术强度计算" loading="lazy" /><figcaption>Slide 06：朴素矩阵乘法核函数与算术强度计算</figcaption></figure>
+<pre><code class="hljs">__global__ void MatMulKernel(float *a, float *b, float *c, int N) {
+    // 计算每个线程对应的全局行索引与列索引 -&gt; 输出位置: (i, j)
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (row &gt;= N || col &gt;= N) return;
+    float Pvalue = 0.0;
+    for (int k = 0; k &lt; N; k++) {
+        Pvalue += a[row * N + k] * b[k * N + col];
+    }
+    c[row * N + col] = Pvalue;
+}
+</code></pre>
+<p><strong>右侧性能标注解析</strong>（针对内层循环中的 <code>Pvalue += a[row * N + k] * b[k * N + col];</code>）：</p>
+<ul>
+<li><strong>计算量</strong>：每次迭代执行 1 次 FP32 乘法与 1 次 FP32 加法，共 $2\text{ FLOPs}$。</li>
+<li><strong>全局内存访存量</strong>：每次迭代需从全局内存读取 2 个 FP32 元素（<code>a[row * N + k]</code> 与 <code>b[k * N + col]</code>），每个 FP32 占 $4\text{ B}$，共访问 $2 \times 4 = 8\text{ B}$。</li>
+<li><strong>计算访存比</strong>（Compute-to-global-memory-access ratio）：</li>
+</ul>
+<p>\[\frac{2\text{ FLOPs}}{2 \times 4\text{ B}} = 0.25\text{ FLOP/B}\]</p>
+<hr>
+<h3 id="slide-07-a100-上的实际峰值算力受限分析">Slide 07 · A100 上的实际峰值算力受限分析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-07.jpg" alt="Slide 07：A100 访存受限算力上限测算" loading="lazy" /><figcaption>Slide 07：A100 访存受限算力上限测算</figcaption></figure>
+<p>对照 <strong>A100 80G PCIe</strong> 的硬件指标（FP32 峰值 $19.5\text{ TFLOPS}$、Tensor Float 32 峰值 $156\text{ TFLOPS}$、显存带宽 $1,935\text{ GB/s}$）：</p>
+<ul>
+<li><strong>在访存带宽约束下，朴素矩阵乘法最多能达到多少计算吞吐？</strong>
+<ul>
+<li>可实现算力上限：$1,935\text{ GB/s} \times 0.25\text{ FLOP/B} = 483.75\text{ GFLOPS}$</li>
+<li>仅占 FP32 峰值算力的：$\frac{483.75\text{ GFLOPS}}{19,500\text{ GFLOPS}} \approx 2.48\%$</li>
+<li>仅占 Tensor FP32（TF32）峰值算力的：$\frac{483.75\text{ GFLOPS}}{156,000\text{ GFLOPS}} \approx 0.3\%$</li>
+</ul>
+</li>
+<li><strong>访存受限程序</strong>（Memory-bound program）
+<ul>
+<li>程序的整体计算吞吐并非受限于算术逻辑单元，而是受限于数据从全局显存传输到计算核心的速率。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-08-gpu-存储层次与访问延迟对比">Slide 08 · GPU 存储层次与访问延迟对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-08.jpg" alt="Slide 08：GPU 多级存储架构与访问延迟" loading="lazy" /><figcaption>Slide 08：GPU 多级存储架构与访问延迟</figcaption></figure>
+<p><strong>架构图详解</strong>：GPU 芯片由多个流多处理器（SM，Streaming Multiprocessor）组成，片下连接所有 SM 共享的二级缓存与全局内存。每一级存储的位置与典型访问延迟如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">存储层级</th>
+<th style="text-align:left">硬件归属位置</th>
+<th style="text-align:left">典型访问延迟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>寄存器</strong>（Registers）</td>
+<td style="text-align:left">位于每个 SM 内部，控制单元（Control）下方、计算核心（Core）阵列上方</td>
+<td style="text-align:left">$\approx 1\text{ cycle}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>常量缓存</strong>（Constant Cache）</td>
+<td style="text-align:left">位于每个 SM 内部，计算核心阵列下方</td>
+<td style="text-align:left">$\approx 5\text{ cycles}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>共享内存 / L1 缓存</strong>（Shared Memory / L1 Cache）</td>
+<td style="text-align:left">位于每个 SM 内部（片上高速 SRAM 划分共用）</td>
+<td style="text-align:left">$\approx 5\text{ cycles}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L2 缓存</strong>（L2 Cache）</td>
+<td style="text-align:left">跨所有 SM 共享的片上二级缓存</td>
+<td style="text-align:left">介于片上缓存与全局内存之间</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>全局内存</strong>（Global Memory）</td>
+<td style="text-align:left">跨所有 SM 共享的片外高带宽显存（HBM）</td>
+<td style="text-align:left">$\approx 500\text{ cycles}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>图示直观表明：片上寄存器和共享内存的访问延迟仅约 1 至 5 个时钟周期，而访问片外全局内存的延迟高达约 500 个时钟周期，二者相差两个数量级。</p>
+<hr>
+<h3 id="slide-09-数据加载与实际计算的开销对比">Slide 09 · 数据加载与实际计算的开销对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-09.jpg" alt="Slide 09：向量加法 PTX 指令延迟对比" loading="lazy" /><figcaption>Slide 09：向量加法 PTX 指令延迟对比</figcaption></figure>
+<p>考虑最简单的逐元素加法语句：</p>
+<pre><code class="hljs">C[i] = A[i] + B[i];
+</code></pre>
+<p>其对应的 GPU 底层 PTX 指令与各自延迟如下：</p>
+<pre><code class="hljs">ld.global.f32 %f1, [%rd1];    // 加载 A[i]         —— 约 500 cycles
+ld.global.f32 %f2, [%rd2];    // 加载 B[i]         —— 约 500 cycles
+
+add.f32 %f3, %f1, %f2;        // 执行 FP32 加法    —— 约 1 cycle
+
+st.global.f32 [%rd3], %f3;    // 将结果写回 C[i]
+</code></pre>
+<ul>
+<li><strong>核心结论</strong>：加载数据所耗费的时间远远超过实际计算本身！（Loading data takes more time than actual computation!）</li>
+</ul>
+<hr>
+<h3 id="slide-10-cuda-设备内存模型">Slide 10 · CUDA 设备内存模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-10.jpg" alt="Slide 10：CUDA 设备内存模型架构图" loading="lazy" /><figcaption>Slide 10：CUDA 设备内存模型架构图</figcaption></figure>
+<p><strong>左侧权限说明</strong>：</p>
+<ul>
+<li><strong>设备端代码</strong>（Device code）可以：
+<ul>
+<li>读写每个线程私有的<strong>寄存器</strong>（per-thread registers）</li>
+<li>读写每个线程私有的<strong>本地内存</strong>（per-thread local memory）</li>
+<li>读写每个线程块共享的<strong>共享内存</strong>（per-block shared memory）</li>
+<li>读写整个网格共享的<strong>全局内存</strong>（per-grid global memory）</li>
+<li>只读整个网格共享的<strong>常量内存</strong>（per-grid constant memory）</li>
+</ul>
+</li>
+<li><strong>主机端代码</strong>（Host code）可以：
+<ul>
+<li>向/从整个网格共享的<strong>全局内存</strong>（global memory）与<strong>常量内存</strong>（constant memory）传输数据。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧架构图详解</strong>：主机（Host）通过双向总线与设备端网格（Grid）底部的全局内存和常量内存相连。网格内部包含多个线程块，如 <code>Block (0, 0)</code> 与 <code>Block (0, 1)</code>；每个线程块内部拥有一块供块内所有线程共同读写的共享内存（Shared Memory），而块内每个线程，如 <code>Thread (0, 0)</code> 与 <code>Thread (1, 0)</code>，各自拥有独立的寄存器（Registers），并同时具备读写共享内存、读写全局内存以及只读常量内存的数据通路。</p>
+<hr>
+<h3 id="slide-11-cuda-设备内存的变量声明与作用域">Slide 11 · CUDA 设备内存的变量声明与作用域</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-11.jpg" alt="Slide 11：CUDA 变量声明、存储位置、作用域与生命周期对照表" loading="lazy" /><figcaption>Slide 11：CUDA 变量声明、存储位置、作用域与生命周期对照表</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">变量声明（Variable declaration）</th>
+<th style="text-align:left">存储位置（Memory）</th>
+<th style="text-align:left">作用域（Scope）</th>
+<th style="text-align:left">生命周期（Lifetime）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>int var;</code></td>
+<td style="text-align:left">寄存器（Register）</td>
+<td style="text-align:left">线程（Thread）</td>
+<td style="text-align:left">网格（Grid）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>int varArr[N];</code></td>
+<td style="text-align:left">本地内存（Local）</td>
+<td style="text-align:left">线程（Thread）</td>
+<td style="text-align:left">网格（Grid）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ __shared__ int SharedVar;</code></td>
+<td style="text-align:left">共享内存（Shared）</td>
+<td style="text-align:left">线程块（Block）</td>
+<td style="text-align:left">网格（Grid）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ int GlobalVar;</code></td>
+<td style="text-align:left">全局内存（Global）</td>
+<td style="text-align:left">网格（Grid）</td>
+<td style="text-align:left">应用程序（Application）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ __constant__ int constVar;</code></td>
+<td style="text-align:left">常量内存（Constant）</td>
+<td style="text-align:left">网格（Grid）</td>
+<td style="text-align:left">应用程序（Application）</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：表格忠实还原原幻灯片内容；在实际 CUDA 运行时语义中，线程级变量（Register / Local）的生命周期绑定至单个线程执行结束，线程块级变量（Shared）的生命周期绑定至所属线程块执行结束，均在对应 Grid 启动与退出区间内存在。</p>
+</blockquote>
+<hr>
+<h3 id="slide-12-加速机会复用已加载的矩阵-a-行数据">Slide 12 · 加速机会：复用已加载的矩阵 A 行数据</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-12.jpg" alt="Slide 12：线程块内复用矩阵 A 行数据示意图" loading="lazy" /><figcaption>Slide 12：线程块内复用矩阵 A 行数据示意图</figcaption></figure>
+<ul>
+<li><strong>核心思路</strong>：复用已加载的数据（Opportunity to speedup: Reuse loaded data）。</li>
+<li><strong>右侧要点</strong>：同一线程块内的不同线程可能会使用相同的数据（threads in the thread block may use the same data）。</li>
+<li><strong>图示详解</strong>：考虑规模为 $N \times N$（图中 $N = 8$）的矩阵乘法 $C = A \times B$，输出矩阵 $C$ 被粗黑线划分为 $2 \times 2$ 个线程块，每个线程块负责计算 $4 \times 4$ 的子矩阵。
+<ul>
+<li>图中左上角线程块的第 1 行（红色高亮的 4 个输出元素）在计算点积时，<strong>全部需要读取矩阵 $A$ 的完整第 1 行</strong>（蓝色高亮的 8 个元素）。</li>
+<li>如果每个线程各自从全局内存重复读取，同一行元素会被重复加载 4 次；若将其缓存到块内共享内存，即可实现数据复用。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-13-加速机会复用已加载的矩阵-b-列数据">Slide 13 · 加速机会：复用已加载的矩阵 B 列数据</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-13.jpg" alt="Slide 13：线程块内复用矩阵 B 列数据示意图" loading="lazy" /><figcaption>Slide 13：线程块内复用矩阵 B 列数据示意图</figcaption></figure>
+<ul>
+<li><strong>核心思路</strong>：复用已加载的数据（Opportunity to speedup: Reuse loaded data）。</li>
+<li><strong>右侧要点</strong>：同一线程块内的不同线程可能会使用相同的数据（threads in the thread block may use the same data）。</li>
+<li><strong>图示详解</strong>：在同一 $N \times N$ 矩阵乘法 $C = A \times B$ 中，考察左上角线程块的第 2 列（红色高亮的 4 个输出元素）：
+<ul>
+<li>这 4 个线程在计算点积时，<strong>全部需要读取矩阵 $B$ 的完整第 2 列</strong>（绿色高亮的 8 个元素）。</li>
+<li>结合 Slide 12 与 Slide 13 可知，一个 $T \times T$ 的线程块在计算输出子块时，对 $A$ 的每一行和 $B$ 的每一列都会复用 $T$ 次。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-14-矩阵乘法分块tiling第-1-步加载首个数据块">Slide 14 · 矩阵乘法分块（Tiling）：第 1 步加载首个数据块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-14.jpg" alt="Slide 14：分块矩阵乘法第 1 步加载首个 Tile" loading="lazy" /><figcaption>Slide 14：分块矩阵乘法第 1 步加载首个 Tile</figcaption></figure>
+<p><strong>第 1 步（并行执行）</strong>（Step 1, simultaneously）：</p>
+<ul>
+<li>将每个输入矩阵（$A$ 与 $B$）的第 1 个分块（Tile）加载到共享内存（Shared Memory）中；</li>
+<li>线程块中的每个线程各负责加载 1 个元素（即分别从 $A$ 的左上角蓝色 $4 \times 4$ 子块和 $B$ 的左上角绿色 $4 \times 4$ 子块各搬运 1 个元素）；</li>
+<li>调用 <code>__syncthreads()</code> 进行块内线程屏障同步，等待全部加载完成。</li>
+</ul>
+<p><strong>左侧图示解析</strong>：输出矩阵 $C$ 左上角 $4 \times 4$ 红色区域对应当前线程块；当前阶段同步加载 $A$ 的第 1 块蓝色 $4 \times 4$ 子矩阵与 $B$ 的第 1 块绿色 $4 \times 4$ 子矩阵。</p>
+<hr>
+<h3 id="slide-15-矩阵乘法分块tiling第-2-步计算首个部分和">Slide 15 · 矩阵乘法分块（Tiling）：第 2 步计算首个部分和</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-15.jpg" alt="Slide 15：分块矩阵乘法第 2 步基于共享内存计算部分和" loading="lazy" /><figcaption>Slide 15：分块矩阵乘法第 2 步基于共享内存计算部分和</figcaption></figure>
+<p><strong>第 2 步</strong>（Step 2）：</p>
+<ul>
+<li>线程块中的每个线程仅使用共享内存中的当前分块 $A_{\text{tile}}$（蓝色 $4 \times 4$）与 $B_{\text{tile}}$（绿色 $4 \times 4$，原图拼写为 <code>Btitle</code>）来计算对应的部分和（partial sum）；</li>
+<li>所有线程再次调用 <code>__syncthreads()</code> 相互等待计算完成，避免较快的线程提前进入下一阶段覆盖共享内存中尚在被其他线程读取的数据。</li>
+</ul>
+<p><strong>左侧图示解析</strong>：矩阵 $A$ 与 $B$ 的其余全局内存区域被隐去，表明本阶段所有数据读取均完全在片上共享内存中的 $A_{\text{tile}}$ 与 $B_{\text{tile}}$ 内完成，无需访问全局内存。</p>
+<hr>
+<h3 id="slide-16-矩阵乘法分块tiling第-3-步加载下一个数据块">Slide 16 · 矩阵乘法分块（Tiling）：第 3 步加载下一个数据块</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-16.jpg" alt="Slide 16：分块矩阵乘法第 3 步加载下一组 Tile" loading="lazy" /><figcaption>Slide 16：分块矩阵乘法第 3 步加载下一组 Tile</figcaption></figure>
+<p><strong>第 3 步（并行执行）</strong>（Step 3, simultaneously）：</p>
+<ul>
+<li>将每个输入矩阵沿归约维度前进后的下一个分块加载到共享内存中；</li>
+<li>线程块中的每个线程再次各负责加载 1 个元素（同时需配合 <code>__syncthreads()</code> 等待加载完成）。</li>
+</ul>
+<p><strong>左侧图示解析</strong>：相对于第 1 步，蓝色分块在矩阵 $A$ 中向右滑动一格（行区间不变，列区间移至右侧 $4 \times 4$），绿色分块在矩阵 $B$ 中向下滑动一格（列区间不变，行区间移至下方 $4 \times 4$），两者覆盖共享内存中的旧分块，为红色 $C$ 子块累加后续乘积项。</p>
+<hr>
+<h3 id="slide-17-矩阵乘法分块tiling第-4-步累加更新部分和">Slide 17 · 矩阵乘法分块（Tiling）：第 4 步累加更新部分和</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-17.jpg" alt="Slide 17：分块矩阵乘法第 4 步更新部分和" loading="lazy" /><figcaption>Slide 17：分块矩阵乘法第 4 步更新部分和</figcaption></figure>
+<p><strong>第 4 步</strong>（Step 4）：</p>
+<ul>
+<li>线程块中的每个线程利用共享内存中新加载的 $A_{\text{tile}}$ 与 $B_{\text{tile}}$（原图标注为 <code>Btitle</code>）继续做乘加运算，累加更新各自维护的部分和；</li>
+<li>块内线程相互等待全部计算完成（<code>__syncthreads()</code>）。</li>
+</ul>
+<p><strong>左侧图示解析</strong>：此时共享内存驻留的是沿 $K$ 维推进后的第二组 $4 \times 4$ 子块，计算完全发生在片上 SRAM 与寄存器之间。</p>
+<hr>
+<h3 id="slide-18-矩阵乘法分块tiling第-5678-步持续迭代">Slide 18 · 矩阵乘法分块（Tiling）：第 5、6、7、8 步持续迭代</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-18.jpg" alt="Slide 18：分块矩阵乘法后续分块循环迭代" loading="lazy" /><figcaption>Slide 18：分块矩阵乘法后续分块循环迭代</figcaption></figure>
+<p><strong>第 5、6、7、8……步</strong>（Step 5, 6, 7, 8 ...）：</p>
+<ul>
+<li>对更长公共维度上的后续分块不断重复「加载至共享内存 $\to$ 同步 $\to$ 计算累加部分和 $\to$ 同步」的循环，直至遍历完所有 $N / \text{TILE\_WIDTH}$ 个分块阶段，最后将最终累加结果写回全局内存中的 $C$。</li>
+</ul>
+<p><strong>访存收益总结</strong>：当分块边长为 $T$ 时，全局内存访问总量减少为朴素实现的 $\frac{1}{T}$，计算访存比提升 $T$ 倍（由 $0.25\text{ FLOP/B}$ 提升至 $0.25T\text{ FLOP/B}$）。</p>
+<hr>
+<h2 id="三内存并行性合并访存与共享内存-bank-conflict">三、内存并行性、合并访存与共享内存 Bank Conflict</h2>
+<h3 id="slide-19-提纲进度内存并行性">Slide 19 · 提纲进度：内存并行性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-19.jpg" alt="Slide 19：提纲切换至内存并行性" loading="lazy" /><figcaption>Slide 19：提纲切换至内存并行性</figcaption></figure>
+<p><strong>提纲：GPU 加速技术</strong>（当前红色箭头指向第 2 项）：</p>
+<ul>
+<li>分块计算（Tiling，Chap 5）</li>
+<li><strong>$\Rightarrow$ 内存并行性</strong>（Memory parallelism，Chap 5 &amp; 6）</li>
+<li>稀疏矩阵乘法（Sparse Matrix Multiplication）</li>
+<li>cuBLAS</li>
+</ul>
+<hr>
+<h3 id="slide-20-片上存储资源限制h100-vs-a100">Slide 20 · 片上存储资源限制（H100 vs. A100）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-20.jpg" alt="Slide 20：H100 与 A100 的片上资源限制对比" loading="lazy" /><figcaption>Slide 20：H100 与 A100 的片上资源限制对比</figcaption></figure>
+<p><strong>内存与片上资源限制</strong>（Memory Restriction）：下表对比了 NVIDIA H100 与 A100 的关键规格，其中底部红框重点圈出了单个 SM 的共享内存与寄存器容量上限：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件指标（GPU）</th>
+<th style="text-align:left">NVIDIA H100</th>
+<th style="text-align:left">NVIDIA A100</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32 峰值算力</strong></td>
+<td style="text-align:left">67 teraFLOPS</td>
+<td style="text-align:left">19.5 teraFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存容量与类型</strong>（Memory）</td>
+<td style="text-align:left">80GB HBM3</td>
+<td style="text-align:left">80GB HBM2e</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存带宽</strong>（Memory Bandwidth）</td>
+<td style="text-align:left">3.35 TB/s</td>
+<td style="text-align:left">2 TB/s</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>流多处理器数量</strong>（SMs）</td>
+<td style="text-align:left">132</td>
+<td style="text-align:left">104</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>每 SM 共享内存容量</strong>（Shared memory per SM）</td>
+<td style="text-align:left"><strong>256K</strong></td>
+<td style="text-align:left"><strong>192K</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>每 SM 寄存器数量</strong>（Registers per SM）</td>
+<td style="text-align:left"><strong>64K</strong></td>
+<td style="text-align:left"><strong>64K</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：上表数值完全忠实于原幻灯片（如 A100 栏按原页标注为 104 个 SM，实际 A100 芯片启用 108 个 SM）。红框强调：SM 内的共享内存（192 KB / 256 KB）与 32 位寄存器文件（64K 个）是有限且被驻留在该 SM 上的所有线程块共同切分的稀缺资源。</p>
+</blockquote>
+<hr>
+<h3 id="slide-21-线程寄存器配额与分块共享内存占用测算">Slide 21 · 线程寄存器配额与分块共享内存占用测算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-21.jpg" alt="Slide 21：寄存器配额与 32x32 分块共享内存开销测算" loading="lazy" /><figcaption>Slide 21：寄存器配额与 32x32 分块共享内存开销测算</figcaption></figure>
+<p>左侧复用 CUDA 设备内存层次图（展示 Grid、Block、Shared Memory、Registers 与 Thread 归属关系），右侧给出具体的资源受限计算示例：</p>
+<ul>
+<li><strong>寄存器配额约束</strong>：若某个 SM / 分区分配了 1,024 个线程与 16,384 个寄存器，则：
+<ul>
+<li>每个线程最多只能使用 $\frac{16,384}{1,024} = 16$ 个寄存器。</li>
+</ul>
+</li>
+<li><strong>共享内存上限</strong>：每个线程块最多可使用 192 KB 的共享内存（以 A100 级别为例，受硬件配置上限约束）。</li>
+<li><strong>分块共享内存占用示例</strong>（Tiled memory，假设 FP32 每元素 4 字节、分块尺寸为 $32 \times 32$）：
+<ul>
+<li><code>As</code>：$32 \times 32 \times 4\text{ B} = 4\text{ KB}$</li>
+<li><code>Bs</code>：$32 \times 32 \times 4\text{ B} = 4\text{ KB}$</li>
+</ul>
+</li>
+</ul>
+<p>单块共占用 $8\text{ KB}$ 共享内存，因此在共享内存维度上同一 SM 可同时驻留多个线程块以提高占用率（Occupancy），隐藏访存延迟。</p>
+<hr>
+<h3 id="slide-22-空间局部性与-dram-突发传输组织">Slide 22 · 空间局部性与 DRAM 突发传输组织</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-22.jpg" alt="Slide 22：行主序内存布局与 DRAM 突发传输" loading="lazy" /><figcaption>Slide 22：行主序内存布局与 DRAM 突发传输</figcaption></figure>
+<p><strong>局部性与突发传输组织</strong>（Locality / Bursts Organization）：</p>
+<ul>
+<li>硬件每次访存事务以 <strong>32 字节</strong>（32-byte）为粒度进行访问；</li>
+<li>同一个线程束（Warp）内的连续内存访问会被硬件<strong>合并</strong>（coalesced）为一次或极少数几次内存事务；</li>
+<li>C 语言与 CUDA 采用<strong>行主序</strong>（Row-major format）存储多维数组；</li>
+<li>行主序布局使得沿行方向的连续访存能够触发 <strong>DRAM 突发传输</strong>（DRAM burst），吞吐远高于离散的逐个独立访问。</li>
+</ul>
+<p><strong>左侧图示解析</strong>：一个 $4 \times 4$ 的二维矩阵 $M$ 按行着四色——第 0 行黄色（$M_{0,0}\sim M_{0,3}$）、第 1 行棕色（$M_{1,0}\sim M_{1,3}$）、第 2 行深蓝色（$M_{2,0}\sim M_{2,3}$）、第 3 行绿色（$M_{3,0}\sim M_{3,3}$）。在线性化的一维内存地址空间中，各行依次首尾相接、按地址递增顺序连续排列（Linearized order in increasing address）。</p>
+<hr>
+<h3 id="slide-23-合并内存访问高效">Slide 23 · 合并内存访问（高效）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-23.jpg" alt="Slide 23：合并内存访问示意图" loading="lazy" /><figcaption>Slide 23：合并内存访问示意图</figcaption></figure>
+<p><strong>合并内存访问（快）</strong>（Coalesced Memory Access (fast)）：</p>
+<ul>
+<li><strong>图示解析</strong>：内存地址轴按 32 字节（32B）扇区划分（图中标注了 <code>0</code>、<code>128</code>、<code>160</code>、<code>192</code>、<code>224</code>、<code>256</code>、<code>384</code>、<code>512</code>）。同一 Warp 内各个线程请求的访存地址（顶部黑色向下箭头）紧密连续，全部落在 <code>128</code> 至 <code>256</code> 这 4 个连续的绿色 32B 扇区（合计 128B 缓存行）内。</li>
+<li><strong>核心优势</strong>：单次（或最少次数的）内存加载事务即可同时满足 Warp 内多个线程的数据需求（one memory load to serve multiple threads in a warp），显存带宽利用率达到最优。</li>
+</ul>
+<hr>
+<h3 id="slide-24-非合并内存访问低效">Slide 24 · 非合并内存访问（低效）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-24.jpg" alt="Slide 24：非合并内存访问示意图" loading="lazy" /><figcaption>Slide 24：非合并内存访问示意图</figcaption></figure>
+<p><strong>非合并内存访问（慢）</strong>（Uncoalesced Memory Access (slow)，原图标题拼作 <code>Acess</code>）：</p>
+<ul>
+<li><strong>图示解析</strong>：同一 Warp 内相邻线程请求的地址彼此间隔 32 字节（箭头分别指向 <code>128</code>、<code>160</code>、<code>192</code>、<code>224</code>、<code>256</code>……横跨至 <code>512</code>），绿色高亮区域覆盖了大量并未被使用的字节。</li>
+<li><strong>性能瓶颈</strong>：地址相隔 32 字节时，仅服务两个线程就需要发起两次独立的内存加载事务（32 bytes apart, need two loads for two threads!）。每次 32B 突发传输中仅极少数有效字节被利用，带宽严重浪费。</li>
+</ul>
+<hr>
+<h3 id="slide-25-矩阵转置示例">Slide 25 · 矩阵转置示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-25.jpg" alt="Slide 25：矩阵转置坐标映射示意图" loading="lazy" /><figcaption>Slide 25：矩阵转置坐标映射示意图</figcaption></figure>
+<p><strong>矩阵转置示例</strong>（Matrix Transpose Example）：</p>
+<ul>
+<li><strong>图示解析</strong>：左侧为原始矩阵（行、列索引均从 $0, 1, 2, 3, 4, \dots, N$ 标注），右侧为转置后的矩阵。</li>
+<li>图中绿色高亮方格直观展示了转置规则：原矩阵中位于第 4 行、第 1 列的元素 $(4, 1)$，经过转置箭头后被写入目标矩阵的第 1 行、第 4 列位置 $(1, 4)$，即满足 $C[j, i] = A[i, j]$。</li>
+</ul>
+<hr>
+<h3 id="slide-26-矩阵转置的朴素-cuda-实现">Slide 26 · 矩阵转置的朴素 CUDA 实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-26.jpg" alt="Slide 26：朴素矩阵转置 CUDA 核函数代码" loading="lazy" /><figcaption>Slide 26：朴素矩阵转置 CUDA 核函数代码</figcaption></figure>
+<p><strong>矩阵转置的朴素实现</strong>（Naïve Implementation of Matrix Transpose）：</p>
+<pre><code class="hljs">/* macro to index a 1D memory array with 2D indices in row-major order */
+/* ld is the leading dimension, i.e. the number of columns in the matrix */
+#define INDX( row, col, ld ) ( ( (row) * (ld) ) + (col) )
+
+__global__ void naive_cuda_transpose(int m, float *a, float *c ) {
+    int myCol = blockDim.x * blockIdx.x + threadIdx.x;
+    int myRow = blockDim.y * blockIdx.y + threadIdx.y;
+    if( myRow &lt; m &amp;&amp; myCol &lt; m ) {
+        c[INDX( myCol, myRow, m )] = a[INDX( myRow, myCol, m )];
+    } /* end if */
+    return;
+}
+</code></pre>
+<ul>
+<li><strong>宏定义说明</strong>：<code>INDX(row, col, ld)</code> 用于以行主序将二维索引 <code>(row, col)</code> 映射到一维数组下标，其中 <code>ld</code> 为主维度（leading dimension），即矩阵的列数。</li>
+<li>每个线程计算自身的全局列号 <code>myCol</code> 与全局行号 <code>myRow</code>，在边界检查 <code>myRow &lt; m &amp;&amp; myCol &lt; m</code> 通过后，直接将 <code>a[myRow, myCol]</code> 赋值给 <code>c[myCol, myRow]</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-27-二维线程索引到原数组与转置数组的映射推导">Slide 27 · 二维线程索引到原数组与转置数组的映射推导</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-27.jpg" alt="Slide 27：原数组与转置数组的一维下标映射图解" loading="lazy" /><figcaption>Slide 27：原数组与转置数组的一维下标映射图解</figcaption></figure>
+<p><strong>左侧网格图示</strong>：整个矩阵按 <code>blockIdx.x</code>（横向）与 <code>blockIdx.y</code>（纵向）划分网格，深灰色方块表示某一特定线程，其块内坐标为 <code>(threadIdx.x, threadIdx.y)</code>（红色箭头指向该元素）。</p>
+<p><strong>右侧索引推导与箭头对应关系</strong>：</p>
+<ol>
+<li><strong>当前元素上方有多少行？</strong>（how many rows before?）
+<ul>
+<li><code>row = blockDim.y * blockIdx.y + threadIdx.y</code></li>
+</ul>
+</li>
+<li><strong>当前元素左侧有多少列？</strong>（how many columns before?）
+<ul>
+<li><code>col = blockDim.x * blockIdx.x + threadIdx.x</code></li>
+</ul>
+</li>
+<li><strong>在原始数据数组中的一维位置</strong>（pos in original data array?，图中红色箭头填入）：
+<ul>
+<li><code>[blockDim.y * blockIdx.y + threadIdx.y] * #cols + [blockDim.x * blockIdx.x + threadIdx.x]</code></li>
+</ul>
+</li>
+<li><strong>在转置后数组中的一维位置</strong>（pos in transposed array?，图中紫色箭头交换行列填入）：
+<ul>
+<li><code>[blockDim.x * blockIdx.x + threadIdx.x] * #cols + [blockDim.y * blockIdx.y + threadIdx.y]</code></li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-28-思考朴素转置的内存访问是否合并">Slide 28 · 思考：朴素转置的内存访问是否合并？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-28.jpg" alt="Slide 28：分析朴素矩阵转置的合并访存问题" loading="lazy" /><figcaption>Slide 28：分析朴素矩阵转置的合并访存问题</figcaption></figure>
+<p><strong>核心问题：内存访问是合并的吗？</strong>（Is memory access coalesced?）</p>
+<p>对照朴素转置核函数的核心赋值语句：</p>
+<pre><code class="hljs">/* macro to index a 1D memory array with 2D indices in row-major order */
+/* ld is the leading dimension, i.e. the number of columns in the matrix */
+#define INDX( row, col, ld ) ( ( (row) * (ld) ) + (col) )
+
+__global__ void naive_cuda_transpose(int m, float *a, float *c ) {
+    int myCol = blockDim.x * blockIdx.x + threadIdx.x;
+    int myRow = blockDim.y * blockIdx.y + threadIdx.y;
+    if( myRow &lt; m &amp;&amp; myCol &lt; m ) {
+        c[INDX( myCol, myRow, m )] = a[INDX( myRow, myCol, m )];
+    } /* end if */
+    return;
+}
+</code></pre>
+<p><strong>访存模式诊断</strong>：在 CUDA 中，同一 Warp 内连续线程的 <code>threadIdx.x</code> 连续递增（<code>0, 1, 2, ...</code>），而 <code>threadIdx.y</code> 保持不变。</p>
+<ul>
+<li><strong>读取 <code>a[INDX(myRow, myCol, m)]</code></strong>：展开为 <code>a[myRow * m + myCol]</code>。随 <code>threadIdx.x</code> 加 1，访存地址步长为 1 个元素（4 字节）——<strong>读操作是合并的（Coalesced）</strong>。</li>
+<li><strong>写入 <code>c[INDX(myCol, myRow, m)]</code></strong>：展开为 <code>c[myCol * m + myRow]</code>。随 <code>threadIdx.x</code> 加 1，访存地址步长为 $m$ 个元素（跨行大步长）——<strong>写操作是非合并的（Uncoalesced）</strong>，导致严重的全局内存写入性能退化。</li>
+</ul>
+<hr>
+<h3 id="slide-29-提升访存效率的关键思路引入共享内存">Slide 29 · 提升访存效率的关键思路：引入共享内存</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-29.jpg" alt="Slide 29：利用共享内存中转实现转置的合并读写" loading="lazy" /><figcaption>Slide 29：利用共享内存中转实现转置的合并读写</figcaption></figure>
+<p><strong>提升内存效率的关键思路：使用共享内存</strong>（Key idea to improve memory efficiency: Use Shared memory）</p>
+<p><strong>图示解析</strong>：</p>
+<ol>
+<li><strong>合并读取入片上</strong>：线程块首先以<strong>行主序合并读取</strong>的方式，将全局内存中输入矩阵 <code>a</code> 的当前数据块（左下角深灰色方块，由 <code>blockIdx.x</code>、<code>blockIdx.y</code> 及 <code>threadIdx.x</code>、<code>threadIdx.y</code> 定位）搬运至片上<strong>共享内存</strong>（右侧浅蓝色方块 <code>shared mem</code>，下方粗箭头指向共享内存）。</li>
+<li><strong>块内转置与合并写出</strong>：在高速片上共享内存中完成局部坐标转置后，再调整线程与目标块元素的对应关系，以<strong>行主序合并写入</strong>的方式将整个转置后的子块写回全局内存目标矩阵 <code>c</code> 的转置块位置（上方粗箭头指向右上角浅灰色方块）。</li>
+</ol>
+<p>由此，全局内存的读与写<strong>双方均实现合并访存</strong>，而跨行重排仅在极低延迟的片上共享内存内部发生。</p>
+<hr>
+<h3 id="slide-30-基于共享内存的合并访存矩阵转置实现">Slide 30 · 基于共享内存的合并访存矩阵转置实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-30.jpg" alt="Slide 30：合并访存的共享内存矩阵转置代码" loading="lazy" /><figcaption>Slide 30：合并访存的共享内存矩阵转置代码</figcaption></figure>
+<p><strong>矩阵转置（合并访存版本）</strong>（Matrix Transpose (coalesced)）：</p>
+<pre><code class="hljs">__global__ void smem_cuda_transpose(int m, float *a, float *c ) {
+    __shared__ float smemArray[THREADS_PER_BLOCK_X][THREADS_PER_BLOCK_Y];
+    const int tileCol = blockDim.x * blockIdx.x;
+    const int tileRow = blockDim.y * blockIdx.y;
+
+    smemArray[threadIdx.x][threadIdx.y] = a[INDX( tileRow + threadIdx.y, tileCol + threadIdx.x, m )];
+
+    __syncthreads();
+
+    c[INDX( tileCol + threadIdx.y, tileRow + threadIdx.x, m )] = smemArray[threadIdx.y][threadIdx.x];
+    return;
+}
+</code></pre>
+<p><strong>合并访存验证</strong>（同一 Warp 内 <code>threadIdx.x</code> 连续变化，<code>threadIdx.y</code> 固定）：</p>
+<ul>
+<li><strong>全局读</strong> <code>a[INDX(tileRow + threadIdx.y, tileCol + threadIdx.x, m)]</code>：列索引随 <code>threadIdx.x</code> 步长为 1 递增 $\implies$ <strong>合并读取</strong>；写入共享内存时交换维度存入 <code>smemArray[threadIdx.x][threadIdx.y]</code>，完成片上转置。</li>
+<li><strong>同步屏障</strong> <code>__syncthreads()</code>：确保整个线程块的数据全部写入共享内存。</li>
+<li><strong>全局写</strong> <code>c[INDX(tileCol + threadIdx.y, tileRow + threadIdx.x, m)]</code>：注意此时目标块的基址交换为行 <code>tileCol</code>、列 <code>tileRow</code>，但块内行偏移依然绑定 <code>threadIdx.y</code>、列偏移依然绑定 <code>threadIdx.x</code>，因此目标写入地址同样随 <code>threadIdx.x</code> 步长为 1 递增 $\implies$ <strong>合并写入</strong>；而读共享内存按 <code>smemArray[threadIdx.y][threadIdx.x]</code> 取出已转置好的元素。</li>
+</ul>
+<hr>
+<h3 id="slide-31-共享内存存储体冲突bank-conflict">Slide 31 · 共享内存存储体冲突（Bank Conflict）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-31.jpg" alt="Slide 31：共享内存 32 个存储体与 Bank Conflict 对比图" loading="lazy" /><figcaption>Slide 31：共享内存 32 个存储体与 Bank Conflict 对比图</figcaption></figure>
+<p><strong>共享内存存储体冲突</strong>（Shared Memory Bank Conflict）：</p>
+<ul>
+<li>共享内存被划分为 <strong>32 个存储体</strong>（32 banks），每个存储体宽 <strong>4 字节（32 位）</strong>；</li>
+<li>如果同一 Warp 内的多个线程同时访问<strong>同一个存储体中的不同元素</strong>，这些访问将被硬件<strong>串行化</strong>执行（access to same bank's different element will be sequential），造成性能下降。</li>
+</ul>
+<p><strong>左右对比图详解</strong>（图中方格的<strong>背景颜色</strong>代表所属的共享内存 Bank 编号 <code>0..31</code>，方格内的<strong>数字 <code>0, 1, 2, ..., 31</code></strong> 代表访问该元素的 <strong>Warp 索引</strong>，即 <code>Warp index</code>；假设共享内存数组为 $32 \times 32$）：</p>
+<ul>
+<li><strong>左图：<code>smemArray[threadIdx.x][threadIdx.y]</code> —— 存在 Bank Conflict，速度慢</strong>（Bank Conflict, slower）
+<ul>
+<li>同一 Warp（例如编号为 <code>0</code> 的 Warp，固定 <code>threadIdx.y = 0</code>，<code>threadIdx.x</code> 取遍 <code>0..31</code>）纵向访问最左侧整列，这一列 32 个元素全部呈现浅绿色——全部落在 <strong>Bank 0</strong>！</li>
+<li>结果触发 <strong>32 路存储体冲突</strong>，硬件被迫分 32 个串行周期完成该次访问。</li>
+</ul>
+</li>
+<li><strong>右图：<code>smemArray[threadIdx.y][threadIdx.x]</code> —— 无 Bank Conflict，速度快</strong>（No Bank Conflict, faster）
+<ul>
+<li>同一 Warp（编号为 <code>0</code> 的 Warp）横向访问最上方整行，32 个元素呈现 32 种不同颜色，分别均匀落在 <strong>Bank 0 至 Bank 31</strong>。</li>
+<li>所有 32 个线程在单次事务内完全并行完成访问，零冲突。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-32-定位共享内存转置代码中的-bank-conflict">Slide 32 · 定位共享内存转置代码中的 Bank Conflict</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-32.jpg" alt="Slide 32：共享内存转置代码中的 Bank Conflict 定位" loading="lazy" /><figcaption>Slide 32：共享内存转置代码中的 Bank Conflict 定位</figcaption></figure>
+<p><strong>矩阵转置（合并访存，但仍含 Bank Conflict）</strong>（Matrix Transpose (coalesced)）：</p>
+<pre><code class="hljs">__global__ void smem_cuda_transpose(int m, float *a, float *c ) {
+    __shared__ float smemArray[THREADS_PER_BLOCK_X][THREADS_PER_BLOCK_Y];
+    const int tileCol = blockDim.x * blockIdx.x;
+    const int tileRow = blockDim.y * blockIdx.y;
+
+    smemArray[threadIdx.x][threadIdx.y] = a[INDX( tileRow + threadIdx.y, tileCol + threadIdx.x, m )];
+    // ↑ 此处写入 smemArray[threadIdx.x][threadIdx.y] 发生 bank conflict
+
+    __syncthreads();
+
+    c[INDX( tileCol + threadIdx.y, tileRow + threadIdx.x, m )] = smemArray[threadIdx.y][threadIdx.x];
+    // ↑ 此处读取 smemArray[threadIdx.y][threadIdx.x] 无 bank conflict（no bank conflict）
+    return;
+}
+</code></pre>
+<p>原图在两行核心语句下方分别标注了诊断结果：</p>
+<ul>
+<li>第一条共享内存写入语句（按列写 <code>smemArray[threadIdx.x][threadIdx.y]</code>）：<strong>存在存储体冲突</strong>（bank conflict）；</li>
+<li>第二条共享内存读取语句（按行读 <code>smemArray[threadIdx.y][threadIdx.x]</code>）：<strong>无存储体冲突</strong>（no bank conflict）。</li>
+</ul>
+<hr>
+<h3 id="slide-33-消除-bank-conflict共享内存数组填充1-padding">Slide 33 · 消除 Bank Conflict：共享内存数组填充（+1 Padding）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-33.jpg" alt="Slide 33：通过列宽加 1 填充消除 Bank Conflict 的转置代码" loading="lazy" /><figcaption>Slide 33：通过列宽加 1 填充消除 Bank Conflict 的转置代码</figcaption></figure>
+<p><strong>矩阵转置（合并访存且无存储体冲突）</strong>（Matrix Transpose (coalesced, no bank conflict)）：</p>
+<p>仅需将共享内存二维数组的第二维大小从 <code>THREADS_PER_BLOCK_Y</code> 修改为 <strong><code>THREADS_PER_BLOCK_Y+1</code></strong>（原图中以红色粗体高亮）：</p>
+<pre><code class="hljs">__global__ void smem_cuda_transpose(int m, float *a, float *c ) {
+    __shared__ float smemArray[THREADS_PER_BLOCK_X][THREADS_PER_BLOCK_Y+1];
+    const int tileCol = blockDim.x * blockIdx.x;
+    const int tileRow = blockDim.y * blockIdx.y;
+
+    smemArray[threadIdx.x][threadIdx.y] = a[INDX( tileRow + threadIdx.y, tileCol + threadIdx.x, m )];
+    // ↑ no bank conflict（无存储体冲突）
+
+    __syncthreads();
+
+    c[INDX( tileCol + threadIdx.y, tileRow + threadIdx.x, m )] = smemArray[threadIdx.y][threadIdx.x];
+    // ↑ no bank conflict（无存储体冲突）
+    return;
+}
+</code></pre>
+<p>增加 1 列填充（Padding）后，两处共享内存访问全部变为 <strong>no bank conflict</strong>，同时保持全局内存的合并读与合并写。</p>
+<hr>
+<h3 id="slide-34-填充后的全新存储体映射结构">Slide 34 · 填充后的全新存储体映射结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-34.jpg" alt="Slide 34：列宽加 1 填充后的新共享内存 Bank 布局" loading="lazy" /><figcaption>Slide 34：列宽加 1 填充后的新共享内存 Bank 布局</figcaption></figure>
+<p><strong>全新存储体结构</strong>（New Bank Structure）：</p>
+<p><strong>左右对比图详解</strong>：数组宽度由 32 列扩展为 33 列（最右侧多出一列未存储数据的填充列），每一行的起始 Bank 编号相对上一行依次错开 1 位（因为 $33 \equiv 1 \pmod{32}$），相邻行的同列元素背景颜色逐行斜移：</p>
+<ul>
+<li><strong>左图：<code>smemArray[threadIdx.x][threadIdx.y]</code></strong>
+<ul>
+<li>Warp 0 纵向访问最左侧第 0 列，各行元素分别落在 Bank 0、Bank 1、Bank 2、$\dots$、Bank 31（32 种不同颜色）$\implies$ <strong>完全无冲突</strong>。</li>
+</ul>
+</li>
+<li><strong>右图：<code>smemArray[threadIdx.y][threadIdx.x]</code></strong>
+<ul>
+<li>Warp 0 横向访问最上方第 0 行，32 个元素依然依次落在 Bank 0 至 Bank 31（32 种不同颜色）$\implies$ <strong>同样无冲突</strong>。</li>
+</ul>
+</li>
+<li><strong>底部结论</strong>：无存储体冲突，执行更快（No Bank Conflict, faster）。</li>
+</ul>
+<hr>
+<h2 id="四实时编码分块矩阵乘法-cuda-核函数">四、实时编码：分块矩阵乘法 CUDA 核函数</h2>
+<h3 id="slide-35-实时编码环节分块矩阵乘法">Slide 35 · 实时编码环节：分块矩阵乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-35.jpg" alt="Slide 35：实时编码任务与代码仓库链接" loading="lazy" /><figcaption>Slide 35：实时编码任务与代码仓库链接</figcaption></figure>
+<p><strong>实时编码环节：分块矩阵乘法</strong>（Live Coding Session: Tiled Matrix Multiplication）</p>
+<ul>
+<li><strong>编程任务</strong>：实现一个基于共享内存分块的矩阵乘法 CUDA 核函数（Implement a kernel for tiled matrix multiplication）。</li>
+<li><strong>课程示例代码链接</strong>：https://github.com/llmsystem/llmsys_code_examples/blob/main/cuda_acceleration_demo/matmul_tile.cu</li>
+</ul>
+<hr>
+<h3 id="slide-36-分块矩阵乘法-cuda-完整核函数">Slide 36 · 分块矩阵乘法 CUDA 完整核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-36.jpg" alt="Slide 36：MatMulTiledKernel 完整实现代码" loading="lazy" /><figcaption>Slide 36：MatMulTiledKernel 完整实现代码</figcaption></figure>
+<p><strong>分块矩阵乘法</strong>（Tiled Matrix Multiplication）：</p>
+<pre><code class="hljs">#define TILE_WIDTH 2
+__global__ void MatMulTiledKernel(float* d_A, float* d_B, float* d_C, int N) {
+    __shared__ float As[TILE_WIDTH][TILE_WIDTH];
+    __shared__ float Bs[TILE_WIDTH][TILE_WIDTH];
+
+    // Determine the row and col of the P element to be calculated for the thread
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    float Cvalue = 0;
+    for(int ph = 0; ph &lt; N/TILE_WIDTH; ++ph) {
+        As[threadIdx.y][threadIdx.x] = d_A[row * N + ph * TILE_WIDTH + threadIdx.x];
+        Bs[threadIdx.y][threadIdx.x] = d_B[(ph * TILE_WIDTH + threadIdx.y) * N + col];
+        __syncthreads();
+        for(int k = 0; k &lt; TILE_WIDTH; ++k) {
+            Cvalue += As[threadIdx.y][k] * Bs[k][threadIdx.x];
+        }
+        __syncthreads();
+    }
+    d_C[row * N + col] = Cvalue;
+}
+</code></pre>
+<p><strong>代码逐段解析</strong>：</p>
+<ol>
+<li><strong>片上缓冲区声明</strong>：在共享内存中为当前线程块分配两个 <code>TILE_WIDTH × TILE_WIDTH</code> 的二维数组 <code>As</code> 与 <code>Bs</code>（演示代码将 <code>TILE_WIDTH</code> 设为 2，实际部署时通常取 16 或 32）。</li>
+<li><strong>输出坐标与累加器</strong>：每个线程定位自己负责的输出元素 <code>(row, col)</code>，并在私有寄存器中初始化累加变量 <code>Cvalue = 0</code>。</li>
+<li><strong>分阶段滑动循环</strong>（<code>ph</code> 从 <code>0</code> 到 <code>N / TILE_WIDTH - 1</code>）：
+<ul>
+<li><strong>协同加载</strong>：每个线程以合并访存的方式从全局内存 <code>d_A</code> 与 <code>d_B</code> 各加载 1 个元素写入 <code>As[threadIdx.y][threadIdx.x]</code> 与 <code>Bs[threadIdx.y][threadIdx.x]</code>；</li>
+<li><strong>第一次 <code>__syncthreads()</code></strong>：保证整个分块完全载入共享内存后再开始计算；</li>
+<li><strong>片上乘加计算</strong>：内层循环 <code>k</code> 遍历 <code>0</code> 至 <code>TILE_WIDTH - 1</code>，直接从高速共享内存读取 <code>As</code> 和 <code>Bs</code> 累加到寄存器 <code>Cvalue</code>；</li>
+<li><strong>第二次 <code>__syncthreads()</code></strong>：保证块内所有线程都已完成当前分块的计算，再进入下一轮 <code>ph</code> 覆写共享内存。</li>
+</ul>
+</li>
+<li><strong>结果写回</strong>：全部阶段结束后，仅执行 1 次全局内存写入 <code>d_C[row * N + col] = Cvalue</code>。</li>
+</ol>
+<hr>
+<h2 id="五稀疏矩阵存储csr与稀疏矩阵-向量乘法spmv">五、稀疏矩阵存储（CSR）与稀疏矩阵-向量乘法（SpMV）</h2>
+<h3 id="slide-37-提纲进度稀疏矩阵乘法">Slide 37 · 提纲进度：稀疏矩阵乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-37.jpg" alt="Slide 37：提纲切换至稀疏矩阵乘法" loading="lazy" /><figcaption>Slide 37：提纲切换至稀疏矩阵乘法</figcaption></figure>
+<p><strong>提纲：GPU 加速技术</strong>（当前红色箭头指向第 3 项）：</p>
+<ul>
+<li>分块计算（Tiling，Chap 5）</li>
+<li>内存并行性（Memory parallelism，Chap 5 &amp; 6）</li>
+<li><strong>$\Rightarrow$ 稀疏矩阵乘法</strong>（Sparse Matrix Multiplication）</li>
+<li>cuBLAS</li>
+</ul>
+<hr>
+<h3 id="slide-38-稀疏矩阵压缩行存储格式csr">Slide 38 · 稀疏矩阵压缩行存储格式（CSR）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-38.jpg" alt="Slide 38：稀疏矩阵 CSR 格式图解" loading="lazy" /><figcaption>Slide 38：稀疏矩阵 CSR 格式图解</figcaption></figure>
+<p><strong>稀疏矩阵 —— CSR 格式</strong>（Sparse Matrix - CSR / Compressed Sparse Row）</p>
+<p><strong>左侧稀疏矩阵示例</strong>（$4 \times 4$ 矩阵，空白格为零元素，按行着 4 种颜色标出 7 个非零元素）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">行 \ 列</th>
+<th style="text-align:center">0</th>
+<th style="text-align:center">1</th>
+<th style="text-align:center">2</th>
+<th style="text-align:center">3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>第 0 行（橙色）</strong></td>
+<td style="text-align:center">$a$</td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$b$</td>
+<td style="text-align:center">$c$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>第 1 行（黄色）</strong></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$d$</td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$0$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>第 2 行（蓝色）</strong></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$e$</td>
+<td style="text-align:center">$f$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>第 3 行（绿色）</strong></td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$0$</td>
+<td style="text-align:center">$g$</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>右侧 CSR 三数组表示</strong>（Compressed Sparse Row）：</p>
+<ul>
+<li><strong>行指针数组</strong>（Row pointers，长度 $n + 1 = 5$）：<code>[0, 3, 4, 6, 7]</code>
+<ul>
+<li>记录每一行的非零元素在 <code>Data</code> 与 <code>Column offsets</code> 中的起始下标，末尾哨兵值 <code>7</code> 等于总非零元素个数（NNZ）。例如第 0 行对应区间 <code>[0, 3)</code>（3 个元素），第 1 行对应 <code>[3, 4)</code>（1 个元素），第 2 行对应 <code>[4, 6)</code>（2 个元素），第 3 行对应 <code>[6, 7)</code>（1 个元素）。</li>
+</ul>
+</li>
+<li><strong>列偏移 / 列索引数组</strong>（Column offsets，长度 7）：<code>[0, 2, 3, 1, 2, 3, 3]</code>
+<ul>
+<li>按行优先顺序存储每个非零元素所在的列号。</li>
+</ul>
+</li>
+<li><strong>非零元素值数组</strong>（Data，长度 7）：<code>[a, b, c, d, e, f, g]</code>
+<ul>
+<li>按行优先顺序紧密存储全部非零数值，彻底省去对零元素的存储与计算。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-39-稀疏矩阵-向量乘法spmv串行算法与数据结构实例">Slide 39 · 稀疏矩阵-向量乘法（SpMV）串行算法与数据结构实例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-39.jpg" alt="Slide 39：稀疏矩阵-向量乘法图解与串行代码" loading="lazy" /><figcaption>Slide 39：稀疏矩阵-向量乘法图解与串行代码</figcaption></figure>
+<p><strong>稀疏矩阵-向量乘法</strong>（Sparse Matrix-Vector Multiplication，$Y \leftarrow A \times X + Y$）</p>
+<p><strong>左侧上方计算示意</strong>：一个 $4 \times 4$ 稀疏矩阵 $A$（灰色方块标出非零位置：第 0 行在列 0、2；第 1 行为全零行；第 2 行在列 1、2、3；第 3 行在列 0、3）与长度为 4 的向量 $X$ 相乘，再加上向量 $Y$，得到更新后的结果向量 $Y$。</p>
+<p><strong>左侧下方对应的 CSR 数组实例</strong>（箭头清晰标出 <code>row_ptr</code> 各项指向 <code>data</code> 数组的起始位置，末尾 <code>7</code> 指向数组尾部的虚线哨兵位）：</p>
+<ul>
+<li><code>row_ptr</code>：<code>[0, 2, 2, 5, 7]</code>（注意第 1 行的起始与结束指针均为 <code>2</code>，表明第 1 行没有非零元素）</li>
+<li><code>data</code>：<code>[3, 1, 2, 4, 1, 1, 1]</code></li>
+<li><code>col_index</code>：<code>[0, 2, 1, 2, 3, 0, 3]</code></li>
+</ul>
+<p><strong>右侧串行 C 代码实现</strong>：</p>
+<pre><code class="hljs language-c"><span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> row = <span class="hljs-number">0</span>; row &lt; n; row++) {
+    <span class="hljs-type">float</span> dot = <span class="hljs-number">0</span>;
+    <span class="hljs-type">int</span> row_start = row_ptr[row];
+    <span class="hljs-type">int</span> row_end = row_ptr[row + <span class="hljs-number">1</span>];
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> el = row_start; el &lt; row_end; el++)
+    {
+        dot += x[col_index[el]] * data[el];
+    }
+    y[row] += dot;
+}
+</code></pre>
+<hr>
+<h3 id="slide-40-稀疏矩阵-向量乘法spmvcuda-并行核函数">Slide 40 · 稀疏矩阵-向量乘法（SpMV）CUDA 并行核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-40.jpg" alt="Slide 40：基于 CSR 的 SpMV CUDA 核函数实现" loading="lazy" /><figcaption>Slide 40：基于 CSR 的 SpMV CUDA 核函数实现</figcaption></figure>
+<p><strong>稀疏矩阵-向量乘法（CUDA 并行实现）</strong>（Sparse Matrix-Vector Multiplication）：</p>
+<pre><code class="hljs">__global__ void SpMVCSRKernel(float *data, int *col_index, int *row_ptr, float *x, float *y, int num_rows) {
+    int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if(row &lt; num_rows) {
+        float dot = 0;
+        int row_start = row_ptr[row];
+        int row_end = row_ptr[row + 1];
+        for(int elem = row_start; elem &lt; row_end; elem++) {
+            dot += x[col_index[elem]] * data[elem];
+        }
+        y[row] += dot;
+    }
+}
+</code></pre>
+<p><strong>并行映射说明</strong>：将外层遍历矩阵各行的循环直接并行化，每个 CUDA 线程独立负责计算稀疏矩阵中某一行 <code>row = blockIdx.x * blockDim.x + threadIdx.x</code> 与向量 <code>x</code> 的稀疏点积。通过 <code>row_ptr[row]</code> 与 <code>row_ptr[row + 1]</code> 定位该行非零元素区间，累加结果至局部变量 <code>dot</code>，最终累加写回 <code>y[row]</code>。</p>
+<hr>
+<h2 id="六cublas-高性能基础线性代数库">六、cuBLAS 高性能基础线性代数库</h2>
+<h3 id="slide-41-提纲进度cublas">Slide 41 · 提纲进度：cuBLAS</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-41.jpg" alt="Slide 41：提纲切换至 cuBLAS" loading="lazy" /><figcaption>Slide 41：提纲切换至 cuBLAS</figcaption></figure>
+<p><strong>提纲：GPU 加速技术</strong>（当前红色箭头指向第 4 项）：</p>
+<ul>
+<li>分块计算（Tiling，Chap 5）</li>
+<li>内存并行性（Memory parallelism，Chap 5 &amp; 6）</li>
+<li>稀疏矩阵乘法（Sparse Matrix Multiplication）</li>
+<li><strong>$\Rightarrow$ cuBLAS</strong></li>
+</ul>
+<hr>
+<h3 id="slide-42-cublas-简介">Slide 42 · cuBLAS 简介</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-42.jpg" alt="Slide 42：cuBLAS 概念与定位" loading="lazy" /><figcaption>Slide 42：cuBLAS 概念与定位</figcaption></figure>
+<p><strong>cuBLAS</strong> 概述：</p>
+<ul>
+<li><strong>全称</strong>：CUDA 基础线性代数子程序库（CUDA Basic Linear Algebra Subroutine library）；</li>
+<li><strong>核心定位</strong>：一个轻量级高性能计算库，专门针对通用矩阵-矩阵乘法（GEneral Matrix-to-matrix Multiply，GEMM）及各类标准线性代数运算进行了深度硬件优化。</li>
+</ul>
+<hr>
+<h3 id="slide-43-cublas-核心-api上下文管理与向量点积">Slide 43 · cuBLAS 核心 API：上下文管理与向量点积</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-43.jpg" alt="Slide 43：cuBLAS 句柄生命周期管理与向量点积 API" loading="lazy" /><figcaption>Slide 43：cuBLAS 句柄生命周期管理与向量点积 API</figcaption></figure>
+<p><strong>cuBLAS APIs（初始化、销毁与 Level-1 向量点积）</strong>：</p>
+<ul>
+<li><strong>调用前必须执行</strong>（创建并初始化 cuBLAS 上下文句柄）：</li>
+</ul>
+<pre><code class="hljs">cublasStatus_t cublasCreate(cublasHandle_t *handle)
+</code></pre>
+<ul>
+<li><strong>使用完毕后必须执行</strong>（释放 cuBLAS 上下文句柄及关联硬件资源）：</li>
+</ul>
+<pre><code class="hljs">cublasStatus_t cublasDestroy(cublasHandle_t handle)
+</code></pre>
+<ul>
+<li><strong>单精度浮点向量点积</strong>（float vector dot product）：</li>
+</ul>
+<pre><code class="hljs">cublasStatus_t cublasSdot (cublasHandle_t handle, int n,
+    const float *x, int incx,
+    const float *y, int incy,
+    float *result)
+</code></pre>
+<p>其中 <code>n</code> 为向量元素个数，<code>incx</code> 与 <code>incy</code> 分别为向量 <code>x</code> 和 <code>y</code> 的存储步长（stride），<code>result</code> 指向输出点积标量。</p>
+<hr>
+<h3 id="slide-44-cublas-核心-api矩阵-向量乘法cublassgemv">Slide 44 · cuBLAS 核心 API：矩阵-向量乘法（cublasSgemv）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-44.jpg" alt="Slide 44：cuBLAS 单精度矩阵-向量乘法 cublasSgemv API" loading="lazy" /><figcaption>Slide 44：cuBLAS 单精度矩阵-向量乘法 cublasSgemv API</figcaption></figure>
+<p><strong>cuBLAS APIs（Level-2 矩阵-向量乘法）</strong>：</p>
+<ul>
+<li><strong>矩阵-向量乘积</strong>（Matrix vector product）：</li>
+</ul>
+<p>\[y = \alpha A \cdot x + \beta y\]</p>
+<p>对应的函数签名如下：</p>
+<pre><code class="hljs">cublasStatus_t cublasSgemv(cublasHandle_t handle,
+    cublasOperation_t trans,
+    int m, int n,
+    const float *alpha,
+    const float *A, int lda,
+    const float *x, int incx,
+    const float *beta,
+    float *y, int incy)
+</code></pre>
+<p>其中 <code>trans</code> 指定是否对矩阵 <code>A</code> 进行转置，<code>m</code>、<code>n</code> 为矩阵 <code>A</code> 的行数与列数，<code>lda</code> 为矩阵 <code>A</code> 的主维度（leading dimension），<code>alpha</code> 与 <code>beta</code> 为标量系数指针，<code>incx</code>、<code>incy</code> 分别为向量 <code>x</code>、<code>y</code> 的步长。</p>
+<hr>
+<h3 id="slide-45-cublas-核心-api矩阵-矩阵乘法cublassgemm">Slide 45 · cuBLAS 核心 API：矩阵-矩阵乘法（cublasSgemm）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-45.jpg" alt="Slide 45：cuBLAS 单精度通用矩阵乘法 cublasSgemm API" loading="lazy" /><figcaption>Slide 45：cuBLAS 单精度通用矩阵乘法 cublasSgemm API</figcaption></figure>
+<p><strong>cuBLAS APIs（Level-3 通用矩阵乘法 GEMM）</strong>：</p>
+<ul>
+<li><strong>矩阵-矩阵乘法</strong>（Matrix matrix multiplication）：</li>
+</ul>
+<p>\[C = \alpha A \cdot B + \beta C\]</p>
+<p>对应的函数签名如下：</p>
+<pre><code class="hljs">cublasStatus_t cublasSgemm(cublasHandle_t handle,
+    cublasOperation_t transa,
+    cublasOperation_t transb,
+    int m, int n, int k, const float *alpha,
+    const float *A, int lda,
+    const float *B, int ldb,
+    const float *beta,
+    float *C, int ldc)
+</code></pre>
+<p>其中 <code>transa</code> 与 <code>transb</code> 分别指定是否对矩阵 <code>A</code>、<code>B</code> 进行转置，<code>m</code>、<code>n</code>、<code>k</code> 定义乘法维度（输出矩阵 $C$ 为 $m \times n$，内积公共维度为 $k$），<code>lda</code>、<code>ldb</code>、<code>ldc</code> 分别为矩阵 <code>A</code>、<code>B</code>、<code>C</code> 的主维度，<code>alpha</code> 与 <code>beta</code> 为缩放系数指针。</p>
+<hr>
+<h2 id="七课程总结与随堂测验">七、课程总结与随堂测验</h2>
+<h3 id="slide-46-gpu-加速技术总结">Slide 46 · GPU 加速技术总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-46.jpg" alt="Slide 46：GPU 加速核心技术总结" loading="lazy" /><figcaption>Slide 46：GPU 加速核心技术总结</figcaption></figure>
+<p><strong>GPU 加速总结</strong>（Summary of GPU Acceleration）：</p>
+<ul>
+<li><strong>面向高效矩阵计算的分块技术</strong>（Tiling for efficient matrix computation）：借助片上共享内存复用数据、显著提高计算访存比；</li>
+<li><strong>合并内存访问</strong>（Coalesced memory access）：对齐线程束访存模式以充分利用 DRAM 突发传输，并结合共享内存填充消除 Bank Conflict；</li>
+<li><strong>稀疏矩阵表示与乘法</strong>（Sparse matrix representation and multiplication）：采用 CSR 压缩格式高效存储非零元素并实现并行 SpMV；</li>
+<li><strong>cuBLAS</strong>：
+<ul>
+<li>开箱即用的高性能向量运算、矩阵-向量乘法与矩阵-矩阵乘法（readily available vector, matrix-vector, matrix-matrix operations）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-47-随堂测验">Slide 47 · 随堂测验</h3>
+<figure class="book-figure"><img src="../assets/slides/lec03-gpu-acceleration/slide-47.jpg" alt="Slide 47：随堂测验封面页" loading="lazy" /><figcaption>Slide 47：随堂测验封面页</figcaption></figure>
+<ul>
+<li><strong>随堂测验</strong>（Quiz）：本页为课堂现场随堂测验环节过渡页，用于检验学生对本讲分块计算、计算访存比、合并访存、共享内存 Bank Conflict 及 CSR 稀疏矩阵乘法的掌握情况。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec02-gpu-programming/"><span class="pager-dir">← 上一节 (L02)</span><span class="pager-title">L02 · GPU 编程基础</span></a>
+        <a class="pager-card next" href="../lec04-dlframework/"><span class="pager-dir">下一节 (L04) →</span><span class="pager-title">L04 · 深度学习框架与自动微分</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程概览与参考资料">一、课程概览与参考资料</a></li><li class="toc-h3"><a href="#slide-01-gpu-性能加速课程封面">Slide 01 · GPU 性能加速（课程封面）</a></li><li class="toc-h3"><a href="#slide-02-推荐教材与官方文档">Slide 02 · 推荐教材与官方文档</a></li><li class="toc-h3"><a href="#slide-03-本讲提纲gpu-加速技术">Slide 03 · 本讲提纲：GPU 加速技术</a></li><li class="toc-h2"><a href="#二访存瓶颈cuda-内存层次与矩阵乘法分块tiling">二、访存瓶颈、CUDA 内存层次与矩阵乘法分块（Tiling）</a></li><li class="toc-h3"><a href="#slide-04-内存访问效率至关重要">Slide 04 · 内存访问效率至关重要</a></li><li class="toc-h3"><a href="#slide-05-矩阵乘法中的线程映射与访存">Slide 05 · 矩阵乘法中的线程映射与访存</a></li><li class="toc-h3"><a href="#slide-06-示例朴素矩阵乘法核函数与算术强度分析">Slide 06 · 示例：朴素矩阵乘法核函数与算术强度分析</a></li><li class="toc-h3"><a href="#slide-07-a100-上的实际峰值算力受限分析">Slide 07 · A100 上的实际峰值算力受限分析</a></li><li class="toc-h3"><a href="#slide-08-gpu-存储层次与访问延迟对比">Slide 08 · GPU 存储层次与访问延迟对比</a></li><li class="toc-h3"><a href="#slide-09-数据加载与实际计算的开销对比">Slide 09 · 数据加载与实际计算的开销对比</a></li><li class="toc-h3"><a href="#slide-10-cuda-设备内存模型">Slide 10 · CUDA 设备内存模型</a></li><li class="toc-h3"><a href="#slide-11-cuda-设备内存的变量声明与作用域">Slide 11 · CUDA 设备内存的变量声明与作用域</a></li><li class="toc-h3"><a href="#slide-12-加速机会复用已加载的矩阵-a-行数据">Slide 12 · 加速机会：复用已加载的矩阵 A 行数据</a></li><li class="toc-h3"><a href="#slide-13-加速机会复用已加载的矩阵-b-列数据">Slide 13 · 加速机会：复用已加载的矩阵 B 列数据</a></li><li class="toc-h3"><a href="#slide-14-矩阵乘法分块tiling第-1-步加载首个数据块">Slide 14 · 矩阵乘法分块（Tiling）：第 1 步加载首个数据块</a></li><li class="toc-h3"><a href="#slide-15-矩阵乘法分块tiling第-2-步计算首个部分和">Slide 15 · 矩阵乘法分块（Tiling）：第 2 步计算首个部分和</a></li><li class="toc-h3"><a href="#slide-16-矩阵乘法分块tiling第-3-步加载下一个数据块">Slide 16 · 矩阵乘法分块（Tiling）：第 3 步加载下一个数据块</a></li><li class="toc-h3"><a href="#slide-17-矩阵乘法分块tiling第-4-步累加更新部分和">Slide 17 · 矩阵乘法分块（Tiling）：第 4 步累加更新部分和</a></li><li class="toc-h3"><a href="#slide-18-矩阵乘法分块tiling第-5678-步持续迭代">Slide 18 · 矩阵乘法分块（Tiling）：第 5、6、7、8 步持续迭代</a></li><li class="toc-h2"><a href="#三内存并行性合并访存与共享内存-bank-conflict">三、内存并行性、合并访存与共享内存 Bank Conflict</a></li><li class="toc-h3"><a href="#slide-19-提纲进度内存并行性">Slide 19 · 提纲进度：内存并行性</a></li><li class="toc-h3"><a href="#slide-20-片上存储资源限制h100-vs-a100">Slide 20 · 片上存储资源限制（H100 vs. A100）</a></li><li class="toc-h3"><a href="#slide-21-线程寄存器配额与分块共享内存占用测算">Slide 21 · 线程寄存器配额与分块共享内存占用测算</a></li><li class="toc-h3"><a href="#slide-22-空间局部性与-dram-突发传输组织">Slide 22 · 空间局部性与 DRAM 突发传输组织</a></li><li class="toc-h3"><a href="#slide-23-合并内存访问高效">Slide 23 · 合并内存访问（高效）</a></li><li class="toc-h3"><a href="#slide-24-非合并内存访问低效">Slide 24 · 非合并内存访问（低效）</a></li><li class="toc-h3"><a href="#slide-25-矩阵转置示例">Slide 25 · 矩阵转置示例</a></li><li class="toc-h3"><a href="#slide-26-矩阵转置的朴素-cuda-实现">Slide 26 · 矩阵转置的朴素 CUDA 实现</a></li><li class="toc-h3"><a href="#slide-27-二维线程索引到原数组与转置数组的映射推导">Slide 27 · 二维线程索引到原数组与转置数组的映射推导</a></li><li class="toc-h3"><a href="#slide-28-思考朴素转置的内存访问是否合并">Slide 28 · 思考：朴素转置的内存访问是否合并？</a></li><li class="toc-h3"><a href="#slide-29-提升访存效率的关键思路引入共享内存">Slide 29 · 提升访存效率的关键思路：引入共享内存</a></li><li class="toc-h3"><a href="#slide-30-基于共享内存的合并访存矩阵转置实现">Slide 30 · 基于共享内存的合并访存矩阵转置实现</a></li><li class="toc-h3"><a href="#slide-31-共享内存存储体冲突bank-conflict">Slide 31 · 共享内存存储体冲突（Bank Conflict）</a></li><li class="toc-h3"><a href="#slide-32-定位共享内存转置代码中的-bank-conflict">Slide 32 · 定位共享内存转置代码中的 Bank Conflict</a></li><li class="toc-h3"><a href="#slide-33-消除-bank-conflict共享内存数组填充1-padding">Slide 33 · 消除 Bank Conflict：共享内存数组填充（+1 Padding）</a></li><li class="toc-h3"><a href="#slide-34-填充后的全新存储体映射结构">Slide 34 · 填充后的全新存储体映射结构</a></li><li class="toc-h2"><a href="#四实时编码分块矩阵乘法-cuda-核函数">四、实时编码：分块矩阵乘法 CUDA 核函数</a></li><li class="toc-h3"><a href="#slide-35-实时编码环节分块矩阵乘法">Slide 35 · 实时编码环节：分块矩阵乘法</a></li><li class="toc-h3"><a href="#slide-36-分块矩阵乘法-cuda-完整核函数">Slide 36 · 分块矩阵乘法 CUDA 完整核函数</a></li><li class="toc-h2"><a href="#五稀疏矩阵存储csr与稀疏矩阵-向量乘法spmv">五、稀疏矩阵存储（CSR）与稀疏矩阵-向量乘法（SpMV）</a></li><li class="toc-h3"><a href="#slide-37-提纲进度稀疏矩阵乘法">Slide 37 · 提纲进度：稀疏矩阵乘法</a></li><li class="toc-h3"><a href="#slide-38-稀疏矩阵压缩行存储格式csr">Slide 38 · 稀疏矩阵压缩行存储格式（CSR）</a></li><li class="toc-h3"><a href="#slide-39-稀疏矩阵-向量乘法spmv串行算法与数据结构实例">Slide 39 · 稀疏矩阵-向量乘法（SpMV）串行算法与数据结构实例</a></li><li class="toc-h3"><a href="#slide-40-稀疏矩阵-向量乘法spmvcuda-并行核函数">Slide 40 · 稀疏矩阵-向量乘法（SpMV）CUDA 并行核函数</a></li><li class="toc-h2"><a href="#六cublas-高性能基础线性代数库">六、cuBLAS 高性能基础线性代数库</a></li><li class="toc-h3"><a href="#slide-41-提纲进度cublas">Slide 41 · 提纲进度：cuBLAS</a></li><li class="toc-h3"><a href="#slide-42-cublas-简介">Slide 42 · cuBLAS 简介</a></li><li class="toc-h3"><a href="#slide-43-cublas-核心-api上下文管理与向量点积">Slide 43 · cuBLAS 核心 API：上下文管理与向量点积</a></li><li class="toc-h3"><a href="#slide-44-cublas-核心-api矩阵-向量乘法cublassgemv">Slide 44 · cuBLAS 核心 API：矩阵-向量乘法（cublasSgemv）</a></li><li class="toc-h3"><a href="#slide-45-cublas-核心-api矩阵-矩阵乘法cublassgemm">Slide 45 · cuBLAS 核心 API：矩阵-矩阵乘法（cublasSgemm）</a></li><li class="toc-h2"><a href="#七课程总结与随堂测验">七、课程总结与随堂测验</a></li><li class="toc-h3"><a href="#slide-46-gpu-加速技术总结">Slide 46 · GPU 加速技术总结</a></li><li class="toc-h3"><a href="#slide-47-随堂测验">Slide 47 · 随堂测验</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 29：DistServe：Goodput 驱动的 PD 分离系统 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="TTFT/TPOT 双 SLO 约束建模、并行策略解耦与集群放置优化" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec29-distserve-hao-zhang/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/" class="active"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L29 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 29：DistServe：Goodput 驱动的 PD 分离系统</h1>
+        <p class="chapter-subtitle">TTFT/TPOT 双 SLO 约束建模、并行策略解耦与集群放置优化</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec29-distserve-hao-zhang/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 UCSD 教授 Hao Zhang 的客座讲座，系统阐述面向有效吞吐量（Goodput）优化的大语言模型预填充-解码分离（Prefill-Decode Disaggregation）架构。内容从 LLM 推理服务的计算与访存特征出发，逐步解析连续批处理（Continuous Batching）的逐轮调度机制及其在服务级别目标（SLO）约束下引发的阶段干扰与并行耦合问题，随后深入剖析 DistServe 的 $X\text{P}Y\text{D}$ 集群放置算法、KV Cache 迁移实现与源码架构，并延伸至 LMCache、DeepSeek-V3 推理部署及 NVIDIA Dynamo 等工业界前沿系统。</p>
+<h2 id="一大语言模型推理服务基础llm-serving">一、大语言模型推理服务基础（LLM Serving）</h2>
+<h3 id="slide-01-讲座主题面向有效吞吐量优化的-prefill-与-decode-分离式-llm-服务">Slide 01 · 讲座主题：面向有效吞吐量优化的 Prefill 与 Decode 分离式 LLM 服务</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-01.jpg" alt="Slide 01：课程标题与主讲人信息" loading="lazy" /><figcaption>Slide 01：课程标题与主讲人信息</figcaption></figure>
+<ul>
+<li><strong>讲座标题</strong>：Disaggregating prefill and decode for goodput-optimized LLM serving（面向有效吞吐量优化的预填充与解码分离式大语言模型服务）。</li>
+<li><strong>主讲人</strong>：Hao Zhang（加州大学圣迭戈分校，UCSD）。</li>
+</ul>
+<hr>
+<h3 id="slide-02-讲座议程总览">Slide 02 · 讲座议程总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-02.jpg" alt="Slide 02：本讲五大核心议题总览" loading="lazy" /><figcaption>Slide 02：本讲五大核心议题总览</figcaption></figure>
+<p>本讲共包含五个核心部分：</p>
+<ol>
+<li><strong>LLM 服务基础</strong>（LLM Serving）</li>
+<li><strong>连续批处理</strong>（Continuous Batching）</li>
+<li><strong>预填充与解码分离架构</strong>（Disaggregated prefill and decode）</li>
+<li><strong>DistServe / Dynamo：核心设计与实现</strong>（DistServe/Dynamo: Key Design and Implementations）</li>
+<li><strong>基于分离架构的系统与模型</strong>（Systems and Models based on Disaggregation）</li>
+</ol>
+<hr>
+<h3 id="slide-03-大语言模型时代典型应用场景与-gpu-算力底座">Slide 03 · 大语言模型时代：典型应用场景与 GPU 算力底座</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-03.jpg" alt="Slide 03：LLM 驱动的五大应用场景与底层 GPU 集群示意图" loading="lazy" /><figcaption>Slide 03：LLM 驱动的五大应用场景与底层 GPU 集群示意图</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：大语言模型时代（The era of Large Language Models, LLMs）。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li>中心为 <strong>LLM</strong> 模型引擎，向外辐射出五大核心应用场景：
+<ul>
+<li><strong>对话交互</strong>（Chatting，代表产品：ChatGPT）</li>
+<li><strong>辅助编程</strong>（Programming，代表产品：GitHub Copilot）</li>
+<li><strong>业务运营自动化</strong>（BizOps）</li>
+<li><strong>内容创作</strong>（Content creation）</li>
+<li><strong>开发者工具</strong>（Dev tools）</li>
+</ul>
+</li>
+<li>底部以红色标注 <strong>由 GPU 提供服务支撑</strong>（Served by GPUs），并展示两张典型 GPU 硬件图（左侧为 PCIe 加速卡形态，右侧为高集成度数据中心 GPU 封装形态）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-04-当下主流-llm-服务系统的核心优化目标吞吐量">Slide 04 · 当下主流 LLM 服务系统的核心优化目标：吞吐量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-04.jpg" alt="Slide 04：主流 LLM 推理框架与 vLLM 吞吐量基准对比图" loading="lazy" /><figcaption>Slide 04：主流 LLM 推理框架与 vLLM 吞吐量基准对比图</figcaption></figure>
+<ul>
+<li><strong>核心论点</strong>：当前的 LLM 服务系统普遍围绕<strong>吞吐量</strong>（Throughput）进行优化（LLM System Today Optimize Throughput）。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li><strong>左侧</strong>：列举业界代表性推理服务系统与生态图标，包括 <strong>vLLM</strong>、<strong>Hugging Face</strong>、<strong>DeepSpeed MII</strong> 与 <strong>NVIDIA</strong>。</li>
+<li><strong>右侧</strong>：引用 vLLM 官方技术博客的性能基准图《Beyond State-of-the-art Performance》：
+<ul>
+<li>重点高亮两项吞吐量指标：<strong>相比 Hugging Face（HF）提升高达 24 倍吞吐量</strong>（24x higher throughput compared to HF）以及 <strong>相比 TGI 提升高达 3.5 倍吞吐量</strong>（3.5x higher throughput than TGI）。</li>
+<li>实验方法说明：从 ShareGPT 数据集采样请求的输入/输出长度。在单输出补全（one output completion）场景下，vLLM 相比 HF 取得 14x–24x 吞吐量提升，相比 TGI 取得 2.2x–2.5x 吞吐量提升。</li>
+<li>柱状图对比（纵轴为吞吐量 Throughput，单位 <code>req/min</code>）：
+<ul>
+<li><strong>LLaMA-13B，A100-40GB</strong>：HF 为 <code>6.4</code>，TGI 为 <code>61.8</code>，vLLM 显著领先。</li>
+<li><strong>LLaMA-7B，A10G</strong>：HF 为 <code>8.3</code>，TGI 为 <code>50.4</code>，vLLM 显著领先。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-05-llm-的自回归推理过程">Slide 05 · LLM 的自回归推理过程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-05.jpg" alt="Slide 05：LLM 逐 token 自回归前向推理流程图" loading="lazy" /><figcaption>Slide 05：LLM 逐 token 自回归前向推理流程图</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（Inference process of LLMs）：
+<ul>
+<li><strong>第 1 步（输入提示词处理）</strong>：将完整输入序列 <code>Artificial | Intelligence | is</code> 送入模型，依次经过 <code>Layer 1</code> 至 <code>Layer N</code> 计算，输出首个生成 token <code>the</code>。</li>
+<li><strong>第 2 步（自回归迭代）</strong>：将上一步生成的 <code>the</code> 作为本步输入送入 <code>Layer 1</code> 至 <code>Layer N</code>，输出下一个 token <code>future</code>。</li>
+<li><strong>第 3 步（继续生成）</strong>：将 <code>future</code> 作为输入送入 <code>Layer 1</code> 至 <code>Layer N</code>，输出 <code>of</code>。</li>
+</ul>
+</li>
+<li><strong>终止条件</strong>：上述循环不断重复，直到生成序列满足以下任一条件（Repeat until the sequence）：
+<ul>
+<li>达到预设的最大序列长度（例如 <code>2048</code> tokens）；</li>
+<li>生成特定结束标记（例如 <code>&lt;|end of sequence|&gt;</code>）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-06-生成式-llm-推理自回归解码与-kv-cache">Slide 06 · 生成式 LLM 推理：自回归解码与 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-06.jpg" alt="Slide 06：预填充阶段、解码阶段与 KV Cache 核心概念" loading="lazy" /><figcaption>Slide 06：预填充阶段、解码阶段与 KV Cache 核心概念</figcaption></figure>
+<ul>
+<li><strong>预填充阶段</strong>（Pre-filling phase，第 0 次迭代）：
+<ul>
+<li>一次性并行处理所有输入 token（Process all input tokens at once）。</li>
+</ul>
+</li>
+<li><strong>解码阶段</strong>（Decoding phase，其余所有迭代）：
+<ul>
+<li>每次迭代仅处理上一步生成的单个新 token（Process a single token generated from previous iteration）。</li>
+</ul>
+</li>
+<li><strong>键值缓存</strong>（Key-value cache）：
+<ul>
+<li>保存历史注意力层计算出的 Key 与 Value 张量供后续迭代复用，从而避免重复计算（Save attention keys and values for the following iterations to avoid recomputation）。</li>
+<li>备注：Woosuk Kwon 已在上一讲（PagedAttention）中详细讲授了 KV Cache 机制。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-07-服务serving与推理inference的本质区别">Slide 07 · 服务（Serving）与推理（Inference）的本质区别</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-07.jpg" alt="Slide 07：大规模在线服务与低并发离线推理的场景对比" loading="lazy" /><figcaption>Slide 07：大规模在线服务与低并发离线推理的场景对比</figcaption></figure>
+<p>本页从批大小 $b$ 与流量形态两个维度区分 <strong>Serving</strong> 与 <strong>Inference</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">Serving（在线服务，左侧）</th>
+<th style="text-align:left">Inference（单次/离线推理，右侧）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>批大小特征</strong></td>
+<td style="text-align:left"><strong>大批量</strong>（large $b$，多用户并发图标）</td>
+<td style="text-align:left"><strong>单请求或极小批量</strong>（$b \to 1$，单用户图标）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>请求与流量特征</strong></td>
+<td style="text-align:left">海量并发请求、在线实时流量（many requests, online traffic）</td>
+<td style="text-align:left">少量请求、低并发或离线流量（fewer requests, low/offline traffic）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>核心优化目标</strong></td>
+<td style="text-align:left">强调<strong>单次查询成本</strong>（emphasize cost-per-query）</td>
+<td style="text-align:left">强调<strong>端到端延迟</strong>（emphasize latency）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-08-llm-在线服务的核心挑战">Slide 08 · LLM 在线服务的核心挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-08.jpg" alt="Slide 08：大批量在线服务场景下的吞吐量与成本等价目标" loading="lazy" /><figcaption>Slide 08：大批量在线服务场景下的吞吐量与成本等价目标</figcaption></figure>
+<ul>
+<li><strong>场景前提</strong>：右上角标注 <strong>large $b$</strong>（多用户高并发服务场景）。</li>
+<li><strong>核心挑战</strong>（Challenge）：如何在高效服务海量用户请求的同时，最小化资金成本（How to efficiently serve many users requests while minimizing the $ cost）。</li>
+<li><strong>等价优化目标</strong>：
+<ul>
+<li>$=$ 最大化<strong>吞吐量</strong>（max <strong>throughput</strong>，原页红色高亮）</li>
+<li>$=$ 最小化 <strong>GPU 使用数量</strong>（min #GPU used）</li>
+<li>$=$ 最大化 <strong>GPU 利用率</strong>（max GPU utilization）</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-09-回顾典型大语言模型单层架构与张量维度">Slide 09 · 回顾：典型大语言模型单层架构与张量维度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-09.jpg" alt="Slide 09：现代 LLaMA 类 Transformer 层的多头注意力与 SwiGLU FFN 张量维度图" loading="lazy" /><figcaption>Slide 09：现代 LLaMA 类 Transformer 层的多头注意力与 SwiGLU FFN 张量维度图</figcaption></figure>
+<p>本页以现代 Transformer 单层（RMSNorm + Self-Attention + SwiGLU FFN）为例，给出精确的权重与激活张量形状（其中 $b$ 为批大小，$s$ 为序列长度，$h$ 为隐藏层维度，$n$ 为注意力头数，$d$ 为单头维度，$i$ 为 FFN 中间层维度）：</p>
+<ul>
+<li><strong>左侧：多头自注意力子层（Self-Attention）</strong>：
+<ol>
+<li><strong>RMS Norm</strong>：权重 $W_{\text{RMS1}}$ 形状为 $(h,)$，输出激活形状为 $(b, s, h)$。</li>
+<li><strong>QKV 线性投影</strong>：分别乘以权重 $W_Q, W_K, W_V$，各自形状为 $(h, n, d)$，得到张量 $Q, K, V$，形状均为 $(b, s, n, d)$。</li>
+<li><strong>缩放点积注意力</strong>：计算 $\operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt{d}}\right)$，得到注意力分数矩阵，形状为 $(b, n, s, s)$。</li>
+<li><strong>加权求和（Multiply $V$）</strong>：与形状为 $(b, s, n, d)$ 的 $V$ 相乘，输出形状为 $(b, s, n, d)$。</li>
+<li><strong>输出投影（Output）</strong>：乘以权重 $W_{\text{Output}}$（形状 $(h, h)$），得到形状为 $(b, s, h)$ 的输出张量。</li>
+</ol>
+</li>
+<li><strong>右侧：前馈网络子层（SwiGLU FFN）</strong>：
+<ol>
+<li><strong>RMS Norm</strong>：权重 $W_{\text{RMS2}}$ 形状为 $(h,)$，输出激活形状为 $(b, s, h)$。</li>
+<li><strong>门控与升维投影</strong>：并行乘以 $W_{\text{gate}}$（形状 $(h, i)$）和 $W_{\text{up}}$（形状 $(h, i)$），得到 <code>gate</code> 与 <code>up</code> 张量，形状均为 $(b, s, i)$。</li>
+<li><strong>SwiGLU 激活</strong>：逐元素门控融合，输出形状仍为 $(b, s, i)$。</li>
+<li><strong>降维投影（Down）</strong>：乘以权重 $W_{\text{down}}$（形状 $(i, h)$），还原为形状 $(b, s, h)$ 的隐藏状态。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-10-回顾llm-推理的计算访存与通信特征">Slide 10 · 回顾：LLM 推理的计算、访存与通信特征</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-10.jpg" alt="Slide 10：Transformer 单层推理的计算、访存、通信特征及思考问题" loading="lazy" /><figcaption>Slide 10：Transformer 单层推理的计算、访存、通信特征及思考问题</figcaption></figure>
+<p>结合上方单层架构图，LLM 推理系统呈现出三大维度特征：</p>
+<ul>
+<li><strong>计算（Compute）</strong>：
+<ul>
+<li><strong>Prefill 阶段</strong>：包含注意力计算与大规模通用矩阵乘（large GEMM），计算形态与模型训练阶段基本一致（mostly same with training）。</li>
+<li><strong>Decode 阶段</strong>：每步仅输入单个 token（$s = 1$），线性层中的矩阵乘（GEMM）退化为矩阵-向量乘（GEMV）。</li>
+</ul>
+</li>
+<li><strong>显存（Memory）</strong>：
+<ul>
+<li><strong>新增要素</strong>：KV Cache 成为推理阶段特有的动态显存占用。</li>
+</ul>
+</li>
+<li><strong>通信（Communication）</strong>：
+<ul>
+<li>分布式并行通信模式与训练阶段基本一致（mostly same with training）。</li>
+</ul>
+</li>
+<li><strong>核心设问</strong>（红色高亮）：<strong>批大小 $b$ 如何改变上述计算与访存图景？</strong>（Q: how batch size $b$ changes the picture?）</li>
+</ul>
+<hr>
+<h3 id="slide-11-本讲切入点批大小-b-对推理特征的影响">Slide 11 · 本讲切入点：批大小 $b$ 对推理特征的影响</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-11.jpg" alt="Slide 11：明确本讲核心关注点为批大小 b 对推理性能图景的影响" loading="lazy" /><figcaption>Slide 11：明确本讲核心关注点为批大小 b 对推理性能图景的影响</figcaption></figure>
+<p>本页延续 Slide 10 的架构图与计算/显存/通信特征总结，将右下角红色提问进一步聚焦为本讲的核心研究主线：</p>
+<ul>
+<li><strong>计算</strong>：Prefill 为注意力与大 GEMM（与训练类似）；Decode 阶段 $s = 1$，GEMM 退化为 GEMV。</li>
+<li><strong>显存</strong>：新增 KV Cache。</li>
+<li><strong>通信</strong>：与训练基本相同。</li>
+<li><strong>核心聚焦</strong>（红色高亮）：<strong>我们的关注点在于——批大小 $b$ 如何改变整个图景？</strong>（Our focus: how batch size $b$ changes the picture?）</li>
+</ul>
+<hr>
+<h3 id="slide-12-大批量服务场景下的潜在瓶颈">Slide 12 · 大批量服务场景下的潜在瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-12.jpg" alt="Slide 12：大批量服务在 Prefill 批处理、Decode 不定长与 KV Cache 显存上的瓶颈" loading="lazy" /><figcaption>Slide 12：大批量服务在 Prefill 批处理、Decode 不定长与 KV Cache 显存上的瓶颈</figcaption></figure>
+<p>在右上角 <strong>large $b$</strong> 的高并发在线服务场景下，上述架构暴露出三类关键瓶颈：</p>
+<ul>
+<li><strong>计算瓶颈（Compute）</strong>：
+<ul>
+<li><strong>Prefill 阶段</strong>：不同用户提示词具有<strong>不同的输入长度</strong>（different length），如何将变长输入高效组成一个批次？（Different prompts have different length: how to batch?）</li>
+<li><strong>Decode 阶段</strong>：不同提示词将生成<strong>不同且事先未知数量的输出 token</strong>（different, unknown #generated tokens），导致同一批次内请求完成时间参差不齐。</li>
+</ul>
+</li>
+<li><strong>显存瓶颈（Memory）</strong>：
+<ul>
+<li><strong>新增压力</strong>：KV Cache 总容量随批大小 $b$ 线性增长（KV cache size grows with $b$），成为制约最大并发度的核心瓶颈。</li>
+<li><strong>已有解法</strong>（绿色高亮）：<strong>PagedAttention</strong>（通过分页虚拟显存管理消除 KV Cache 碎片）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="二连续批处理continuous-batching">二、连续批处理（Continuous Batching）</h2>
+<h3 id="slide-13-议程推进进入连续批处理">Slide 13 · 议程推进：进入连续批处理</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-13.jpg" alt="Slide 13：议程页，已完成 LLM Serving，进入 Continuous Batching" loading="lazy" /><figcaption>Slide 13：议程页，已完成 LLM Serving，进入 Continuous Batching</figcaption></figure>
+<p>已完成第一部分（黑色显示），接下来进入第二部分：</p>
+<ul>
+<li><strong>LLM Serving</strong>（已完成）</li>
+<li><strong>Continuous Batching</strong>（即将展开）</li>
+<li>Disaggregated prefill and decode</li>
+<li>DistServe/Dynamo: Key Design and Implementations</li>
+<li>Systems and Models based on Disaggregation</li>
+</ul>
+<hr>
+<h3 id="slide-14-单个请求的-llm-解码时间线">Slide 14 · 单个请求的 LLM 解码时间线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-14.jpg" alt="Slide 14：单条序列从 Prefill 到逐轮 Decode 直至生成 END 标记的时间线手绘图" loading="lazy" /><figcaption>Slide 14：单条序列从 Prefill 到逐轮 Decode 直至生成 END 标记的时间线手绘图</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（LLM Decoding Timeline）：
+<ul>
+<li>横轴表示序列的 token 槽位 $T_1, T_2, \dots, T_8$；纵轴箭头向下表示<strong>生成迭代轮次</strong>（Generation Iteration）。</li>
+<li><strong>第 0 行</strong>：初始空状态。</li>
+<li><strong>第 1 行（Prefill）</strong>：一次性填充 3 个黄色输入提示词 token（$T_1, T_2, T_3$）。</li>
+<li><strong>第 2–4 行（Decode）</strong>：每次迭代自回归追加 1 个蓝色输出 token，依次占据 $T_4$、$T_5$、$T_6$。</li>
+<li><strong>第 5 行（终止）</strong>：在第 7 个位置 $T_7$ 生成红色 <code>END</code> 结束标记，解码结束，剩余槽位 $T_8$ 未使用。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-15-静态批处理请求以提升-gpu-性能及其缺陷">Slide 15 · 静态批处理请求以提升 GPU 性能及其缺陷</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-15.jpg" alt="Slide 15：4 条请求采用静态批处理导致 GPU 空转气泡的手绘对比图" loading="lazy" /><figcaption>Slide 15：4 条请求采用静态批处理导致 GPU 空转气泡的手绘对比图</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（Batching Requests to Improve GPU Performance）：
+<ul>
+<li>图中同时批处理 4 条序列 $S_1, S_2, S_3, S_4$，横轴为 $T_1 \dots T_8$：
+<ul>
+<li><strong>左图（初始阶段）</strong>：各序列提示词长度（黄色）各异，完成预填充并生成首个蓝色 token：$S_1$ 有 3 个黄色 + $T_4$ 蓝色，$S_2$ 有 2 个黄色 + $T_3$ 蓝色，$S_3$ 有 3 个黄色 + $T_4$ 蓝色，$S_4$ 有 4 个黄色 + $T_5$ 蓝色。</li>
+<li><strong>右图（静态批处理执行完毕）</strong>：$S_3$ 在 $T_5$ 率先生成 <code>END</code>，$S_1$ 在 $T_6$ 生成 <code>END</code>，$S_4$ 在 $T_7$ 生成 <code>END</code>，而 $S_2$ 一直运行到 $T_8$ 才结束。其余三条序列提前结束后留下大量空白格，GPU 槽位被迫空等最长序列 $S_2$ 完成。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>静态批处理的问题</strong>（Issues with static batching）：
+<ul>
+<li>不同请求可能在不同的迭代轮次完成（Requests may complete at different iterations）；</li>
+<li>造成大量空闲 GPU 计算周期（Idle GPU cycles）；</li>
+<li>新到达的请求无法立即开始执行，必须等待整批结束（New requests cannot start immediately）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-16-连续批处理continuous-batching">Slide 16 · 连续批处理（Continuous Batching）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-16.jpg" alt="Slide 16：Orca 迭代级连续批处理立即填补已完成序列空槽的手绘图" loading="lazy" /><figcaption>Slide 16：Orca 迭代级连续批处理立即填补已完成序列空槽的手绘图</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>：
+<ul>
+<li><strong>左图</strong>：与 Slide 15 相同的 4 条初始序列 $S_1 \dots S_4$。</li>
+<li><strong>右图（连续批处理）</strong>：改为<strong>迭代级调度</strong>（iteration-level scheduling）。只要批次中任意序列生成红色 <code>END</code> 结束，下一轮迭代立即从等待队列接入新请求填补空槽：
+<ul>
+<li>$S_3$ 在 $T_5$ 结束后，新请求 $S_5$ 立即在 $T_6, T_7$ 执行预填充（黄色），并在 $T_8$ 生成首个解码 token（蓝色）；</li>
+<li>$S_1$ 在 $T_6$ 结束后，新请求 $S_6$ 立即在 $T_7, T_8$ 进入执行（黄色）；</li>
+<li>$S_4$ 在 $T_7$ 结束后，新请求 $S_7$ 立即在 $T_8$ 进入执行（黄色）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>核心收益</strong>（Benefits）：
+<ul>
+<li>显著提高 <strong>GPU 利用率</strong>（Higher GPU utilization）；</li>
+<li>新到达请求可<strong>立即开始执行</strong>（New requests can start immediately），大幅降低排队延迟。</li>
+</ul>
+</li>
+<li><strong>文献来源</strong>：<em>Orca: A Distributed Serving System for Transformer-Based Generative Models</em>, OSDI'22。</li>
+</ul>
+<hr>
+<h3 id="slide-17-连续批处理逐步演练1接收新请求-r1-与-r2">Slide 17 · 连续批处理逐步演练（1）：接收新请求 R1 与 R2</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-17.jpg" alt="Slide 17：CPU 请求池接收到 R1 与 R2，GPU 执行引擎尚处于空闲状态" loading="lazy" /><figcaption>Slide 17：CPU 请求池接收到 R1 与 R2，GPU 执行引擎尚处于空闲状态</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：系统接收到两条新请求 R1 与 R2（Receives two new requests R1 and R2）。</li>
+<li><strong>系统状态图示</strong>：
+<ul>
+<li><strong>左侧——请求池（Request Pool，位于 CPU）</strong>：暂存新到达的两条请求：
+<ul>
+<li><code>R1: optimizing ML systems</code></li>
+<li><code>R2: LLM serving is</code></li>
+</ul>
+</li>
+<li><strong>右侧——执行引擎（Execution Engine，位于 GPU）</strong>：配置最大服务批大小为 3（Maximum serving batch size = 3），当前为空。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-18-连续批处理逐步演练2第-1-轮迭代开始处理-r1-与-r2">Slide 18 · 连续批处理逐步演练（2）：第 1 轮迭代开始处理 R1 与 R2</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-18.jpg" alt="Slide 18：R1 与 R2 被调度至 GPU 执行引擎开始 Iteration 1" loading="lazy" /><figcaption>Slide 18：R1 与 R2 被调度至 GPU 执行引擎开始 Iteration 1</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：第 1 轮迭代（Iteration 1）：调度并处理 R1 与 R2（Iteration 1: decode R1 and R2，注：对新请求而言首轮即执行预填充并产出首个输出 token）。</li>
+<li><strong>系统状态图示</strong>：
+<ul>
+<li><strong>CPU 请求池</strong>：已清空。</li>
+<li><strong>GPU 执行引擎</strong>（最大批大小 = 3）：装入 <code>R1: optimizing ML systems</code> 与 <code>R2: LLM serving is</code>，右侧循环图标指示当前处于 <strong>Iteration 1</strong>，尚余 1 个空闲槽位。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-19-连续批处理逐步演练3追问如何批处理变长预填充">Slide 19 · 连续批处理逐步演练（3）：追问——如何批处理变长预填充？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-19.jpg" alt="Slide 19：对照 Transformer 计算图追问如何对变长输入 R1 与 R2 进行批处理" loading="lazy" /><figcaption>Slide 19：对照 Transformer 计算图追问如何对变长输入 R1 与 R2 进行批处理</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：第 1 轮迭代处理 R1 与 R2。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li>左侧再次展示 Transformer 单层张量维度图（含 $(b, s, h)$ 与 $(b, n, s, s)$ 等形状）；</li>
+<li>右侧 GPU 执行引擎用红色方框同时圈出 <code>R1: optimizing ML systems</code> 与 <code>R2: LLM serving is</code>，并以红色醒目提问：<strong>Q: How to batch these?</strong>（如何将这两条长度不同的序列合批计算？）。</li>
+</ul>
+</li>
+<li><strong>核心工程洞察</strong>：R1 与 R2 的输入 token 长度 $s$ 不同，若强行拼接为规整三维张量 $(b, s, h)$ 需要大量无效填充（padding）；实际上，RMSNorm、线性投影（$W_Q, W_K, W_V, W_{\text{Output}}$）与 FFN 都是逐 token 独立运算，可将所有序列的 token 沿 token 维展平拼接为 $(\sum s_i, h)$ 直接执行高效大矩阵乘（GEMM），仅在 Attention 算子内按各自序列边界分别计算（即 Orca 提出的选择性批处理 / ragged batching）。</li>
+</ul>
+<hr>
+<h3 id="slide-20-连续批处理逐步演练4接收-r3-并完成-r1r2-首轮生成">Slide 20 · 连续批处理逐步演练（4）：接收 R3 并完成 R1、R2 首轮生成</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-20.jpg" alt="Slide 20：R1 与 R2 分别生成首个新 token，同时新请求 R3 到达 CPU 请求池" loading="lazy" /><figcaption>Slide 20：R1 与 R2 分别生成首个新 token，同时新请求 R3 到达 CPU 请求池</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：接收到新请求 R3；同时完成 R1 与 R2 在第 1 轮的推理计算（Receive a new request R3; finish decoding R1 and R2）。</li>
+<li><strong>系统状态图示</strong>：
+<ul>
+<li><strong>CPU 请求池</strong>：新到达 <code>R3: A man</code>。</li>
+<li><strong>GPU 执行引擎（Iteration 1 结束）</strong>：
+<ul>
+<li><code>R1: optimizing ML systems requires</code>（黄色高亮新生成 token <code>requires</code>）</li>
+<li><code>R2: LLM serving is critical.</code>（黄色高亮新生成 token <code>critical.</code>）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-21-连续批处理逐步演练5追问如何批处理解码阶段的单-token-输入">Slide 21 · 连续批处理逐步演练（5）：追问——如何批处理解码阶段的单 token 输入？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-21.jpg" alt="Slide 21：红框标出 R1 与 R2 的新生成单 token，追问解码阶段批处理机制" loading="lazy" /><figcaption>Slide 21：红框标出 R1 与 R2 的新生成单 token，追问解码阶段批处理机制</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：完成第 1 轮后，准备对 R1 和 R2 执行下一步自回归解码。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li>右侧用两个红色小方框分别圈出 R1 的单个新 token <code>requires</code> 与 R2 的单个新 token <code>critical.</code>，再次提出问题：<strong>Q: How to batch these?</strong></li>
+</ul>
+</li>
+<li><strong>核心工程洞察</strong>：借助 KV Cache，R1 与 R2 在下一轮解码中都只需输入 1 个新 token（$s = 1$），因此线性层与 FFN 可以天然拼成形状为 $(b, 1, h)$ 的规整批次做 GEMM；但两者对应的历史上下文长度（KV Cache 长度）不同，因此 Attention 算子仍需读取各自独立长度的 KV Cache 分开计算。</li>
+</ul>
+<hr>
+<h3 id="slide-22-传统批处理静态批处理在第-2-轮迭代的行为">Slide 22 · 传统批处理（静态批处理）在第 2 轮迭代的行为</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-22.jpg" alt="Slide 22：传统批处理下 R3、R4、R5 全部阻塞在 CPU 请求池等待 R1 和 R2 彻底结束" loading="lazy" /><figcaption>Slide 22：传统批处理下 R3、R4、R5 全部阻塞在 CPU 请求池等待 R1 和 R2 彻底结束</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：传统批处理（Traditional Batching）。</li>
+<li><strong>对比演示</strong>（Iteration 2）：
+<ul>
+<li><strong>CPU 请求池</strong>：尽管 GPU 最大批大小为 3 且当前仅有 2 条请求在跑，新到达的 <code>R3: A man</code>、<code>R4: A dog is</code>、<code>R5: How are</code> 全部被迫滞留在 CPU 请求池中无法入队。</li>
+<li><strong>GPU 执行引擎（Iteration 2）</strong>：继续只运行 R1 与 R2：
+<ul>
+<li><code>R1: optimizing ML systems requires ML</code>（新生成 <code>ML</code>）</li>
+<li><code>R2: LLM serving is critical. &lt;EOS&gt;</code>（生成终止符 <code>&lt;EOS&gt;</code>，但在传统批处理下仍无法立即释放槽位给新请求）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-23-连续批处理在第-2-轮迭代的行为">Slide 23 · 连续批处理在第 2 轮迭代的行为</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-23.jpg" alt="Slide 23：连续批处理在 Iteration 2 立即接纳 R3 与 R1、R2 同批运行" loading="lazy" /><figcaption>Slide 23：连续批处理在 Iteration 2 立即接纳 R3 与 R1、R2 同批运行</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：第 2 轮迭代同时处理 R1、R2、R3；期间接收 R4、R5；本轮结束后 R2 完成（Iteration 2: decode R1, R2, R3; receive R4, R5; R2 completes）。</li>
+<li><strong>系统状态图示</strong>：
+<ul>
+<li><strong>CPU 请求池</strong>：仅剩新到达的 <code>R4: A dog is</code> 与 <code>R5: How are</code> 等待空位。</li>
+<li><strong>GPU 执行引擎（Iteration 2，已满载 3/3）</strong>：
+<ul>
+<li>新接入的 <code>R3: A man</code>（执行 Prefill）</li>
+<li><code>R1: optimizing ML systems requires ML</code>（执行 Decode）</li>
+<li><code>R2: LLM serving is critical. &lt;EOS&gt;</code>（执行 Decode 并产出 <code>&lt;EOS&gt;</code> 结束）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-24-连续批处理逐步演练6追问如何将预填充与解码混批">Slide 24 · 连续批处理逐步演练（6）：追问——如何将预填充与解码混批？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-24.jpg" alt="Slide 24：红框同时圈出预填充请求 R3 与单 token 解码请求 R1、R2，揭示混批关键问题" loading="lazy" /><figcaption>Slide 24：红框同时圈出预填充请求 R3 与单 token 解码请求 R1、R2，揭示混批关键问题</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：第 2 轮迭代同时包含处于预填充阶段的 R3 以及处于解码阶段的 R1、R2。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li>右侧红框分别圈出完整的提示词 <code>R3: A man</code>（多 token Prefill）、R1 的单 token <code>ML</code> 以及 R2 的单 token <code>&lt;EOS&gt;</code>，并发出最关键的一问：<strong>Q: How to batch these?</strong></li>
+</ul>
+</li>
+<li><strong>核心工程洞察</strong>：这一步正是连续批处理落地的关键所在——将 R3 的所有输入 token 与 R1、R2 各自的单 token 拼接为统一的一维 token 序列送入共享权重的线性投影与 FFN 算子（实现权重读取摊销），同时在 Attention 层采用选择性批处理分别执行 Prefill 注意力与 Decode 注意力。这也为后文揭示「Prefill 与 Decode 混批引发相互干扰」埋下伏笔。</li>
+</ul>
+<hr>
+<h3 id="slide-25-传统批处理与连续批处理的并排对比">Slide 25 · 传统批处理与连续批处理的并排对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-25.jpg" alt="Slide 25：第 2 轮迭代中传统批处理与连续批处理的 GPU 槽位利用率并排对比" loading="lazy" /><figcaption>Slide 25：第 2 轮迭代中传统批处理与连续批处理的 GPU 槽位利用率并排对比</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（Traditional vs. Continuous Batching，Iteration 2）：
+<ul>
+<li><strong>左侧（CPU 请求池）</strong>：R4、R5 在队列中等待；<code>R3: A man</code> 以灰色标示（在传统批处理下仍滞留池中，而在连续批处理下已被移出进入 GPU）。</li>
+<li><strong>中间（传统批处理 GPU 引擎）</strong>：最大批大小 = 3，仅运行 R1 与 R2（2/3 利用率），1 个槽位白白闲置。</li>
+<li><strong>右侧（连续批处理 GPU 引擎）</strong>：最大批大小 = 3，同时运行 R3、R1、R2（3/3 满载运行）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-26-连续批处理第-2-轮迭代结束状态">Slide 26 · 连续批处理第 2 轮迭代结束状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-26.jpg" alt="Slide 26：第 2 轮迭代结束时 R2 生成 EOS 准备退出，R4 和 R5 在请求池待命" loading="lazy" /><figcaption>Slide 26：第 2 轮迭代结束时 R2 生成 EOS 准备退出，R4 和 R5 在请求池待命</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：Iteration 2 结束，R2 已生成 <code>&lt;EOS&gt;</code> 标记完成，即将立即退出 GPU 执行引擎；此时 CPU 请求池中有 <code>R4: A dog is</code> 与 <code>R5: How are</code> 待调度，GPU 引擎内有 R3、R1 与已完成的 R2。</li>
+</ul>
+<hr>
+<h3 id="slide-27-连续批处理逐步演练7第-3-轮迭代退出-r2-并接入-r4">Slide 27 · 连续批处理逐步演练（7）：第 3 轮迭代退出 R2 并接入 R4</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-27.jpg" alt="Slide 27：Iteration 3 立即移出已完成的 R2 并调度 R4 进入 GPU 与 R1、R3 并行计算" loading="lazy" /><figcaption>Slide 27：Iteration 3 立即移出已完成的 R2 并调度 R4 进入 GPU 与 R1、R3 并行计算</figcaption></figure>
+<ul>
+<li><strong>当前步骤</strong>：第 3 轮迭代处理 R1、R3、R4（Iteration 3: decode R1, R3, R4）。</li>
+<li><strong>系统状态图示</strong>：
+<ul>
+<li><strong>CPU 请求池</strong>：仅剩 <code>R5: How are</code> 继续等待。</li>
+<li><strong>GPU 执行引擎（Iteration 3，保持 3/3 满载）</strong>：
+<ul>
+<li><code>R3: A man is</code>（进入解码阶段，新生成黄色 token <code>is</code>）</li>
+<li><code>R1: optimizing ML systems requires ML</code>（继续解码）</li>
+<li><code>R4: A dog is</code>（立即顶替已退出的 R2 空位，启动预填充）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-28-小结连续批处理的优势">Slide 28 · 小结：连续批处理的优势</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-28.jpg" alt="Slide 28：连续批处理核心收益总结——相比静态批处理吞吐量最高提升 10 倍" loading="lazy" /><figcaption>Slide 28：连续批处理核心收益总结——相比静态批处理吞吐量最高提升 10 倍</figcaption></figure>
+<ul>
+<li>更高效地处理<strong>提前完成</strong>（early-finished）与<strong>延迟到达</strong>（late-arrived）的请求；</li>
+<li>显著提升 <strong>GPU 利用率</strong>（Improve GPU utilization）；</li>
+<li>相比静态批处理，连续批处理可将服务吞吐量提升高达 <strong>10 倍</strong>（Continuous Batching can improve the throughput by 10x compared to static batching）。</li>
+</ul>
+<hr>
+<h2 id="三预填充与解码分离disaggregated-prefill-and-decode">三、预填充与解码分离（Disaggregated Prefill and Decode）</h2>
+<h3 id="slide-29-议程推进进入-prefill-与-decode-分离架构">Slide 29 · 议程推进：进入 Prefill 与 Decode 分离架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-29.jpg" alt="Slide 29：议程页，已完成前两部分，进入 Disaggregated prefill and decode" loading="lazy" /><figcaption>Slide 29：议程页，已完成前两部分，进入 Disaggregated prefill and decode</figcaption></figure>
+<p>已完成前两部分（黑色显示），接下来进入本讲核心第三部分：</p>
+<ul>
+<li><strong>LLM Serving</strong>（已完成）</li>
+<li><strong>Continuous Batching</strong>（已完成）</li>
+<li><strong>Disaggregated prefill and decode</strong>（即将展开）</li>
+<li>DistServe/Dynamo: Key Design and Implementations</li>
+<li>Systems and Models based on Disaggregation</li>
+</ul>
+<hr>
+<h3 id="slide-30-反思现状只追求高吞吐量足够吗">Slide 30 · 反思现状：只追求高吞吐量足够吗？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-30.jpg" alt="Slide 30：重温主流 LLM 系统追求高吞吐量的现状，引出对延迟 SLO 与有效吞吐量的反思" loading="lazy" /><figcaption>Slide 30：重温主流 LLM 系统追求高吞吐量的现状，引出对延迟 SLO 与有效吞吐量的反思</figcaption></figure>
+<p>本页再次回顾 Slide 04 展示的行业现状（vLLM、Hugging Face、DeepSpeed MII、NVIDIA 等系统普遍以最高 <code>req/min</code> 吞吐量为首要宣传指标，如 vLLM 相比 HF 提升 24 倍、相比 TGI 提升 3.5 倍），以此作为转折点提出核心质疑：<strong>单纯追求原始吞吐量（Throughput）是否等同于真实的线上服务质量？</strong></p>
+<hr>
+<h3 id="slide-31-动机不同应用拥有截然不同的服务级别目标slo">Slide 31 · 动机：不同应用拥有截然不同的服务级别目标（SLO）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-31.jpg" alt="Slide 31：TTFT 与 TPOT 双延迟指标定义及聊天机器人与文本摘要场景 SLO 差异对比" loading="lazy" /><figcaption>Slide 31：TTFT 与 TPOT 双延迟指标定义及聊天机器人与文本摘要场景 SLO 差异对比</figcaption></figure>
+<p>线上交互式 LLM 应用对用户体验的核心衡量包含两个独立延迟指标：</p>
+<ul>
+<li><strong>TTFT（Time to First Token，首字延迟）</strong>：
+<ul>
+<li>定义为初始响应时间（Initial response time），图中以一条较长的绿色水平条表示预填充计算耗时。</li>
+</ul>
+</li>
+<li><strong>TPOT（Time Per Output Token，单 token 输出延迟）</strong>：
+<ul>
+<li>定义为相邻两个生成 token 之间的平均时间间隔（Average time between two subsequent generated tokens），图中以一连串等距蓝色色块表示逐 token 解码过程。</li>
+</ul>
+</li>
+<li><strong>典型应用的差异化 SLO 需求</strong>：
+<ul>
+<li><strong>聊天机器人（Chatbot，对话图标）</strong>：
+<ul>
+<li><strong>TTFT 要求严格</strong>：需要极快的初始响应（Fast initial response，绿色条较短）；</li>
+<li><strong>TPOT 要求相对宽松</strong>：只需超过人类阅读速度即可，例如 P99 延迟 $= 250\text{ ms}$（Human reading speed, P99 latency = 250ms，蓝色色块较宽）。</li>
+</ul>
+</li>
+<li><strong>文本摘要/数据生成（Summarization，书本图标）</strong>：
+<ul>
+<li><strong>TTFT 要求宽松</strong>：用户能够容忍较长的初始文档阅读与等待时间（User can tolerate longer initial response，绿色条较长）；</li>
+<li><strong>TPOT 要求极严</strong>：后台批式数据输出生成需要极高的逐字产出速率，例如 P99 延迟 $= 35\text{ ms}$（Data output generation, P99 latency = 35ms，蓝色色块极窄）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-32-高吞吐量-高有效吞吐量1原始吞吐量定义">Slide 32 · 高吞吐量 ≠ 高有效吞吐量（1）：原始吞吐量定义</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-32.jpg" alt="Slide 32：10 条请求在 1 秒内完成的 TTFT 与 TPOT 分布图，吞吐量为 10 rps" loading="lazy" /><figcaption>Slide 32：10 条请求在 1 秒内完成的 TTFT 与 TPOT 分布图，吞吐量为 10 rps</figcaption></figure>
+<ul>
+<li><strong>核心命题</strong>：<strong>高吞吐量不等于高有效吞吐量</strong>（High Throughput $\neq$ High Goodput）。</li>
+<li><strong>图示与计算</strong>：
+<ul>
+<li>左侧柱状图展示某系统在 1 秒内完成的 10 条请求：纵轴向上（绿色柱）为每条请求的 <strong>TTFT</strong>，纵轴向下（蓝色柱）为每条请求的 <strong>TPOT</strong>（图注：Suppose 10 requests complete within 1 second...）。</li>
+<li><strong>原始吞吐量定义</strong>：
+\[\text{Throughput} = \frac{\text{completed requests}}{\text{time}} = 10\text{ rps}\]</li>
+<li>右侧引出推论开端：一个<strong>高吞吐量系统</strong>（High Throughput System）……</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-33-高吞吐量-高有效吞吐量2引入-slo-过滤后的有效吞吐量">Slide 33 · 高吞吐量 ≠ 高有效吞吐量（2）：引入 SLO 过滤后的有效吞吐量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-33.jpg" alt="Slide 33：叠加 TTFT 200ms 与 TPOT 50ms 红色 SLO 阈值线后，仅 3 条请求达标，Goodput 骤降至 3 rps" loading="lazy" /><figcaption>Slide 33：叠加 TTFT 200ms 与 TPOT 50ms 红色 SLO 阈值线后，仅 3 条请求达标，Goodput 骤降至 3 rps</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>：
+<ul>
+<li>在下方副本图中加入两条红色虚线代表 <strong>SLO 延迟标准</strong>（under SLO criteria）：上方 <code>TTFT ≤ 200ms</code>，下方 <code>TPOT ≤ 50ms</code>。</li>
+<li>经过筛选后，10 条已完成请求中<strong>仅有 3 条</strong>同时落入两条红线以内（高亮深绿与深蓝柱），其余 7 条均违反了 TTFT 或 TPOT 约束（变淡显示；图注：... but only 3 (out of 10) hold the latency target）。</li>
+</ul>
+</li>
+<li><strong>有效吞吐量（Goodput）定义</strong>：
+\[\text{Goodput} = \frac{\text{completed requests within SLO}}{\text{time}} = 3\text{ rps}\]</li>
+<li><strong>结论</strong>：高吞吐量系统在 SLO 约束下依然可能出现<strong>极低的有效吞吐量</strong>（High Throughput System ... can have Low Goodput!）。</li>
+</ul>
+<hr>
+<h3 id="slide-34-高吞吐量-高有效吞吐量3低有效吞吐量导致糟糕的用户体验">Slide 34 · 高吞吐量 ≠ 高有效吞吐量（3）：低有效吞吐量导致糟糕的用户体验</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-34.jpg" alt="Slide 34：醒目总结框强调高吞吐量仍可能导致低有效吞吐量与糟糕的用户体验" loading="lazy" /><figcaption>Slide 34：醒目总结框强调高吞吐量仍可能导致低有效吞吐量与糟糕的用户体验</figcaption></figure>
+<p>本页在 Slide 33 的基础上叠加醒目结论卡片：</p>
+<ul>
+<li><strong>高吞吐量系统仍可能表现为低有效吞吐量 $\Rightarrow$ 糟糕的用户体验</strong>（High Throughput can still have Low Goodput $\Rightarrow$ Poor UX）。</li>
+<li>这一洞察确立了后续系统设计的新优化北极星：<strong>最大化单位 GPU 的有效吞吐量（Per-GPU Goodput）</strong>，而非盲目拉高无视延迟的原始吞吐量。</li>
+</ul>
+<hr>
+<h3 id="slide-35-回顾传统连续批处理的单-gpu-混布执行模式">Slide 35 · 回顾：传统连续批处理的单 GPU 混布执行模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-35.jpg" alt="Slide 35：单 GPU Worker 同时承接请求执行连续批处理的架构示意图" loading="lazy" /><figcaption>Slide 35：单 GPU Worker 同时承接请求执行连续批处理的架构示意图</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（Recall: Continuous Batching）：
+<ul>
+<li>展示混布（Colocation）模式下，新到达的请求（Request）被统一路由到同一个 <strong>GPU Worker</strong> 上，在同一块（或同一组）GPU 内共享算力与显存、按时间线（Timeline）交替或混批执行 Prefill 与 Decode 阶段。</li>
+<li>注：该页原件为嵌入式演示动画首帧（左上角附有动画导语 “Disaggregation is a technique that...”），用于引出下一组页面对混布机制的拆解。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-36-prefill-与-decode-截然不同的硬件资源特征">Slide 36 · Prefill 与 Decode 截然不同的硬件资源特征</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-36.jpg" alt="Slide 36：Prefill 计算受限与 Decode 访存受限的资源瓶颈特征对比" loading="lazy" /><figcaption>Slide 36：Prefill 计算受限与 Decode 访存受限的资源瓶颈特征对比</figcaption></figure>
+<ul>
+<li><strong>Prefill（预填充阶段，绿色长条）</strong>：
+<ul>
+<li><strong>计算受限</strong>（Compute-bound）；</li>
+<li>单个请求的预填充计算就足以打满 GPU 算力（One prefill saturates compute）。</li>
+</ul>
+</li>
+<li><strong>Decode（解码阶段，蓝色离散短块）</strong>：
+<ul>
+<li><strong>访存受限</strong>（Memory-bound）；</li>
+<li>每步仅处理 1 个 token 却需读取全部模型权重与历史 KV Cache，必须将大量请求合批在一起才能饱和 GPU 算力（Must batch a lot of requests together to saturate compute）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-37-混布问题一连续批处理引发-prefill-decode-严重相互干扰双请求对比">Slide 37 · 混布问题一：连续批处理引发 Prefill-Decode 严重相互干扰（双请求对比）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-37.jpg" alt="Slide 37：单卡连续批处理下 R1 与 R2 双向延迟浪费 vs 双卡分离执行零干扰对比图" loading="lazy" /><figcaption>Slide 37：单卡连续批处理下 R1 与 R2 双向延迟浪费 vs 双卡分离执行零干扰对比图</figcaption></figure>
+<p>本页以两条请求 R1（正在解码）与 R2（中途到达需先做预填充）为例，对比混布与分离两种执行时间线（灰色区块表示浪费的等待/拖慢时间 <code>wasted time</code>）：</p>
+<ul>
+<li><strong>左侧：连续批处理（将 R1 与 R2 混批在 1 块 GPU 上）</strong>：
+<ul>
+<li>R1 正在稳步执行逐 token 解码（蓝色块）；当 R2 到达并插入批次执行耗时的 Prefill（绿色长条）时，产生<strong>双向干扰</strong>（红色阴影区域）：
+<ul>
+<li><strong>对 Decode 的干扰（Time wasted for decode）</strong>：R1 原本只需很短时间即可完成一次解码步，却被迫等待 R2 的长预填充结束才能推进下一步，导致 R1 的 TPOT 急剧恶化；</li>
+<li><strong>对 Prefill 的干扰（Time wasted for prefill）</strong>：R2 的预填充在同批中叠加了 R1 的解码开销，延长了 R2 自身的 TTFT。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>右侧：分离 Prefill / Decode（将 R1 与 R2 分别置于独立 GPU 上）</strong>：
+<ul>
+<li>GPU 1 专注运行 R1 的解码，GPU 2 在 R2 到达时立即独立执行其预填充；</li>
+<li>两者互不阻塞，彻底实现<strong>无干扰</strong>（No Interference，浅蓝阴影区域）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-38-混布问题一加剧多请求并发下的级联干扰放大">Slide 38 · 混布问题一加剧：多请求并发下的级联干扰放大</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-38.jpg" alt="Slide 38：4 条请求混布在单卡上时新到达 Prefill 反复打断所有在途 Decode 请求的时间线图" loading="lazy" /><figcaption>Slide 38：4 条请求混布在单卡上时新到达 Prefill 反复打断所有在途 Decode 请求的时间线图</figcaption></figure>
+<ul>
+<li><strong>图示对比</strong>（Continuous Batching Cause Interference）：
+<ul>
+<li><strong>左侧</strong>：复用 Slide 37 的 R1、R2 双请求混布干扰示意。</li>
+<li><strong>右侧</strong>：扩展至 4 条请求 <code>R1~R4</code> 在单块 GPU 上混批执行：
+<ul>
+<li>当 R2 到达执行 Prefill 时，R1 被迫停顿等待；</li>
+<li>刚恢复一个解码步，R3 又到达执行更长的 Prefill，导致 R1 和 R2 同时被阻塞产生大段灰色 <code>wasted time</code>；</li>
+<li>随后 R4 到达再次执行 Prefill，把 R1、R2、R3 全部再次拖慢。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>核心结论</strong>：在连续请求流下，任何新请求的预填充都会成为所有在途解码请求的「队头阻塞」源，导致整机 TPOT 尾延迟雪崩式恶化。</li>
+</ul>
+<hr>
+<h3 id="slide-39-混布的代价为满足-slo-被迫过度配置-gpu-资源">Slide 39 · 混布的代价：为满足 SLO 被迫过度配置 GPU 资源</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-39.jpg" alt="Slide 39：混布架构为了压低延迟满足 SLO 需将 GPU 数量扩容 4 倍导致成本飙升" loading="lazy" /><figcaption>Slide 39：混布架构为了压低延迟满足 SLO 需将 GPU 数量扩容 4 倍导致成本飙升</figcaption></figure>
+<ul>
+<li><strong>核心论点</strong>：混布架构迫使系统<strong>过度配置硬件资源以满足 SLO</strong>（Colocation $\to$ Overprovision Resource to meet SLO）。</li>
+<li><strong>图示解析</strong>：
+<ul>
+<li><strong>左侧（1 块 GPU）</strong>：成本较低（lower cost），但在干扰下仅 3/10 请求满足 <code>TTFT ≤ 200ms</code> 与 <code>TPOT ≤ 50ms</code>，用户体验极差（Poor UX）。</li>
+<li><strong>中间转换</strong>：为了把所有请求的延迟压缩到红线以内，混布架构只能硬堆算力（add more GPU），将 GPU 规模从 <code>x1</code> 扩容至 <code>x4</code>（底部天平图标象征成本与体验的艰难权衡）。</li>
+<li><strong>右侧（4 块 GPU）</strong>：通过大幅压低单卡批大小与并发负载，10 条请求的 TTFT 与 TPOT 全部降至红线以下，获得良好用户体验（Good UX），但代价是 <strong>4 倍的硬件成本</strong>（Higher cost）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-40-混布问题二耦合的并行策略无法同时适配两阶段">Slide 40 · 混布问题二：耦合的并行策略无法同时适配两阶段</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-40.jpg" alt="Slide 40：TTFT 紧而 TPOT 松场景图以及 Prefill 与 Decode 对 PP、TP、DP 并行策略的偏好矩阵" loading="lazy" /><figcaption>Slide 40：TTFT 紧而 TPOT 松场景图以及 Prefill 与 Decode 对 PP、TP、DP 并行策略的偏好矩阵</figcaption></figure>
+<ul>
+<li><strong>核心论点</strong>：混布导致 Prefill 与 Decode 被强制绑定在同一套模型并行策略上（Colocation $\to$ Coupled Parallelism），而两个阶段的偏好截然相反。</li>
+<li><strong>左侧场景示例</strong>：设某应用要求 <code>TTFT ≤ 200ms</code>（严格）且 <code>TPOT ≤ 300ms</code>（宽松，即 TTFT tight, TPOT loose）。图中全部 10 条请求都轻松满足 TPOT，但绝大多数请求违背了 TTFT。</li>
+<li><strong>右侧并行策略偏好表</strong>（Prefill and Decode have different preferences）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">阶段</th>
+<th style="text-align:center">流水线并行（PP）</th>
+<th style="text-align:center">张量并行（TP）</th>
+<th style="text-align:center">数据并行（DP）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Prefill</strong></td>
+<td style="text-align:center">😐 不偏好（增加气泡与延迟，不缩短单请求 TTFT）</td>
+<td style="text-align:center">❤️ 偏好（多卡切分计算，直接加速单请求计算、大幅降低 TTFT）</td>
+<td style="text-align:center">❤️ 偏好（多副本扩展并发，减少排队等待时间）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Decode</strong></td>
+<td style="text-align:center">❤️ 偏好（跨节点扩展吞吐量且层间通信量极小，对宽松 TPOT 性价比极高）</td>
+<td style="text-align:center">😐 不偏好（高频 AllReduce 同步通信在低算术强度下收益递减）</td>
+<td style="text-align:center">😐 不偏好（单副本仍需承受完整显存带宽读取或增大显存开销）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>矛盾本质</strong>：当两阶段混布在同一组 GPU 上时，无法为 Prefill 配置高 TP/DP、同时为 Decode 配置高 PP 或大批量部署，只能被迫折中牺牲效率。</li>
+</ul>
+<hr>
+<h3 id="slide-41-总结混布架构引发的两大根本缺陷">Slide 41 · 总结：混布架构引发的两大根本缺陷</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-41.jpg" alt="Slide 41：总结混布架构的两大痛点——连续批处理干扰与耦合并行策略" loading="lazy" /><figcaption>Slide 41：总结混布架构的两大痛点——连续批处理干扰与耦合并行策略</figcaption></figure>
+<p>本页以左右两张卡片汇总混布（Colocation）带来的系统性问题：</p>
+<ol>
+<li><strong>连续批处理引发阶段间干扰</strong>（Continuous Batching Cause Interference）：Prefill 与 Decode 在同一 GPU 上共享时间片，相互拖累 TTFT 与 TPOT。</li>
+<li><strong>并行策略被迫耦合</strong>（Coupled Parallelism Strategy）：Prefill（偏好 TP、DP）与 Decode（偏好 PP）无法各自选择最优并行方案与资源配比。</li>
+</ol>
+<hr>
+<h3 id="slide-42-核心设问是否存在实现更高单卡有效吞吐量的方案">Slide 42 · 核心设问：是否存在实现更高单卡有效吞吐量的方案？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-42.jpg" alt="Slide 42：在混布缺陷总结之上弹出核心提问——如何获得更高的单 GPU 有效吞吐量" loading="lazy" /><figcaption>Slide 42：在混布缺陷总结之上弹出核心提问——如何获得更高的单 GPU 有效吞吐量</figcaption></figure>
+<p>本页在 Slide 41 之上叠加核心问题卡片，正式引出分离式架构范式：</p>
+<ul>
+<li><strong>是否存在一种更好的方法，能够实现更高的单 GPU 有效吞吐量？</strong>（Is there a better way to achieve better <strong>Goodput per GPU</strong>?）</li>
+</ul>
+<hr>
+<h3 id="slide-43-解决方案将-prefill-与-decode-物理分离">Slide 43 · 解决方案：将 Prefill 与 Decode 物理分离</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-43.jpg" alt="Slide 43：Prefill Worker 与 Decode Worker 部署在不同 GPU 上协同服务的架构示意图" loading="lazy" /><figcaption>Slide 43：Prefill Worker 与 Decode Worker 部署在不同 GPU 上协同服务的架构示意图</figcaption></figure>
+<ul>
+<li><strong>解决方案</strong>（Solution: Disaggregating Prefill and Decode）：
+<ul>
+<li>如图所示，将原本单一的混布 Worker 拆分为部署在不同 GPU 上的两类专用工作节点：
+<ul>
+<li><strong>Prefill Worker（绿色 GPU 节点）</strong>：接收新到达的 Request，专门执行输入提示词的预填充计算并产出首字与初始 KV Cache；</li>
+<li><strong>高速互联链路</strong>：将生成好的 KV Cache 传递给解码节点；</li>
+<li><strong>Decode Worker（浅蓝 GPU 节点）</strong>：接管 KV Cache，专门负责后续所有自回归解码步（Timeline）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-44-分离式架构带来的系统优化机遇">Slide 44 · 分离式架构带来的系统优化机遇</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-44.jpg" alt="Slide 44：Prefill 与 Decode 分离消除干扰并将 SLO 解耦为两个独立优化问题" loading="lazy" /><figcaption>Slide 44：Prefill 与 Decode 分离消除干扰并将 SLO 解耦为两个独立优化问题</figcaption></figure>
+<ul>
+<li><strong>彻底消除 Prefill-Decode 干扰</strong>：两阶段运行在不同物理 GPU 上，互不争抢算力与时间片（Prefill-Decoding interference is immediately eliminated）。</li>
+<li><strong>将复杂的 SLO 满足问题自然拆解为两个独立子优化</strong>（Naturally divide the SLO satisfaction problem into two optimizations）：
+<ul>
+<li><strong>Prefill 实例</strong>专注优化 <strong>TTFT</strong>（Prefill instance optimizes for TTFT）；</li>
+<li><strong>Decoding 实例</strong>专注优化 <strong>TPOT</strong>（Decoding instance optimizes for TPOT）；</li>
+<li>分别为两个阶段独立选择<strong>最合适的并行策略与硬件资源配比</strong>（Choose the most suitable parallelism and resource allocation for each phase）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-45-量化对比1混布架构的单卡有效吞吐量基线">Slide 45 · 量化对比（1）：混布架构的单卡有效吞吐量基线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-45.jpg" alt="Slide 45：1 块 GPU 混布 Prefill 与 Decode 在 P90 TTFT 400ms 和 P90 TPOT 40ms 下的最大有效吞吐量仅为 1.6 rps/GPU" loading="lazy" /><figcaption>Slide 45：1 块 GPU 混布 Prefill 与 Decode 在 P90 TTFT 400ms 和 P90 TPOT 40ms 下的最大有效吞吐量仅为 1.6 rps/GPU</figcaption></figure>
+<p>本页以具体实测曲线演示 <strong>Colocate（1 块 GPU 同时承担 Prefill 与 Decode）</strong> 的性能上限（SLO 目标：<code>P90 TTFT &lt;= 400 ms</code> 且 <code>P90 TPOT &lt;= 40 ms</code>）：</p>
+<ul>
+<li><strong>上方曲线（Colocate P90 TTFT vs. 请求速率）</strong>：满足 <code>P90 TTFT &lt;= 400 ms</code> 的最大承载速率为 $\text{Prefill} = 3\text{ rps}$。</li>
+<li><strong>下方曲线（Colocate P90 TPOT vs. 请求速率）</strong>：受 Prefill 频繁插入干扰，满足 <code>P90 TPOT &lt;= 40 ms</code> 的最大承载速率仅为 $\text{Decode} = 1.6\text{ rps}$。</li>
+<li><strong>系统最大单卡有效吞吐量</strong>：受短板效应限制，
+\[\text{Max System Goodput} = \min(\text{Prefill}, \text{Decode}) = \min(3, 1.6) = 1.6\text{ rps / GPU}\]</li>
+</ul>
+<hr>
+<h3 id="slide-46-量化对比22p1d-分离部署的单卡有效吞吐量跃升">Slide 46 · 量化对比（2）：2P1D 分离部署的单卡有效吞吐量跃升</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-46.jpg" alt="Slide 46：对比混布与 2P1D 分离架构，分离后单卡有效吞吐量从 1.6 跃升至 3.3 rps/GPU" loading="lazy" /><figcaption>Slide 46：对比混布与 2P1D 分离架构，分离后单卡有效吞吐量从 1.6 跃升至 3.3 rps/GPU</figcaption></figure>
+<p>右侧引入 <strong>Disaggregate (2P1D)</strong> 配置（2 块 GPU 专做 Prefill + 1 块 GPU 专做 Decode，共 3 块 GPU），在完全相同的 SLO 约束（<code>P90 TTFT &lt;= 400 ms</code>，<code>P90 TPOT &lt;= 40 ms</code>）下对比：</p>
+<ul>
+<li><strong>Prefill-only 曲线</strong>：消除 Decode 干扰后，单块 P 卡可承载 $\text{Prefill} = 5.6\text{ rps}$；2 块 P 卡合计提供 $5.6 \times 2 = 11.2\text{ rps}$。</li>
+<li><strong>Decode-only 曲线</strong>：彻底消除 Prefill 打断后，单块 D 卡的承载能力暴涨至 $\text{Decode} = 10\text{ rps}$（相比混布时的 $1.6\text{ rps}$ 提升超过 6 倍）。</li>
+<li><strong>2P1D 分离架构的单卡有效吞吐量</strong>：
+\[\text{Disaggregate (2P1D) Goodput} = \frac{\min(5.6 \times 2,\; 10)\text{ rps}}{3\text{ GPU}} = \frac{10}{3} \approx 3.3\text{ rps / GPU}\]</li>
+</ul>
+<hr>
+<h3 id="slide-47-量化对比3简单分离即可实现-2-倍单卡有效吞吐量">Slide 47 · 量化对比（3）：简单分离即可实现 2 倍单卡有效吞吐量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-47.jpg" alt="Slide 47：高亮结论——仅采用简单 2P1D 分离即可获得超过 2 倍的单卡有效吞吐量提升" loading="lazy" /><figcaption>Slide 47：高亮结论——仅采用简单 2P1D 分离即可获得超过 2 倍的单卡有效吞吐量提升</figcaption></figure>
+<p>本页在 Slide 46 的完整对比图右侧弹出总结卡片：</p>
+<ul>
+<li><strong>简单的预填充-解码分离即可实现 2 倍的单 GPU 有效吞吐量</strong>（Simple Disaggregation achieves <strong>2x</strong> goodput per GPU，即从 <code>1.6 rps/GPU</code> 提升至 <code>3.3 rps/GPU</code>）。</li>
+</ul>
+<hr>
+<h3 id="slide-48-分离式架构面临的工程与优化挑战">Slide 48 · 分离式架构面临的工程与优化挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-48.jpg" alt="Slide 48：分离式架构的两大挑战——KV Cache 传输开销与多维耦合的单卡有效吞吐量优化" loading="lazy" /><figcaption>Slide 48：分离式架构的两大挑战——KV Cache 传输开销与多维耦合的单卡有效吞吐量优化</figcaption></figure>
+<p>尽管收益显著，将 Prefill 与 Decode 分离也引入了两个严峻的系统挑战（Challenges of Disaggregation）：</p>
+<ol>
+<li><strong>KV Cache 传输的通信开销</strong>（Communication overhead for KV-Cache transmission）：Prefill 节点生成的海量 KV Cache 必须快速迁移至 Decode 节点，不能成为新的延迟瓶颈。</li>
+<li><strong>单 GPU 有效吞吐量这一优化目标难以直接求解</strong>（The optimization target — per-GPU goodput, is difficult to optimize），因为它同时强依赖于五个耦合维度：
+<ul>
+<li><strong>工作负载分布模式</strong>（The workload pattern，如输入/输出长度分布、到达率）；</li>
+<li><strong>SLO 约束要求</strong>（SLO requirements，如 TTFT 与 TPOT 阈值组合）；</li>
+<li><strong>并行策略选择</strong>（Parallelism strategies，P 与 D 各自的 TP/PP 组合）；</li>
+<li><strong>资源配比分配</strong>（Resource allocation，P 实例与 D 实例的数量比例）；</li>
+<li><strong>集群网络带宽拓扑</strong>（Network bandwidth，机内 NVLink 与跨机 InfiniBand/Ethernet 的带宽差异）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="四distserve-dynamo核心设计与实现">四、DistServe / Dynamo：核心设计与实现</h2>
+<h3 id="slide-49-议程推进进入-distserve-核心设计与实现">Slide 49 · 议程推进：进入 DistServe 核心设计与实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-49.jpg" alt="Slide 49：议程页，已完成前三部分，进入 DistServe 核心设计与实现" loading="lazy" /><figcaption>Slide 49：议程页，已完成前三部分，进入 DistServe 核心设计与实现</figcaption></figure>
+<p>已完成前三部分（黑色显示），接下来进入第四部分：</p>
+<ul>
+<li><strong>LLM Serving</strong>（已完成）</li>
+<li><strong>Continuous Batching</strong>（已完成）</li>
+<li><strong>Disaggregated prefill and decode</strong>（已完成）</li>
+<li><strong>DistServe: Key Design and Implementations</strong>（即将展开）</li>
+<li>Systems and Models based on Disaggregation</li>
+</ul>
+<hr>
+<h3 id="slide-50-核心抽象xtextpytextd-两大基本问题">Slide 50 · 核心抽象：$X\text{P}Y\text{D}$ 两大基本问题</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-50.jpg" alt="Slide 50：将分离式集群抽象为 XPYD，提炼放置求解与 KV Cache 通信最小化两大核心问题" loading="lazy" /><figcaption>Slide 50：将分离式集群抽象为 XPYD，提炼放置求解与 KV Cache 通信最小化两大核心问题</figcaption></figure>
+<p>将分离式推理集群抽象为 <strong>$X\text{P}Y\text{D}$</strong>（$X$ 个 Prefill 实例配对 $Y$ 个 Decode 实例），DistServe 围绕两大核心问题展开设计（Core Problems）：</p>
+<ul>
+<li><strong>P1 — 放置问题（Placement）</strong>：在给定工作负载特征与 SLO 需求的前提下，求解最优的 $X$ 与 $Y$（以及各自的并行配置与物理拓扑映射），以<strong>最大化单 GPU 有效吞吐量</strong>（Solve $X, Y$ given workload requirement that maximizes GPU goodput）。</li>
+<li><strong>P2 — 通信问题（Communication）</strong>：最小化 $X\text{P}$ 与 $Y\text{D}$ 之间 <strong>KV Cache 的传输通信开销</strong>（Minimize the communication of KV Cache between $X\text{P}$ and $Y\text{D}$）。</li>
+</ul>
+<hr>
+<h3 id="slide-51-distserve-设计概览放置定义与三大核心算法">Slide 51 · DistServe 设计概览：放置定义与三大核心算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-51.jpg" alt="Slide 51：DistServe 对集群放置的三要素定义及三大核心算法框架" loading="lazy" /><figcaption>Slide 51：DistServe 对集群放置的三要素定义及三大核心算法框架</figcaption></figure>
+<ul>
+<li><strong>放置（Placement）的三要素定义</strong>（Definition of Placement）：
+<ol>
+<li>Prefill 实例与 Decoding 实例各自的<strong>并行策略</strong>（parallelism strategy for prefill/decoding instance）；</li>
+<li>两类实例各自需要部署的<strong>副本数量</strong>（the number of each instance to deploy）；</li>
+<li>将这些实例映射到<strong>物理 GPU 集群上的具体位置</strong>（how to place them onto the physical cluster）。</li>
+</ol>
+</li>
+<li><strong>三大特色算法</strong>（Featured algorithms）：
+<ol>
+<li><strong>高节点亲和性（高跨机带宽）集群放置算法</strong>（Placement for High Node-Affinity Cluster）；</li>
+<li><strong>低节点亲和性（低跨机带宽）集群放置算法</strong>（Placement for Low Node-Affinity Cluster）；</li>
+<li><strong>在线调度优化算法</strong>（Online Scheduling Optimization）。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="slide-52-高带宽集群放置算法">Slide 52 · 高带宽集群放置算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-52.jpg" alt="Slide 52：基于 InfiniBand 高跨机带宽假设的独立优化与副本扩展放置算法" loading="lazy" /><figcaption>Slide 52：基于 InfiniBand 高跨机带宽假设的独立优化与副本扩展放置算法</figcaption></figure>
+<ul>
+<li><strong>前提假设</strong>（Assumption）：
+<ul>
+<li>集群内各计算节点之间通过高带宽高速网络互联，例如 <strong>InfiniBand</strong>（Nodes are connected with high bandwidth network, e.g., InfiniBand）。</li>
+</ul>
+</li>
+<li><strong>关键洞察</strong>（Observation）：
+<ul>
+<li>由于跨节点传输 KV Cache 足够快，我们可以将 Prefill 实例与 Decoding 实例<strong>完全解耦、分别独立优化</strong>（We can optimize prefill and decoding instances separately）。</li>
+</ul>
+</li>
+<li><strong>算法概要</strong>（Algorithm Sketch）：
+<ul>
+<li>利用性能仿真器（simulation）评估特定并行配置下的有效吞吐量（goodput）；</li>
+<li>分别为 Prefill 与 Decode 阶段搜寻各自的<strong>最优并行配置</strong>（optimal parallelism config）；</li>
+<li>通过<strong>水平复制实例副本</strong>（replication）匹配集群整体的在线流量需求。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-53-低带宽集群放置算法">Slide 53 · 低带宽集群放置算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-53.jpg" alt="Slide 53：面向跨机带宽受限但机内具备 NVLink 集群的同层同机约束放置算法" loading="lazy" /><figcaption>Slide 53：面向跨机带宽受限但机内具备 NVLink 集群的同层同机约束放置算法</figcaption></figure>
+<ul>
+<li><strong>前提假设</strong>（Assumption）：
+<ul>
+<li>跨节点网络带宽受限，但<strong>单个节点内部的 GPU 之间通过高速 NVLink 互联</strong>（GPUs inside one node are connected with NVLINK）。</li>
+</ul>
+</li>
+<li><strong>关键洞察</strong>（Observation）：
+<ul>
+<li>KV Cache 的传输<strong>仅发生在模型的相同层之间</strong>（KV-Cache transmission only happens between the same layer），即第 $l$ 层的 Prefill KV Cache 只会被第 $l$ 层的 Decode 实例消费。</li>
+</ul>
+</li>
+<li><strong>算法概要</strong>（Algorithm Sketch）：
+<ul>
+<li>整体流程与高带宽算法类似，但额外施加一条拓扑约束：<strong>将 Prefill 实例与 Decoding 实例的相同流水线阶段（same stage）放置在同一个物理节点上</strong>（constrain the same stage of prefill/decoding instances to be on the same node），从而让庞大的 KV Cache 迁移全部消化在机内高速 NVLink 上，跨节点仅传输体积很小的流水线激活值。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-54-低带宽集群放置拓扑示例">Slide 54 · 低带宽集群放置拓扑示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-54.jpg" alt="Slide 54：Node 0 与 Node 1 同阶段共置示例——机内 NVLink 传大 KV Cache，跨机仅传小激活值" loading="lazy" /><figcaption>Slide 54：Node 0 与 Node 1 同阶段共置示例——机内 NVLink 传大 KV Cache，跨机仅传小激活值</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（Example Placement）：
+<ul>
+<li>集群包含两个物理节点 <code>Node 0</code> 与 <code>Node 1</code>，模型按流水线并行（PP = 2）划分为阶段 <code>s0</code> 与 <code>s1</code>：
+<ul>
+<li><strong>Node 0</strong>：同时部署 <code>Prefill.s0</code>（绿色宽框）与 <code>Decode.s0</code>（黄色窄框），两者之间通过 4 条粗蓝色向下箭头表示<strong>机内高速 NVLink 通道</strong>，承担同层海量 KV Cache 的直接传输。</li>
+<li><strong>Node 1</strong>：同样共置 <code>Prefill.s1</code> 与 <code>Decode.s1</code>，机内通过 4 条粗蓝色向下箭头走 NVLink 传输后半部分层的 KV Cache。</li>
+<li><strong>跨节点通信</strong>：<code>Prefill.s0 -&gt; Prefill.s1</code>（浅绿细箭头）与 <code>Decode.s0 -&gt; Decode.s1</code>（浅黄细箭头）仅需传输单层隐状态激活张量，通信量比完整 KV Cache 小数个数量级，彻底规避跨机低带宽瓶颈。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-55-kv-cache-迁移到底有多昂贵">Slide 55 · KV Cache 迁移到底有多昂贵？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-55.jpg" alt="Slide 55：175B 模型在 A100 集群上长短序列的 KV Cache 传输延迟均低于单步 Decode 耗时" loading="lazy" /><figcaption>Slide 55：175B 模型在 A100 集群上长短序列的 KV Cache 传输延迟均低于单步 Decode 耗时</figcaption></figure>
+<ul>
+<li><strong>量化分析条件</strong>（How Expensive is Communication of KV Caches?）：
+<ul>
+<li>假设部署 <strong>175B 参数规模模型</strong>，硬件为 <strong>A100 GPU</strong>（Assume: 175B Model, A100 GPUs）；</li>
+<li>即使仅使用 <strong>PCIe</strong> 总线，KV Cache 的传输延迟依然<strong>小于单步解码（1 decode step）的耗时</strong>（If using PCIe, latency of KV Cache transfer &lt; time of a decode step）；</li>
+<li>若结合 <strong>NVLink + DistServe 同层同机放置算法</strong>，传输开销将进一步大幅降低（NVLink + DistServe algorithm will do better）。</li>
+</ul>
+</li>
+<li><strong>底部时间条对比图</strong>：
+<ul>
+<li><strong>长序列（Long Sequence）</strong>：<code>kv cache transfer</code>（浅黄短条）远短于 <code>Decode (1 step)</code>（浅蓝长条）；</li>
+<li><strong>短序列（Short Sequence）</strong>：<code>kv cache transfer</code> 同样短于单步 <code>Decode</code> 耗时。</li>
+<li>这表明 KV Cache 迁移不仅本身延迟可控，还可通过异步流水化与计算重叠将其对端到端延迟的影响近乎隐藏。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-56-distserve-实验评估结果">Slide 56 · DistServe 实验评估结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-56.jpg" alt="Slide 56：DistServe 相比原生 vLLM 在五项代表性负载上取得 2.0x 至 4.5x 有效吞吐量提升的柱状图" loading="lazy" /><figcaption>Slide 56：DistServe 相比原生 vLLM 在五项代表性负载上取得 2.0x 至 4.5x 有效吞吐量提升的柱状图</figcaption></figure>
+<ul>
+<li><strong>柱状图解析</strong>（Evaluation）：
+<ul>
+<li>纵轴指标：<strong>单 GPU 每秒在延迟 SLO 要求内完成的归一化请求数</strong>（Completed Requests within latency requirement per Second per GPU, normalized），以原生 vLLM 为 <code>1.0x</code> 基准（蓝柱），对比 DistServe（橙柱）：
+<ul>
+<li><strong>Chatbot1</strong>：<code>3.4x</code></li>
+<li><strong>Chatbot2</strong>：<code>2.2x</code></li>
+<li><strong>Chatbot3</strong>：<code>2.0x</code></li>
+<li><strong>Code Completion（代码补全）</strong>：<code>3.2x</code></li>
+<li><strong>Summarization（文本摘要）</strong>：<code>4.5x</code></li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>文字结论</strong>：
+<ul>
+<li>相比原生 vLLM，DistServe 整体取得 <strong>2.0x – 4.48x</strong> 的单卡有效吞吐量提升（Achieves 2.0x - 4.48x compared to vanilla vLLM）：
+<ul>
+<li>Chatbot：2.0 – 3.4x</li>
+<li>Code Completion：3.2x</li>
+<li>Summarization：4.5x</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>论文出处</strong>：<em>DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</em> — Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, Hao Zhang。</li>
+</ul>
+<hr>
+<h3 id="slide-57-辩证辨析连续批处理与分离架构是来回折腾吗">Slide 57 · 辩证辨析：连续批处理与分离架构是「来回折腾」吗？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-57.jpg" alt="Slide 57：辨析连续批处理与分离架构的互补关系——目标不同且核心洞察一脉相承" loading="lazy" /><figcaption>Slide 57：辨析连续批处理与分离架构的互补关系——目标不同且核心洞察一脉相承</figcaption></figure>
+<ul>
+<li><strong>常见疑问</strong>：先用连续批处理把 Prefill 和 Decode 合并到一起，现在又用分离架构把它们拆开，听起来像是在来回摇摆（It seems we are going back and forth）？</li>
+<li><strong>实质并非如此（Actually no）</strong>：两者的优化目标存在本质递进关系：
+<ul>
+<li><strong>连续批处理（Continuous batching）</strong>：旨在提高 GPU 利用率，从而最大化<strong>原始吞吐量</strong>（improve GPU utilization hence throughput）；</li>
+<li><strong>分离架构（Disaggregation）</strong>：旨在最大化<strong>有效吞吐量（Goodput）</strong>——即在满足严格 SLO 约束前提下的吞吐量（to address goodput — throughput s.t. SLOs）。</li>
+</ul>
+</li>
+<li><strong>技术脉络的继承</strong>：连续批处理的核心思想在分离架构内部依然全面沿用（key insights of CB carries to disaggregation）：
+<ul>
+<li>对 Attention 与 MLP 算子采取差异化的批处理方式（Batch attentions and MLPs differently）；</li>
+<li>请求完成后立即退出批次，并尽可能快地接入新请求（Exit finished request and pick up new request asap），例如在 Decode 实例内部依然使用连续批处理以推高解码批大小。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-58-分离架构的演进趣史一从学术论文到工业界默契共识">Slide 58 · 分离架构的演进趣史（一）：从学术论文到工业界默契共识</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-58.jpg" alt="Slide 58：2023 年底至 2025 年 PD 分离从开源遇冷到成为大厂标配与 DeepSeek-V3 核心架构的演进历程" loading="lazy" /><figcaption>Slide 58：2023 年底至 2025 年 PD 分离从开源遇冷到成为大厂标配与 DeepSeek-V3 核心架构的演进历程</figcaption></figure>
+<ul>
+<li><strong>2023 年底</strong>：UCSD（Hao Zhang 课题组）发表并开源了 DistServe，同期微软也发表了一项并行工作（Splitwise，但未开源）。</li>
+<li><strong>2024 年（开源社区阶段）</strong>：相比连续批处理与 PagedAttention，分离架构在开源推理引擎中的集成推进较慢，原因是在小规模测试场景下未能观察到显著收益（OSS integration is slower compared to CB/paged attention as no significant gain was observed）。</li>
+<li><strong>2024 年（大型科技公司生产实践）</strong>：然而在大规模线上生产集群中，分离架构却悄然取代传统混布连续批处理，成为字节跳动（ByteDance）、Google 等大型科技公司的首选架构（silently become the chosen architecture replacing continuous batching at large scale in large corporates）。</li>
+<li><strong>2025 年（前沿模型推理范式）</strong>：<strong>DeepSeek-V3</strong> 正式公开采用 Prefill-Decode 分离架构，并为预填充实例与解码实例分别定制了完全不同的大规模并行策略（Deepseek-v3 uses prefill-decode disaggregation combined with different parallelisms for prefill and decoding instances）。</li>
+</ul>
+<hr>
+<h3 id="slide-59-分离架构的演进趣史二2025-nvidia-gtc-主题演讲发布-dynamo">Slide 59 · 分离架构的演进趣史（二）：2025 NVIDIA GTC 主题演讲发布 Dynamo</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-59.jpg" alt="Slide 59：2025 年 NVIDIA GTC 主题演讲现场黄仁勋发布分布式推理服务库 NVIDIA Dynamo" loading="lazy" /><figcaption>Slide 59：2025 年 NVIDIA GTC 主题演讲现场黄仁勋发布分布式推理服务库 NVIDIA Dynamo</figcaption></figure>
+<ul>
+<li><strong>里程碑事件</strong>：<strong>2025 年 NVIDIA GTC 主题演讲</strong>（2025: Nvidia GTC Keynote）。</li>
+<li><strong>配图解析</strong>：
+<ul>
+<li>舞台大屏标题：<strong>Announcing NVIDIA Dynamo — Distributed Inference Serving Library</strong>（发布 NVIDIA Dynamo 分布式推理服务库）。</li>
+<li>架构示意图展示核心数据流：<code>Query</code> $\to$ <code>Prefill</code> GPU $\to$ <code>KV$</code>（KV 缓存传输/路由）$\to$ <code>Decode</code> GPU 循环自回归生成输出序列。</li>
+<li>下方列出 Dynamo 四大核心能力支柱：
+<ol>
+<li><strong>分离式推理</strong>（Disaggregated Inference）</li>
+<li><strong>GPU 资源动态分配</strong>（GPU Resource Allocation）</li>
+<li><strong>KV Cache 感知路由</strong>（KV Cache Routing）</li>
+<li><strong>底层通信库 NIXL</strong>（Communication Library, NIXL）</li>
+</ol>
+</li>
+<li>底部展示首批生态合作伙伴：Cohere、Fireworks AI、Meta、Microsoft Azure、Perplexity、PyTorch、together.ai、VAST、vLLM。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-60-distserve-系统总体架构">Slide 60 · DistServe 系统总体架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-60.jpg" alt="Slide 60：DistServe 架构图——全局 Controller 调度多个 Prefill 实例并将 KV Cache 传输至多个 Decoding 实例" loading="lazy" /><figcaption>Slide 60：DistServe 架构图——全局 Controller 调度多个 Prefill 实例并将 KV Cache 传输至多个 Decoding 实例</figcaption></figure>
+<ul>
+<li><strong>架构组件解析</strong>（DistServe Architecture）：
+<ul>
+<li><strong>全局控制器（Controller，粉色模块）</strong>：统一接收外部请求流（Requests），按负载均衡与延迟状态将请求分发至合适的 Prefill 实例。</li>
+<li><strong>预填充实例池（Prefill Instance，左侧多层堆叠实例）</strong>：每个实例内部包含完整的 <strong>LLM Model</strong>（黄色）与多卡 <strong>Parallel Runtime</strong>（蓝色框内含多块绿色 GPU），按 Prefill 最优并行策略运行。</li>
+<li><strong>KV Cache 传输通道（KV Cache Transfer，中间大箭头）</strong>：Prefill 完成后，将首轮生成的 KV Cache 高效传输至选定的 Decoding 实例。</li>
+<li><strong>解码实例池（Decoding Instance，右侧多层堆叠实例）</strong>：同样包含 <strong>LLM Model</strong> 与独立配置的多卡 <strong>Parallel Runtime</strong>，接管 KV Cache 后持续执行高并发连续批处理解码。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-61-核心代码组件相较-vllm-的关键增量设计">Slide 61 · 核心代码组件：相较 vLLM 的关键增量设计</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-61.jpg" alt="Slide 61：DistServe 相较 vLLM 新增的 ContextStageScheduler、DecodingStageScheduler 及对应单阶段引擎代码" loading="lazy" /><figcaption>Slide 61：DistServe 相较 vLLM 新增的 ContextStageScheduler、DecodingStageScheduler 及对应单阶段引擎代码</figcaption></figure>
+<p>本页以核心类定义展示 DistServe 在 vLLM 基础上的增量改造（Key Components: Delta from vLLM，右上角附 DistServe 架构缩略图）：将单一调度器与引擎解耦为 <strong>上下文（Prefill）阶段</strong> 与 <strong>解码（Decode）阶段</strong> 各自独立的抽象类与引擎子类。</p>
+<ul>
+<li><strong>1. 预填充阶段调度器与引擎</strong>：</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">ContextStageScheduler</span>(<span class="hljs-title class_ inherited__">ABC</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    ContextStageScheduler: The abstract class for a context scheduler.
+
+    It should maintain all the requests in the current systems, and support two basic ops:
+      - add_request: Add a newly arrived request into the waiting queue
+      - get_next_batch_and_pop: Get the next batch for the context stage, and
+        pop the requests in the batch from the waiting queue.
+
+    This scheduler is much simpler than DecodingStageScheduler since one request
+    will only be processed by one context stage.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">ContextStageLLMEngine</span>(<span class="hljs-title class_ inherited__">SingleStageLLMEngine</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_get_scheduler</span>(<span class="hljs-params">self</span>) -&gt; ContextStageScheduler:
+        <span class="hljs-keyword">return</span> get_context_stage_scheduler(
+            <span class="hljs-variable language_">self</span>.sched_config,
+            <span class="hljs-variable language_">self</span>.parallel_config,
+            <span class="hljs-variable language_">self</span>.block_manager
+        )
+</code></pre>
+<ul>
+<li>
+<p><strong>中文要点</strong>：<code>ContextStageScheduler</code> 仅需维护等待队列并支持 <code>add_request</code>（入队新请求）与 <code>get_next_batch_and_pop</code>（取出下一批预填充请求并立即弹出队列）。由于每条请求仅经过一次预填充阶段，该调度器比解码调度器简洁得多。</p>
+</li>
+<li>
+<p><strong>2. 解码阶段调度器与引擎</strong>：</p>
+</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">DecodingStageScheduler</span>(<span class="hljs-title class_ inherited__">ABC</span>):
+    <span class="hljs-string">&quot;&quot;&quot;The abstract class for a decoding stage scheduler.
+    It should maintain all the requests in the current systems and their
+    runtime statistics which are needed for scheduling. Before each iteration
+    begins, the LLMEngine will call get_next_batch() method to get a
+    BatchedRequets object for the next iteration. After each iteration ends,
+    the LLMEngine will call the pop_finished_requests() method to get the
+    finished requests in the current iteration.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">DecodingStageLLMEngine</span>(<span class="hljs-title class_ inherited__">SingleStageLLMEngine</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_get_scheduler</span>(<span class="hljs-params">self</span>) -&gt; DecodingStageScheduler:
+        <span class="hljs-keyword">return</span> get_decoding_stage_scheduler(
+            <span class="hljs-variable language_">self</span>.sched_config,
+            <span class="hljs-variable language_">self</span>.parallel_config,
+            <span class="hljs-variable language_">self</span>.block_manager,
+            <span class="hljs-variable language_">self</span>._migrate_blocks
+        )
+</code></pre>
+<ul>
+<li><strong>中文要点</strong>：<code>DecodingStageScheduler</code> 维护所有在途解码请求及其调度所需的运行时统计信息：每轮迭代前引擎调用 <code>get_next_batch()</code> 获取待执行的批次对象（代码中原拼写为 <code>BatchedRequets</code>），迭代结束后调用 <code>pop_finished_requests()</code> 回收已完成请求。注意 <code>DecodingStageLLMEngine</code> 在构造调度器时额外注入了 <code>self._migrate_blocks</code> 回调，用于触发跨实例的 KV Cache 块迁移。</li>
+</ul>
+<hr>
+<h3 id="slide-62-核心函数decode-实例主动拉取迁移-kv-cache">Slide 62 · 核心函数：Decode 实例主动拉取迁移 KV Cache</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-62.jpg" alt="Slide 62：异步方法 _migrate_blocks 源码签名与三步 KV 块迁移流程说明" loading="lazy" /><figcaption>Slide 62：异步方法 _migrate_blocks 源码签名与三步 KV 块迁移流程说明</figcaption></figure>
+<p>本页展示解码实例迁移 KV Cache 块的核心异步函数（Key Function: Decode Instances Migrate KV Caches）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">async</span> <span class="hljs-keyword">def</span> <span class="hljs-title function_">_migrate_blocks</span>(<span class="hljs-params">
+    self,
+    migrating_req: MigratingRequest
+</span>) -&gt; <span class="hljs-literal">None</span>:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Migrate one request from the context engine to the decoding engine
+
+    This function will be called be the decoding stage scheduler
+
+    This function performs the following steps:
+    - Allocate blocks on the decoding engine&#x27;s side
+    - Transfer the blocks
+    - Clear the blocks on the context engine&#x27;s side
+    &quot;&quot;&quot;</span>
+</code></pre>
+<ul>
+<li><strong>核心迁移三步骤</strong>（由解码阶段调度器异步调用，实现显存解耦与无阻塞流水）：
+<ol>
+<li><strong>在解码引擎侧分配物理块</strong>（Allocate blocks on the decoding engine's side）：利用 PagedAttention 的 Block Manager 预留目标 KV 块；</li>
+<li><strong>执行 KV 块数据传输</strong>（Transfer the blocks）：通过高速互联（NVLink / RDMA）把预填充侧的 KV 块拷贝到解码侧；</li>
+<li><strong>清理预填充引擎侧的旧块</strong>（Clear the blocks on the context engine's side）：迁移确认完成后立即释放 Prefill 显存，供后续新请求复用。</li>
+</ol>
+</li>
+<li><strong>底部参考文献</strong>：<em>On Optimizing the Communication of Model Parallelism</em>, MLSYS'23。</li>
+</ul>
+<hr>
+<h2 id="五基于分离架构的前沿系统模型与总结">五、基于分离架构的前沿系统、模型与总结</h2>
+<h3 id="slide-63-议程推进进入基于分离架构的前沿系统与模型">Slide 63 · 议程推进：进入基于分离架构的前沿系统与模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-63.jpg" alt="Slide 63：议程页，已完成前四部分，进入 Systems and Models based on Disaggregation" loading="lazy" /><figcaption>Slide 63：议程页，已完成前四部分，进入 Systems and Models based on Disaggregation</figcaption></figure>
+<p>已完成前四部分（黑色显示），接下来进入最后一部分：</p>
+<ul>
+<li><strong>LLM Serving</strong>（已完成）</li>
+<li><strong>Continuous Batching</strong>（已完成）</li>
+<li><strong>Disaggregated prefill and decode</strong>（已完成）</li>
+<li><strong>DistServe/Dynamo: Key Design and Implementations</strong>（已完成）</li>
+<li><strong>Systems and Models based on Disaggregation</strong>（即将展开）</li>
+</ul>
+<hr>
+<h3 id="slide-64-构建于-distserve-范式之上的代表性新模型与新系统">Slide 64 · 构建于 DistServe 范式之上的代表性新模型与新系统</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-64.jpg" alt="Slide 64：列举 LMCache/CacheGen、DeepSeek-V3 服务架构与 NVIDIA Dynamo 三大代表性系统" loading="lazy" /><figcaption>Slide 64：列举 LMCache/CacheGen、DeepSeek-V3 服务架构与 NVIDIA Dynamo 三大代表性系统</figcaption></figure>
+<p>本页点出三个建立在 Prefill-Decode 分离理念之上的代表性工业界与学术界新系统/新模型（A Few New Models/Systems Build on DistServe）：</p>
+<ul>
+<li><strong>LMCache / CacheGen</strong></li>
+<li><strong>DeepSeek-V3 Serving</strong></li>
+<li><strong>NVIDIA Dynamo</strong></li>
+</ul>
+<hr>
+<h3 id="slide-65-lmcache-cachegen面向分离架构的-kv-压缩传输与分层存储">Slide 65 · LMCache / CacheGen：面向分离架构的 KV 压缩传输与分层存储</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-65.jpg" alt="Slide 65：在 DistServe 架构底部引入带压缩传输与有损存取能力的共享 KV Storage 层" loading="lazy" /><figcaption>Slide 65：在 DistServe 架构底部引入带压缩传输与有损存取能力的共享 KV Storage 层</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（LMCache/）：
+<ul>
+<li>在标准的 DistServe（Controller + Prefill Instances + Decoding Instances）架构下方，新增独立的共享 <strong>KV Storage</strong> 存储池（圆柱体图标）：</li>
+<li><strong>压缩网络传输</strong>（<code>network transfer w/ compression</code>，细箭头所示）：Prefill 实例生成的 KV Cache 可经压缩后写入外部 KV Storage，再由 Decoding 实例按需压缩拉取；</li>
+<li><strong>有损存储与检索</strong>（KV cache can also be lossily stored and retrieved）：KV Cache 不仅可无损跨节点直传，还可利用 CacheGen 等上下文感知量化/编码技术以极低比特率有损持久化与复用，大幅缓解网络带宽与 GPU 显存瓶颈，并支持跨请求的前缀缓存共享。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-66-deepseek-v3结合异构专用并行策略的大规模分离部署">Slide 66 · DeepSeek-V3：结合异构专用并行策略的大规模分离部署</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-66.jpg" alt="Slide 66：DeepSeek-V3 在 Prefill 与 Decode 阶段分别采用不同规模 TP/SP、DP 与 MoE EP 并行配置的架构图" loading="lazy" /><figcaption>Slide 66：DeepSeek-V3 在 Prefill 与 Decode 阶段分别采用不同规模 TP/SP、DP 与 MoE EP 并行配置的架构图</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：DeepSeek-V3：结合专用并行策略的预填充-解码分离（DeepSeek-V3: Disaggregation with Specialized Parallelisms）。</li>
+<li><strong>图示解析</strong>：在 DistServe 分离架构之上，DeepSeek-V3 针对其大规模混合专家（MoE）模型结构，为两个阶段定制了完全不同的大规模并行部署方案：
+<ul>
+<li><strong>Prefill 实例配置</strong>（追求高计算密度与低 TTFT）：
+<ul>
+<li><code>4 TP/SP + 8 DP</code>（4 路张量/序列并行 $\times$ 8 路数据并行，共 32 张 GPU 组成部署单元）；</li>
+<li>MoE 层采用 <code>32EP</code>（32 路专家并行），并引入<strong>冗余专家</strong>（redundant experts）以均衡不同路由热点导致的专家负载倾斜。</li>
+</ul>
+</li>
+<li><strong>Decoding 实例配置</strong>（追求极大批大小与极低单专家访存压力）：
+<ul>
+<li><code>4 TP/SP + DP80</code>（4 路张量/序列并行 $\times$ 80 路数据并行，共 320 张 GPU 组成超大解码集群）；</li>
+<li>MoE 层采用 <code>EP320</code>（320 路大规模专家并行），将海量专家参数分散到 320 张卡上，使每张 GPU 仅承载极少量专家权重，从而显著放大单卡可用批大小并压低 TPOT。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-67-nvidia-dynamo工业级分离式推理框架架构">Slide 67 · NVIDIA Dynamo：工业级分离式推理框架架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-67.jpg" alt="Slide 67：NVIDIA Dynamo 以分离式服务为核心、整合智能调度、显存管理与低延迟互联传输的三叶草架构图" loading="lazy" /><figcaption>Slide 67：NVIDIA Dynamo 以分离式服务为核心、整合智能调度、显存管理与低延迟互联传输的三叶草架构图</figcaption></figure>
+<ul>
+<li><strong>图示解析</strong>（Nvidia Dynamo: Nvidia's Implementation）：
+<ul>
+<li>架构以绿色中心圆 <strong>分离式服务（Disaggregated Serving）</strong> 为核心——核心职能为<strong>解耦 Prefill 与 Decode</strong>（Decouple prefill and decode）；</li>
+<li>外围紧密耦合三大灰色支柱模块：
+<ol>
+<li><strong>调度模块（Scheduling）</strong>：实现<strong>智能路由与全局规划</strong>（Smart routing and planning），根据集群负载与 KV 缓存命中状态动态路由请求并弹性扩缩 P/D 节点配比；</li>
+<li><strong>显存管理模块（Memory Management）</strong>：实现<strong>避免 KV Cache 重复计算</strong>（Avoid recomputation of KV Cache），通过多级显存/内存/存储卸载与前缀复用降低计算浪费；</li>
+<li><strong>数据传输模块（Data Transfer）</strong>：实现<strong>任意互联介质上的低延迟传输</strong>（Low latency transfer of any interconnect），依托 NIXL 统一封装 NVLink、InfiniBand、RoCE 等底层异构高速网络完成零拷贝 KV 迁移。</li>
+</ol>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-68-讲座总结">Slide 68 · 讲座总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec29-distserve-hao-zhang/slide-68.jpg" alt="Slide 68：全讲四大核心结论及 Prefill-Decode 分离架构回顾" loading="lazy" /><figcaption>Slide 68：全讲四大核心结论及 Prefill-Decode 分离架构回顾</figcaption></figure>
+<ul>
+<li><strong>架构范式演进</strong>：从连续批处理迈向预填充-解码分离（<strong>From continuous batching to disaggregation</strong>）；</li>
+<li><strong>优化目标升级</strong>：从单纯追求原始吞吐量迈向优化 SLO 约束下的有效吞吐量（<strong>From Throughput to Goodput</strong>）；</li>
+<li><strong>核心验证结论</strong>：分离式架构是优化有效吞吐量的高效途径（<strong>Disaggregation</strong> is effective to optimize <strong>goodput</strong>!）；</li>
+<li><strong>量化收益</strong>：相比传统混布基线，分离式架构可实现 <strong>2.0x – 4.48x</strong> 的单卡有效吞吐量提升（<strong>Disaggregation</strong> achieves 2.0x - 4.48x）。</li>
+<li>底部再次以缩略图回顾 Prefill Worker 与 Decode Worker 解耦协同的核心架构。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec28-mooncake-ktransformers/"><span class="pager-dir">← 上一节 (L28)</span><span class="pager-title">L28 · Mooncake 与异构推理</span></a>
+        <a class="pager-card next" href="../lec30-app-stack-serving/"><span class="pager-dir">下一节 (L30) →</span><span class="pager-title">L30 · 应用栈与模型服务</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一大语言模型推理服务基础llm-serving">一、大语言模型推理服务基础（LLM Serving）</a></li><li class="toc-h3"><a href="#slide-01-讲座主题面向有效吞吐量优化的-prefill-与-decode-分离式-llm-服务">Slide 01 · 讲座主题：面向有效吞吐量优化的 Prefill 与 Decode 分离式 LLM 服务</a></li><li class="toc-h3"><a href="#slide-02-讲座议程总览">Slide 02 · 讲座议程总览</a></li><li class="toc-h3"><a href="#slide-03-大语言模型时代典型应用场景与-gpu-算力底座">Slide 03 · 大语言模型时代：典型应用场景与 GPU 算力底座</a></li><li class="toc-h3"><a href="#slide-04-当下主流-llm-服务系统的核心优化目标吞吐量">Slide 04 · 当下主流 LLM 服务系统的核心优化目标：吞吐量</a></li><li class="toc-h3"><a href="#slide-05-llm-的自回归推理过程">Slide 05 · LLM 的自回归推理过程</a></li><li class="toc-h3"><a href="#slide-06-生成式-llm-推理自回归解码与-kv-cache">Slide 06 · 生成式 LLM 推理：自回归解码与 KV Cache</a></li><li class="toc-h3"><a href="#slide-07-服务serving与推理inference的本质区别">Slide 07 · 服务（Serving）与推理（Inference）的本质区别</a></li><li class="toc-h3"><a href="#slide-08-llm-在线服务的核心挑战">Slide 08 · LLM 在线服务的核心挑战</a></li><li class="toc-h3"><a href="#slide-09-回顾典型大语言模型单层架构与张量维度">Slide 09 · 回顾：典型大语言模型单层架构与张量维度</a></li><li class="toc-h3"><a href="#slide-10-回顾llm-推理的计算访存与通信特征">Slide 10 · 回顾：LLM 推理的计算、访存与通信特征</a></li><li class="toc-h3"><a href="#slide-11-本讲切入点批大小-b-对推理特征的影响">Slide 11 · 本讲切入点：批大小 $b$ 对推理特征的影响</a></li><li class="toc-h3"><a href="#slide-12-大批量服务场景下的潜在瓶颈">Slide 12 · 大批量服务场景下的潜在瓶颈</a></li><li class="toc-h2"><a href="#二连续批处理continuous-batching">二、连续批处理（Continuous Batching）</a></li><li class="toc-h3"><a href="#slide-13-议程推进进入连续批处理">Slide 13 · 议程推进：进入连续批处理</a></li><li class="toc-h3"><a href="#slide-14-单个请求的-llm-解码时间线">Slide 14 · 单个请求的 LLM 解码时间线</a></li><li class="toc-h3"><a href="#slide-15-静态批处理请求以提升-gpu-性能及其缺陷">Slide 15 · 静态批处理请求以提升 GPU 性能及其缺陷</a></li><li class="toc-h3"><a href="#slide-16-连续批处理continuous-batching">Slide 16 · 连续批处理（Continuous Batching）</a></li><li class="toc-h3"><a href="#slide-17-连续批处理逐步演练1接收新请求-r1-与-r2">Slide 17 · 连续批处理逐步演练（1）：接收新请求 R1 与 R2</a></li><li class="toc-h3"><a href="#slide-18-连续批处理逐步演练2第-1-轮迭代开始处理-r1-与-r2">Slide 18 · 连续批处理逐步演练（2）：第 1 轮迭代开始处理 R1 与 R2</a></li><li class="toc-h3"><a href="#slide-19-连续批处理逐步演练3追问如何批处理变长预填充">Slide 19 · 连续批处理逐步演练（3）：追问——如何批处理变长预填充？</a></li><li class="toc-h3"><a href="#slide-20-连续批处理逐步演练4接收-r3-并完成-r1r2-首轮生成">Slide 20 · 连续批处理逐步演练（4）：接收 R3 并完成 R1、R2 首轮生成</a></li><li class="toc-h3"><a href="#slide-21-连续批处理逐步演练5追问如何批处理解码阶段的单-token-输入">Slide 21 · 连续批处理逐步演练（5）：追问——如何批处理解码阶段的单 token 输入？</a></li><li class="toc-h3"><a href="#slide-22-传统批处理静态批处理在第-2-轮迭代的行为">Slide 22 · 传统批处理（静态批处理）在第 2 轮迭代的行为</a></li><li class="toc-h3"><a href="#slide-23-连续批处理在第-2-轮迭代的行为">Slide 23 · 连续批处理在第 2 轮迭代的行为</a></li><li class="toc-h3"><a href="#slide-24-连续批处理逐步演练6追问如何将预填充与解码混批">Slide 24 · 连续批处理逐步演练（6）：追问——如何将预填充与解码混批？</a></li><li class="toc-h3"><a href="#slide-25-传统批处理与连续批处理的并排对比">Slide 25 · 传统批处理与连续批处理的并排对比</a></li><li class="toc-h3"><a href="#slide-26-连续批处理第-2-轮迭代结束状态">Slide 26 · 连续批处理第 2 轮迭代结束状态</a></li><li class="toc-h3"><a href="#slide-27-连续批处理逐步演练7第-3-轮迭代退出-r2-并接入-r4">Slide 27 · 连续批处理逐步演练（7）：第 3 轮迭代退出 R2 并接入 R4</a></li><li class="toc-h3"><a href="#slide-28-小结连续批处理的优势">Slide 28 · 小结：连续批处理的优势</a></li><li class="toc-h2"><a href="#三预填充与解码分离disaggregated-prefill-and-decode">三、预填充与解码分离（Disaggregated Prefill and Decode）</a></li><li class="toc-h3"><a href="#slide-29-议程推进进入-prefill-与-decode-分离架构">Slide 29 · 议程推进：进入 Prefill 与 Decode 分离架构</a></li><li class="toc-h3"><a href="#slide-30-反思现状只追求高吞吐量足够吗">Slide 30 · 反思现状：只追求高吞吐量足够吗？</a></li><li class="toc-h3"><a href="#slide-31-动机不同应用拥有截然不同的服务级别目标slo">Slide 31 · 动机：不同应用拥有截然不同的服务级别目标（SLO）</a></li><li class="toc-h3"><a href="#slide-32-高吞吐量-高有效吞吐量1原始吞吐量定义">Slide 32 · 高吞吐量 ≠ 高有效吞吐量（1）：原始吞吐量定义</a></li><li class="toc-h3"><a href="#slide-33-高吞吐量-高有效吞吐量2引入-slo-过滤后的有效吞吐量">Slide 33 · 高吞吐量 ≠ 高有效吞吐量（2）：引入 SLO 过滤后的有效吞吐量</a></li><li class="toc-h3"><a href="#slide-34-高吞吐量-高有效吞吐量3低有效吞吐量导致糟糕的用户体验">Slide 34 · 高吞吐量 ≠ 高有效吞吐量（3）：低有效吞吐量导致糟糕的用户体验</a></li><li class="toc-h3"><a href="#slide-35-回顾传统连续批处理的单-gpu-混布执行模式">Slide 35 · 回顾：传统连续批处理的单 GPU 混布执行模式</a></li><li class="toc-h3"><a href="#slide-36-prefill-与-decode-截然不同的硬件资源特征">Slide 36 · Prefill 与 Decode 截然不同的硬件资源特征</a></li><li class="toc-h3"><a href="#slide-37-混布问题一连续批处理引发-prefill-decode-严重相互干扰双请求对比">Slide 37 · 混布问题一：连续批处理引发 Prefill-Decode 严重相互干扰（双请求对比）</a></li><li class="toc-h3"><a href="#slide-38-混布问题一加剧多请求并发下的级联干扰放大">Slide 38 · 混布问题一加剧：多请求并发下的级联干扰放大</a></li><li class="toc-h3"><a href="#slide-39-混布的代价为满足-slo-被迫过度配置-gpu-资源">Slide 39 · 混布的代价：为满足 SLO 被迫过度配置 GPU 资源</a></li><li class="toc-h3"><a href="#slide-40-混布问题二耦合的并行策略无法同时适配两阶段">Slide 40 · 混布问题二：耦合的并行策略无法同时适配两阶段</a></li><li class="toc-h3"><a href="#slide-41-总结混布架构引发的两大根本缺陷">Slide 41 · 总结：混布架构引发的两大根本缺陷</a></li><li class="toc-h3"><a href="#slide-42-核心设问是否存在实现更高单卡有效吞吐量的方案">Slide 42 · 核心设问：是否存在实现更高单卡有效吞吐量的方案？</a></li><li class="toc-h3"><a href="#slide-43-解决方案将-prefill-与-decode-物理分离">Slide 43 · 解决方案：将 Prefill 与 Decode 物理分离</a></li><li class="toc-h3"><a href="#slide-44-分离式架构带来的系统优化机遇">Slide 44 · 分离式架构带来的系统优化机遇</a></li><li class="toc-h3"><a href="#slide-45-量化对比1混布架构的单卡有效吞吐量基线">Slide 45 · 量化对比（1）：混布架构的单卡有效吞吐量基线</a></li><li class="toc-h3"><a href="#slide-46-量化对比22p1d-分离部署的单卡有效吞吐量跃升">Slide 46 · 量化对比（2）：2P1D 分离部署的单卡有效吞吐量跃升</a></li><li class="toc-h3"><a href="#slide-47-量化对比3简单分离即可实现-2-倍单卡有效吞吐量">Slide 47 · 量化对比（3）：简单分离即可实现 2 倍单卡有效吞吐量</a></li><li class="toc-h3"><a href="#slide-48-分离式架构面临的工程与优化挑战">Slide 48 · 分离式架构面临的工程与优化挑战</a></li><li class="toc-h2"><a href="#四distserve-dynamo核心设计与实现">四、DistServe / Dynamo：核心设计与实现</a></li><li class="toc-h3"><a href="#slide-49-议程推进进入-distserve-核心设计与实现">Slide 49 · 议程推进：进入 DistServe 核心设计与实现</a></li><li class="toc-h3"><a href="#slide-50-核心抽象xtextpytextd-两大基本问题">Slide 50 · 核心抽象：$X\text{P}Y\text{D}$ 两大基本问题</a></li><li class="toc-h3"><a href="#slide-51-distserve-设计概览放置定义与三大核心算法">Slide 51 · DistServe 设计概览：放置定义与三大核心算法</a></li><li class="toc-h3"><a href="#slide-52-高带宽集群放置算法">Slide 52 · 高带宽集群放置算法</a></li><li class="toc-h3"><a href="#slide-53-低带宽集群放置算法">Slide 53 · 低带宽集群放置算法</a></li><li class="toc-h3"><a href="#slide-54-低带宽集群放置拓扑示例">Slide 54 · 低带宽集群放置拓扑示例</a></li><li class="toc-h3"><a href="#slide-55-kv-cache-迁移到底有多昂贵">Slide 55 · KV Cache 迁移到底有多昂贵？</a></li><li class="toc-h3"><a href="#slide-56-distserve-实验评估结果">Slide 56 · DistServe 实验评估结果</a></li><li class="toc-h3"><a href="#slide-57-辩证辨析连续批处理与分离架构是来回折腾吗">Slide 57 · 辩证辨析：连续批处理与分离架构是「来回折腾」吗？</a></li><li class="toc-h3"><a href="#slide-58-分离架构的演进趣史一从学术论文到工业界默契共识">Slide 58 · 分离架构的演进趣史（一）：从学术论文到工业界默契共识</a></li><li class="toc-h3"><a href="#slide-59-分离架构的演进趣史二2025-nvidia-gtc-主题演讲发布-dynamo">Slide 59 · 分离架构的演进趣史（二）：2025 NVIDIA GTC 主题演讲发布 Dynamo</a></li><li class="toc-h3"><a href="#slide-60-distserve-系统总体架构">Slide 60 · DistServe 系统总体架构</a></li><li class="toc-h3"><a href="#slide-61-核心代码组件相较-vllm-的关键增量设计">Slide 61 · 核心代码组件：相较 vLLM 的关键增量设计</a></li><li class="toc-h3"><a href="#slide-62-核心函数decode-实例主动拉取迁移-kv-cache">Slide 62 · 核心函数：Decode 实例主动拉取迁移 KV Cache</a></li><li class="toc-h2"><a href="#五基于分离架构的前沿系统模型与总结">五、基于分离架构的前沿系统、模型与总结</a></li><li class="toc-h3"><a href="#slide-63-议程推进进入基于分离架构的前沿系统与模型">Slide 63 · 议程推进：进入基于分离架构的前沿系统与模型</a></li><li class="toc-h3"><a href="#slide-64-构建于-distserve-范式之上的代表性新模型与新系统">Slide 64 · 构建于 DistServe 范式之上的代表性新模型与新系统</a></li><li class="toc-h3"><a href="#slide-65-lmcache-cachegen面向分离架构的-kv-压缩传输与分层存储">Slide 65 · LMCache / CacheGen：面向分离架构的 KV 压缩传输与分层存储</a></li><li class="toc-h3"><a href="#slide-66-deepseek-v3结合异构专用并行策略的大规模分离部署">Slide 66 · DeepSeek-V3：结合异构专用并行策略的大规模分离部署</a></li><li class="toc-h3"><a href="#slide-67-nvidia-dynamo工业级分离式推理框架架构">Slide 67 · NVIDIA Dynamo：工业级分离式推理框架架构</a></li><li class="toc-h3"><a href="#slide-68-讲座总结">Slide 68 · 讲座总结</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

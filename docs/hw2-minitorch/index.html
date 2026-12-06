@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 2：MiniTorch 张量与自动微分框架 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="反向传播引擎、算子模块与基础神经网络层从零搭建" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw2-minitorch/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/" class="active"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW2 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 2：MiniTorch 张量与自动微分框架</h1>
+        <p class="chapter-subtitle">反向传播引擎、算子模块与基础神经网络层从零搭建</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw2-minitorch/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业的目标是实现一个基础深度学习框架 <strong>MiniTorch</strong>，使其能够对张量（Tensor）执行带有自动微分（Automatic Differentiation）及必要算子的运算。在本作业中，我们将构建一个用于句子情感分类任务的前馈神经网络（Feedforward Neural Network），并使用 Python 完成自动微分框架、基础神经网络架构以及训练与评估算法的实现。</p>
+<blockquote>
+<p>配套理论基础详见 <a href="../lec04-dlframework/">Lecture 04：深度学习框架与自动微分</a>，前置 CUDA 核函数依赖详见 <a href="../hw1-cuda/">Assignment 1：CUDA 并行核函数编程</a>。</p>
+</blockquote>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目模块</th>
+<th style="text-align:left">分值</th>
+<th style="text-align:left">目标文件</th>
+<th style="text-align:left">代码填充标记</th>
+<th style="text-align:left">验证命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">问题 1：自动微分</td>
+<td style="text-align:left">40 分</td>
+<td style="text-align:left"><code>minitorch/autodiff.py</code></td>
+<td style="text-align:left"><code>BEGIN HW2_1</code> – <code>END HW2_1</code></td>
+<td style="text-align:left"><code>python -m pytest -l -v -k &quot;autodiff&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">问题 2：神经网络架构</td>
+<td style="text-align:left">30 分</td>
+<td style="text-align:left"><code>project/run_sentiment.py</code></td>
+<td style="text-align:left"><code>BEGIN HW2_2</code> – <code>END HW2_2</code></td>
+<td style="text-align:left"><code>python -m pytest -l -v -k &quot;linear&quot;</code> / <code>&quot;network&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">问题 3：训练与评估</td>
+<td style="text-align:left">30 分</td>
+<td style="text-align:left"><code>project/run_sentiment.py</code></td>
+<td style="text-align:left"><code>BEGIN HW2_3</code> – <code>END HW2_3</code></td>
+<td style="text-align:left"><code>bash run_sentiment.sh</code>（验证集准确率 $\ge 75\%$）</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="环境配置environment-setup">环境配置（Environment Setup）</h2>
+<p>初始代码仓库位于 <a href="https://github.com/llmsystem/llmsys_hw2">llmsystem/llmsys_hw2</a>（<code>llmsystem/llmsys_hw2.git</code>）。</p>
+<p>请先检查本地 Python 版本（要求 <strong>Python 3.12+</strong>），运行以下任一命令：</p>
+<pre><code class="hljs language-bash">python --version
+python3 --version
+</code></pre>
+<p>强烈建议配置独立的虚拟环境（Virtual Environment）。虚拟环境可以仅安装本作业所需的依赖包，而不影响系统的其他环境。课程推荐使用 <code>uv</code>——它轻量且易于使用（详见 <a href="https://docs.astral.sh/uv/getting-started">uv 入门教程</a>），并支持为环境指定精确的 Python 版本。</p>
+<p>运行以下命令创建并激活虚拟环境（提供 <code>uv</code> 与 <code>conda</code> 两种方案）：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># uv guideline</span>
+uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+
+<span class="hljs-comment"># If you use conda, </span>
+<span class="hljs-comment"># please load conda module before creating a new env</span>
+<span class="hljs-comment"># module load anaconda3/2024.10-1</span>
+<span class="hljs-comment"># replace &lt;env_name&gt; with the name of your env</span>
+conda create -n &lt;env_name&gt; python=3.12
+conda activate &lt;env_name&gt;
+</code></pre>
+<p>随后从 Git 仓库克隆初始代码并安装依赖包（若在 PSC 集群上运行，请在安装依赖前先加载 CUDA 模块 <code>module load cuda/12.4.0</code>）：</p>
+<pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw2.git
+<span class="hljs-built_in">cd</span> llmsys_hw2
+<span class="hljs-comment"># If you are using PSC, </span>
+<span class="hljs-comment"># please load the CUDA module before installing packages:</span>
+<span class="hljs-comment"># module load cuda/12.4.0</span>
+
+<span class="hljs-comment"># uv guideline</span>
+uv pip install -r requirements.txt
+uv pip install -Ue .
+
+<span class="hljs-comment"># conda guideline</span>
+pip install -r requirements.txt
+pip install -Ue .
+</code></pre>
+<p>运行以下命令确认环境与 <code>minitorch</code> 已正确安装：</p>
+<pre><code class="hljs language-bash">python -c <span class="hljs-string">&quot;import minitorch; print(&#x27;Success: minitorch is installed correctly&#x27;);&quot;</span> 2&gt;/dev/null || <span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;Error: Failed to import minitorch. Please check your installation.&quot;</span>
+</code></pre>
+<h2 id="代码目录结构code-files-layout">代码目录结构（Code Files Layout）</h2>
+<p>本作业涉及的核心代码目录布局如下：</p>
+<pre><code class="hljs language-text">minitorch/                  # The minitorch source code
+    autodiff.py             # Automatic differentiation implementation
+                              (problem 1)
+project/
+    run_sentiment.py        # Network and training codes for training for
+                              the sentence sentiment classification task 
+                              (problem 2 &amp; problem 3)
+</code></pre>
+<h2 id="复制并编译-cuda-内核代码copy-kernel-code">复制并编译 CUDA 内核代码（Copy Kernel Code）</h2>
+<p>在开始 HW2 之前，请确保你已将在 <a href="../hw1-cuda/">Assignment 1（HW1）</a> 中完成的 <code>src/combine.cu</code> 复制到 HW2 仓库的对应路径下。完成复制后，运行以下命令编译 CUDA 核函数共享库：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">mkdir</span> -p minitorch/cuda_kernels 
+nvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC
+</code></pre>
+<p>你也可以运行仓库提供的迁移脚本自动完成上述复制与编译流程：</p>
+<pre><code class="hljs language-bash">python migrate_kernel.py --hw1-dir &lt;hw1 path&gt; --hw2-dir &lt;hw2 path&gt;
+</code></pre>
+<h2 id="问题-1自动微分40-分">问题 1：自动微分（40 分）</h2>
+<p>本部分要求实现自动微分引擎。框架已在 <code>minitorch.Function.backward</code> 调用中为内部 Python 算子提供了导数运算实现。你的任务是编写自动微分所需的两个核心函数：<code>topological_sort</code> 与 <code>backpropagate</code>，从而实现计算图（Computation Graph）遍历及沿图反向计算梯度。</p>
+<p>请在 <code>minitorch/autodiff.py</code> 中补全以下函数。需要填写代码的位置已使用 <code>BEGIN HW2_1</code> 与 <code>END HW2_1</code> 标注。</p>
+<blockquote>
+<p><strong>注意</strong>：动手实现前，请务必查阅 <code>class Variable(Protocol)</code> 中定义的所有接口方法！</p>
+</blockquote>
+<h3 id="1-实现拓扑排序implement-topological-sort">1. 实现拓扑排序（Implement topological sort）</h3>
+<p>实现计算图的逆拓扑序（Reversed Topological Order）计算。</p>
+<p><strong>提示</strong>：</p>
+<ul>
+<li>确保以后序深度优先搜索（Post-order Depth-First Search）的方式遍历计算图。</li>
+<li>当当前节点的所有子节点（上游依赖节点）均已访问完毕后，将当前节点插入结果序列列表的最前端。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">topological_sort</span>(<span class="hljs-params">variable: Variable</span>) -&gt; Iterable[Variable]:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Computes the topological order of the computation graph.
+    &quot;&quot;&quot;</span>
+    ...
+</code></pre>
+<h3 id="2-实现反向传播implement-backpropagate">2. 实现反向传播（Implement backpropagate）</h3>
+<p>在计算图上执行反向传播（Backpropagation），以计算各个叶子节点（Leaf Nodes）的导数。</p>
+<p><strong>提示</strong>：</p>
+<ul>
+<li>按照拓扑排序得到的顺序遍历计算图节点。</li>
+<li>若当前节点为叶子节点，则应将其导数累加（Accumulate）到该节点上。</li>
+<li>否则，通过链式法则（Chain Rule）将导数继续向前驱节点传播。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">backpropagate</span>(<span class="hljs-params">variable: Variable, deriv: <span class="hljs-type">Any</span></span>) -&gt; <span class="hljs-literal">None</span>:
+    <span class="hljs-string">&quot;&quot;&quot;
+    Runs backpropagation on the computation graph in order to
+    compute derivatives for the leave nodes.
+    &quot;&quot;&quot;</span>
+    ...
+</code></pre>
+<h3 id="3-验证实现check-implementation">3. 验证实现（Check implementation）</h3>
+<p>正确完成上述函数后，你应当能够通过所有标记为 <code>autodiff</code> 的单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;autodiff&quot;</span>
+</code></pre>
+<h2 id="问题-2神经网络架构30-分">问题 2：神经网络架构（30 分）</h2>
+<p>本部分要求实现神经网络架构。请在 <code>project/</code> 目录下的 <code>run_sentiment.py</code> 中补全以下类与方法。需要填写代码的位置已使用 <code>BEGIN HW2_2</code> 与 <code>END HW2_2</code> 标注。</p>
+<h3 id="1-实现线性层implement-linear-layer">1. 实现线性层（Implement Linear layer）</h3>
+<p>实现线性层（Linear Layer），其中权重（Weights）采用二维矩阵表示，偏置（Bias）采用一维向量表示。你需要同时实现 <code>Linear</code> 类的初始化函数 <code>__init__</code> 与前向传播函数 <code>forward</code>。编写代码前请仔细阅读源码中的注释。</p>
+<p><strong>提示</strong>：</p>
+<ul>
+<li>请务必使用 <code>RParam</code> 函数来初始化参数。</li>
+<li>可以使用 <code>minitorch.tensor</code> 的 <code>view</code> 方法进行张量形状重塑（Reshape）。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Linear</span>(minitorch.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, in_size, out_size</span>):
+        ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        ...
+</code></pre>
+<h3 id="2-实现-network-类implement-network-class">2. 实现 Network 类（Implement Network class）</h3>
+<p>实现用于训练的完整神经网络。你需要同时实现 <code>Network</code> 类的初始化函数 <code>__init__</code> 与前向传播函数 <code>forward</code>。编写代码前请仔细阅读源码中的注释。</p>
+<p>该多层感知机（MLP）用于 SST-2 句子情感分类任务，前向计算须严格遵循以下四个步骤：</p>
+<ol>
+<li>沿句子长度维度（Sentence Length）对词向量求平均。</li>
+<li>经过一个映射到 <code>hidden_dim</code> 的 <code>Linear</code> 线性层，随后依次应用 <code>ReLU</code> 激活与 <code>Dropout</code>。</li>
+<li>经过一个映射到类别数 $C$（Number of Classes）的 <code>Linear</code> 线性层。</li>
+<li>应用 <code>sigmoid</code> 激活函数输出预测概率。</li>
+</ol>
+<p><strong>提示</strong>：</p>
+<ul>
+<li>可以使用 <code>minitorch.nn.dropout</code> 实现 Dropout，使用 <code>minitorch.tensor.relu</code> 实现 ReLU。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Network</span>(minitorch.Module):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Implement a MLP for SST-2 sentence sentiment classification.
+    
+    This model should implement the following procedure:
+    
+    1. Average over the sentence length.
+    2. Apply a Linear layer to hidden_dim followed by a ReLU and Dropout.
+    3. Apply a Linear to size C (number of classes).
+    4. Apply a sigmoid.
+    &quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">
+        self,
+        embedding_dim=<span class="hljs-number">50</span>,
+        hidden_dim=<span class="hljs-number">32</span>,
+        dropout_prob=<span class="hljs-number">0.5</span>,
+    </span>):
+        ...
+    
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, embeddings</span>):
+        <span class="hljs-string">&quot;&quot;&quot;
+        embeddings tensor: [batch x sentence length x embedding dim]
+        &quot;&quot;&quot;</span>
+        ...
+</code></pre>
+<h3 id="3-验证实现check-implementation-2">3. 验证实现（Check implementation）</h3>
+<p>正确完成上述类与方法后，你应当能够通过所有标记为 <code>linear</code> 与 <code>network</code> 的单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;linear&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;network&quot;</span>
+</code></pre>
+<h2 id="问题-3训练与评估30-分">问题 3：训练与评估（30 分）</h2>
+<p>本部分要求编写模型训练与评估代码，并在句子情感分类任务上训练上述简单 MLP 模型。需要填写代码的位置已使用 <code>BEGIN HW2_3</code> 与 <code>END HW2_3</code> 标注。</p>
+<h3 id="1-实现交叉熵损失函数implement-cross-entropy-loss-function">1. 实现交叉熵损失函数（Implement cross entropy loss function）</h3>
+<p>实现用于情感分类任务的二元交叉熵损失函数（Binary Cross Entropy Loss），用于计算模型预测输出 <code>out</code> 与真实标签 <code>y</code> 之间的损失值。编写代码前请仔细阅读源码中的注释。</p>
+<p>对于批量大小为 $N$、模型预测概率为 $\hat{y}_i \in (0, 1)$、真实二元标签为 $y_i \in \{0, 1\}$ 的样本，二元交叉熵损失定义为：</p>
+<p>\[\mathcal{L}(\hat{y}, y) = -\frac{1}{N} \sum_{i=1}^{N} \Big[ y_i \log(\hat{y}_i) + (1 - y_i)\log(1 - \hat{y}_i) \Big]\]</p>
+<p>课程作业网页给出的函数签名为：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">binary_cross_entropy_loss</span>(<span class="hljs-params">out, y</span>):
+    ...
+</code></pre>
+<blockquote>
+<p><strong>版本提示</strong>：仓库初始 README（<code>llmsys_hw2.md</code>）中该函数写作 <code>cross_entropy_loss(out, y)</code>。实际编写时请直接以克隆得到的 <code>project/run_sentiment.py</code> 中 <code>BEGIN HW2_3</code> 与 <code>END HW2_3</code> 之间的现有函数名为准，切勿随意修改函数签名。</p>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">cross_entropy_loss</span>(<span class="hljs-params">out, y</span>):
+    ...
+</code></pre>
+<h3 id="2-实现训练循环implement-training-loop">2. 实现训练循环（Implement training loop）</h3>
+<p>补全模型训练（Training）与验证（Validation）循环逻辑。编写代码前请仔细阅读源码中的注释。此外，强烈建议调用框架提供的 <code>default_log_fn</code> 函数来打印验证集准确率——自动评测脚本将解析这些输出用于评分。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">SentenceSentimentTrain</span>:
+    <span class="hljs-string">&#x27;&#x27;&#x27;
+    The trainer class of sentence sentiment classification
+    &#x27;&#x27;&#x27;</span>
+    ...
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">train</span>(<span class="hljs-params">self, data_train, ...</span>):
+        ...
+</code></pre>
+<h3 id="3-训练网络training-the-network">3. 训练网络（Training the network）</h3>
+<p>在 <strong>SST-2</strong>（Stanford Sentiment Treebank，斯坦福情感树库）数据集上训练该神经网络，并记录你的训练与验证结果：</p>
+<pre><code class="hljs language-bash">bash run_sentiment.sh
+</code></pre>
+<p>你的模型应当能够达到 <strong>大于或等于 75%</strong> 的最佳验证集准确率（Best Validation Accuracy）。首次运行训练前，脚本需要下载 GloVe 词嵌入文件，这可能会花费一定时间，请耐心等待。</p>
+<h2 id="提交要求与评分方式submission">提交要求与评分方式（Submission）</h2>
+<p>请将整个 <code>llmsys_hw2</code> 目录打包为 <code>.zip</code> 压缩文件并提交至 Canvas。为避免上传文件体积过大，打包时请排除与源代码无关的文件与目录，例如 <code>.venv</code>、<code>.git</code> 以及 Python 缓存文件（如 <code>__pycache__</code>）等。</p>
+<p>提交的代码将被自动编译，并使用私有测试用例（Private Test Cases）进行自动评测与评分。</p>
+<h2 id="常见问题faqs">常见问题（FAQs）</h2>
+<ol>
+<li>
+<p><strong>无法达到 75% 的准确率，我该怎么办？</strong></p>
+<p>我们在 <code>run_sentiment.py</code> 中已经为你提供了一组默认超参数，但你也可以自由尝试其他配置（例如改用 SGD 优化器或调整学习率）。如果调优后仍然无法突破 75% 的验证集准确率，请前往助教答疑时间（Office Hours），我们可以一起排查调试。</p>
+</li>
+<li>
+<p><strong>我的自动微分实现看起来没有问题，但测试未通过，我该怎么办？</strong></p>
+<p>请确保你彻底理解 <code>Variable</code> 协议（<code>class Variable(Protocol)</code>）以及计算图的数据结构。重点检查 <code>topological_sort</code> 中的节点顺序是否满足逆拓扑序要求，并确认在 <code>backpropagate</code> 中对叶子节点的梯度累加处理是否正确。</p>
+</li>
+<li>
+<p><strong>训练耗时非常长，这正常吗？</strong></p>
+<p>在 CPU 上进行训练确实需要一定时间，尤其是第一个 Epoch。但如果耗时异常过长（每个 Epoch 超过 30 分钟），请检查代码实现中是否存在潜在的性能瓶颈或低效运算，或前往答疑时间寻求帮助。</p>
+</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw1-cuda/"><span class="pager-dir">← 上一节 (HW1)</span><span class="pager-title">HW1 · CUDA 编程</span></a>
+        <a class="pager-card next" href="../hw3-transformer/"><span class="pager-dir">下一节 (HW3) →</span><span class="pager-title">HW3 · Transformer 构建</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#环境配置environment-setup">环境配置（Environment Setup）</a></li><li class="toc-h2"><a href="#代码目录结构code-files-layout">代码目录结构（Code Files Layout）</a></li><li class="toc-h2"><a href="#复制并编译-cuda-内核代码copy-kernel-code">复制并编译 CUDA 内核代码（Copy Kernel Code）</a></li><li class="toc-h2"><a href="#问题-1自动微分40-分">问题 1：自动微分（40 分）</a></li><li class="toc-h3"><a href="#1-实现拓扑排序implement-topological-sort">1. 实现拓扑排序（Implement topological sort）</a></li><li class="toc-h3"><a href="#2-实现反向传播implement-backpropagate">2. 实现反向传播（Implement backpropagate）</a></li><li class="toc-h3"><a href="#3-验证实现check-implementation">3. 验证实现（Check implementation）</a></li><li class="toc-h2"><a href="#问题-2神经网络架构30-分">问题 2：神经网络架构（30 分）</a></li><li class="toc-h3"><a href="#1-实现线性层implement-linear-layer">1. 实现线性层（Implement Linear layer）</a></li><li class="toc-h3"><a href="#2-实现-network-类implement-network-class">2. 实现 Network 类（Implement Network class）</a></li><li class="toc-h3"><a href="#3-验证实现check-implementation-2">3. 验证实现（Check implementation）</a></li><li class="toc-h2"><a href="#问题-3训练与评估30-分">问题 3：训练与评估（30 分）</a></li><li class="toc-h3"><a href="#1-实现交叉熵损失函数implement-cross-entropy-loss-function">1. 实现交叉熵损失函数（Implement cross entropy loss function）</a></li><li class="toc-h3"><a href="#2-实现训练循环implement-training-loop">2. 实现训练循环（Implement training loop）</a></li><li class="toc-h3"><a href="#3-训练网络training-the-network">3. 训练网络（Training the network）</a></li><li class="toc-h2"><a href="#提交要求与评分方式submission">提交要求与评分方式（Submission）</a></li><li class="toc-h2"><a href="#常见问题faqs">常见问题（FAQs）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

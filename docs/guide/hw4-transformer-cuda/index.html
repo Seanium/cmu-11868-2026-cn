@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 4：Transformer 高性能 CUDA 融合算子 · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="手写融合 Softmax、LayerNorm 与反向传播 CUDA Kernel 加速训练" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../hw4-transformer-cuda/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/" class="active"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW4 · 交互精学版</div>
+        <h1 class="chapter-title">Assignment 4：Transformer 高性能 CUDA 融合算子</h1>
+        <p class="chapter-subtitle">手写融合 Softmax、LayerNorm 与反向传播 CUDA Kernel 加速训练</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../hw4-transformer-cuda/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">1. Softmax 融合前向与反向</div>
+    <p>基于 LightSeq 模板调度与 Warp/Block 归约，手写带掩码的 <code>ker_attn_softmax</code>（6.5×）与 <code>ker_attn_softmax_bw</code>（5.5×）。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">2. LayerNorm 单次同步前向</div>
+    <p>利用二阶矩重写消除第二次块同步，配合 <code>float4</code> 128-bit 向量化访存实现 <code>ker_layer_norm</code>（15.8×）。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">3. LayerNorm 双核反向传播</div>
+    <p>拆分 <code>ker_ln_bw_dinp</code>（特征维归约）与 <code>ker_ln_bw_dgamma_dbetta</code>（行维 Cooperative Groups Shuffle 归约），达成 3.7× 加速。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">4. Transformer 集成与阿姆达尔定律</div>
+    <p>将融合核接入 <code>MultiHeadAttention</code>、<code>TransformerLayer</code> 与 <code>DecoderLM</code>，实测单 Epoch 1.1× 提速并量化全栈瓶颈。</p>
+  </div>
+</div>
+<p>本实战指南对应 CMU 11-868 <strong>Assignment 4: Transformer CUDA Acceleration</strong>（满分 100 分，起始仓库 <code>llmsys_hw4</code>）。本作业延续 <a href="../hw1-cuda/">HW1 · CUDA 编程</a>、<a href="../hw2-minitorch/">HW2 · MiniTorch 框架</a> 与 <a href="../hw3-transformer/">HW3 · Transformer 构建</a> 的工程链路，依据 <strong>LightSeq</strong> 与 <strong>LightSeq2</strong> 论文及 <a href="../lec08-transformer-acc/">Lecture 08 · Transformer 加速</a> 的核心思想，为 Transformer 中受限于显存带宽与线程同步开销的 <strong>Softmax</strong> 与 <strong>LayerNorm</strong> 归约算子编写前向/反向融合 CUDA 核函数，并通过 CUDA Stream 绑定到 MiniTorch 后端完成端到端训练加速。</p>
+<hr>
+<h2 id="1-任务全景代码迁移与编译流水线">1. 任务全景、代码迁移与编译流水线</h2>
+<h3 id="11-题目结构交付文件与目标加速比">1.1 题目结构、交付文件与目标加速比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目</th>
+<th style="text-align:center">分值</th>
+<th style="text-align:left">核心 CUDA 核函数</th>
+<th style="text-align:left">Python 绑定与框架集成</th>
+<th style="text-align:left">测试命令</th>
+<th style="text-align:center">基准目标加速比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Problem 1.1：Softmax Forward</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>src/softmax_kernel.cu</code>：<code>ker_attn_softmax</code></td>
+<td style="text-align:left"><code>CudaKernelOps.attn_softmax_fw</code> / <code>Attn_Softmax.forward</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_softmax_fw</code></td>
+<td style="text-align:center"><strong>~6.5×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 1.2：Softmax Backward</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>src/softmax_kernel.cu</code>：<code>launch_attn_softmax_bw</code>、<code>ker_attn_softmax_bw</code></td>
+<td style="text-align:left"><code>CudaKernelOps.attn_softmax_bw</code> / <code>Attn_Softmax.backward</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_softmax_bw</code></td>
+<td style="text-align:center"><strong>~5.5×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2.1：LayerNorm Forward</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>src/layernorm_kernel.cu</code>：<code>ker_layer_norm</code></td>
+<td style="text-align:left"><code>CudaKernelOps.layernorm_fw</code> / <code>LayerNorm.forward</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_layernorm_fw</code></td>
+<td style="text-align:center"><strong>~15.8×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 2.2：LayerNorm Backward</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left"><code>src/layernorm_kernel.cu</code>：<code>ker_ln_bw_dinp</code>、<code>ker_ln_bw_dgamma_dbetta</code></td>
+<td style="text-align:left"><code>CudaKernelOps.layernorm_bw</code> / <code>LayerNorm.backward</code></td>
+<td style="text-align:left"><code>python -m kernel_tests.test_layernorm_bw</code></td>
+<td style="text-align:center"><strong>~3.7×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Problem 3：Transformer 端到端集成</strong></td>
+<td style="text-align:center">20</td>
+<td style="text-align:left">复用上述共享库</td>
+<td style="text-align:left"><code>minitorch/modules_transfomer.py</code>（<code>MultiHeadAttention</code>、<code>TransformerLayer</code>、<code>DecoderLM</code>）</td>
+<td style="text-align:left"><code>python -m project.run_machine_translation --use-fused-kernel True/False</code></td>
+<td style="text-align:center"><strong>~1.1×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-四步初始化与-hw3-代码迁移">1.2 四步初始化与 HW3 代码迁移</h3>
+<p>在编写任何新 CUDA 代码前，需将 <code>llmsys_hw4</code> 起始仓库与前序作业代码干净合并。严格按照以下四步执行：</p>
+<p><strong>Step 1：加载 CUDA 工具链并安装 Python 3.12+ 依赖</strong></p>
+<p>在 PSC（Pittsburgh Supercomputing Center）计算节点上需先加载 <code>cuda/12.4</code>，并确保使用 Python 3.12+（推荐 <code>uv</code> 或 <code>conda</code>）：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># PSC 集群环境加载 CUDA 12.4</span>
+module load cuda/12.4
+
+<span class="hljs-comment"># 使用 uv 创建 Python 3.12 虚拟环境（亦可使用 conda）</span>
+uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+uv pip install -r requirements.txt
+uv pip install -Ue .
+</code></pre>
+<p><strong>Step 2：迁移并编译 HW3 的基础 CUDA 核函数</strong></p>
+<p>将 Assignment 3 中的 <code>combine.cu</code> 复制到 <code>src/combine.cu</code> 并执行编译脚本：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cp</span> &lt;path_to_assignment_3&gt;/combine.cu src/combine.cu
+bash compile_cuda.sh
+</code></pre>
+<p><strong>Step 3：迁移 <code>autodiff.py</code> 并复核梯度累积初始化</strong></p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">cp</span> &lt;path_to_assignment_3&gt;/autodiff.py minitorch/autodiff.py
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">迁移关键提示 · backpropagate() 零初始化防漏</div>
+<p>复制 <code>minitorch/autodiff.py</code> 时务必逐行检查 <code>backpropagate()</code> 实现：在进入循环累积梯度前，<strong>为每个节点的 <code>unique_id</code> 在 <code>for</code> 循环外部预设默认初值 <code>0.0</code></strong>（或使用初始化后的字典映射）。在 HW4 接入自定义融合 <code>Function</code>（如返回三元组梯度的 <code>LayerNorm.backward</code>）后，若部分分支存在多路径汇聚或隐式共享参数，未初始化的键会直接触发 <code>KeyError</code> 或梯度丢项。</p>
+</div>
+<p><strong>Step 4：增量移植 HW3 修改过的函数（严禁整文件覆盖）</strong></p>
+<p><code>llmsys_hw4</code> 仓库中以下三个文件已包含 HW4 新增的融合开关（如 <code>use_fused_kernel</code>）与接口脚手架。<strong>只将你在 Assignment 3 中亲自实现/修改的函数片段复制到对应位置</strong>，切勿直接 <code>cp</code> 覆盖整个文件：</p>
+<ul>
+<li><code>minitorch/nn.py</code></li>
+<li><code>minitorch/modules_basic.py</code></li>
+<li><code>minitorch/modules_transfomer.py</code>（注意官方仓库文件名的精确拼写为 <code>modules_transfomer.py</code>，缺少字母 <code>r</code>，导入与排查路径时请勿写错）</li>
+</ul>
+<h3 id="13-hw4-系统调用栈与共享库架构">1.3 HW4 系统调用栈与共享库架构</h3>
+<p>与 HW1 只通过单个 <code>combine.so</code> 执行独立逐元素/归约算子不同，HW4 引入了<strong>独立编译的融合算子共享库</strong>与 <strong>PyTorch CUDA Stream 同步机制</strong>：</p>
+<pre><code class="hljs language-text">Transformer 模型层 (minitorch/modules_transfomer.py)
+  │  use_fused_kernel=True → 调用 attn_softmax / layernorm 融合算子
+  ▼
+自动微分计算图层 (minitorch/tensor_functions.py)
+  │  Attn_Softmax (Function): forward 保存 softmax 输出，backward 调用融合反向核
+  │  LayerNorm    (Function): forward 保存 inp/gamma/means/vars，backward 返回 (dx, dgamma, dbeta)
+  ▼
+CUDA 后端绑定层 (minitorch/cuda_kernel_ops.py :: CudaKernelOps)
+  │  获取当前流: stream_1 = torch.cuda.current_stream().cuda_stream
+  │  通过 ctypes 将设备/主机指针、张量维度与 stream_1 传入 C 接口
+  ▼
+编译产出的共享库 (minitorch/cuda_kernels/*.so)
+  ├── combine.so           ◀── src/combine.cu           (基础 Map/Zip/Reduce/MatMul)
+  ├── softmax_kernel.so    ◀── src/softmax_kernel.cu    (Problem 1.1 &amp; 1.2)
+  └── layernorm_kernel.so  ◀── src/layernorm_kernel.cu  (Problem 2.1 &amp; 2.2)
+</code></pre>
+<p><strong>核心系统动因：为什么未融合版本慢 5×～15×？</strong></p>
+<p>在未融合的 MiniTorch 实现中，单次 Softmax 需要依次启动 <code>Add(mask)</code> → <code>Max(reduce)</code> → <code>Sub</code> → <code>Exp</code> → <code>Sum(reduce)</code> → <code>Div</code> 共 6 个独立 CUDA Kernel；单次 LayerNorm 同样拆分出 7～8 个独立 Kernel。这些算子的<strong>算术强度（Arithmetic Intensity）均小于 1 FLOP/Byte</strong>，完全受限于 HBM 显存带宽（Memory-Bound）：</p>
+<ol>
+<li>每个中间张量都必须完整写回全局显存（HBM）再被下一个核函数重新读出；</li>
+<li>每次小核函数启动都会承受微秒级的 Host Dispatch 与 Python/ctypes 调度开销。</li>
+</ol>
+<p>融合 CUDA Kernel 将整条流水线的中间量<strong>全部锁定在片上寄存器（Registers）与共享内存（Shared Memory）中</strong>，对 HBM 仅做极少次数的合并读写，这正是单个算子能够获得 <strong>3.7×～15.8×</strong> 加速的物理根源。</p>
+<hr>
+<h2 id="2-problem-1softmax-融合优化40-分">2. Problem 1：Softmax 融合优化（40 分）</h2>
+<h3 id="21-problem-11softmax-forward20-分">2.1 Problem 1.1：Softmax Forward（20 分）</h3>
+<h4>数学定义与数值稳定形式</h4>
+<p>对长度为 $L = \text{to\_len}$ 的单行注意力分数向量 $\mathbf{x} = (x_1, \dots, x_L)$，Softmax 定义为：</p>
+<p>\[
+\text{softmax}(\mathbf{x})_i = \frac{e^{x_i}}{\sum_{j=1}^{L} e^{x_j}}
+\]</p>
+<p>直接计算 $e^{x_i}$ 在 FP32 下当 $x_i > 88.7$ 时即会溢出为 <code>Inf</code>，进而产生 <code>NaN</code>。融合核函数在加入注意力掩码（Attention Mask）与可选未来词元掩码（Future Token Masking）的同时，先沿行提取最大值 $m = \max_j \tilde{x}_j$，执行平移不变的 Safe Softmax：</p>
+<div class="formula-card">
+<div class="box-label">带掩码的 Safe Softmax 三阶段公式</div>
+<p>设第 $q$ 行第 $k$ 列的原始注意力分数为 $x_{q,k}$，填充掩码为 $M_{k}$（有效位置为 $0$，填充位置为极大负数如 $-10^9$），是否开启因果掩码为 <code>mask_future</code>：</p>
+<ol>
+<li><strong>掩码修正与行最大值归约</strong>：
+\[
+   \tilde{x}_{q,k} = \begin{cases} -\infty, & \text{if } \text{mask\_future} \land (k > q) \\ x_{q,k} + M_k, & \text{otherwise} \end{cases}, \qquad m_q = \max_{0 \le k < L} \tilde{x}_{q,k}
+   \]</li>
+<li><strong>平移指数与归一化分母归约</strong>：
+\[
+   e_{q,k} = \exp(\tilde{x}_{q,k} - m_q), \qquad Z_q = \sum_{k=0}^{L-1} e_{q,k}
+   \]</li>
+<li><strong>概率归一化写回</strong>：
+\[
+   y_{q,k} = \frac{e_{q,k}}{Z_q}
+   \]</li>
+</ol>
+</div>
+<details class="details-box"><summary>展开推导：为什么减去行最大值不改变 Softmax 输出，且保证指数严格落在 (0, 1]？</summary><div class="details-body"><p>对任意常数 $c \in \mathbb{R}$：</p>
+<p>\[
+\frac{e^{\tilde{x}_i - c}}{\sum_{j=1}^{L} e^{\tilde{x}_j - c}}
+= \frac{e^{-c} e^{\tilde{x}_i}}{e^{-c} \sum_{j=1}^{L} e^{\tilde{x}_j}}
+= \frac{e^{\tilde{x}_i}}{\sum_{j=1}^{L} e^{\tilde{x}_j}}
+\]</p>
+<p>取 $c = m_q = \max_j \tilde{x}_j$ 时：</p>
+<ul>
+<li>对任意 $j$ 均有 $\tilde{x}_j - m_q \le 0$，因此 $0 \le e^{\tilde{x}_j - m_q} \le 1$，彻底杜绝指数上溢；</li>
+<li>至少存在一个索引 $j^*$ 满足 $\tilde{x}_{j^*} - m_q = 0 \implies e^{\tilde{x}_{j^*} - m_q} = 1$，因此分母严格满足 $1 \le Z_q \le L$，彻底杜绝下溢导致的除零 <code>NaN</code>（除非整行全被掩码为 $-\infty$，实际实现通常对分母附加极小常数 <code>1e-6f</code> 或确保至少有一个有效位置）。</li>
+</ul>
+</div></details>
+<h4>双路径模板核架构：<code>ker_attn_softmax_lt32</code> vs <code>ker_attn_softmax</code></h4>
+<p>在 <code>src/softmax_kernel.cu</code> 中，LightSeq 按序列长度 <code>to_len</code> 将前向 Softmax 划分为两条编译期特化路径：</p>
+<pre><code class="hljs">template &lt;typename T, int block_dim, int ele_per_thread&gt;
+__global__ void ker_attn_softmax(T *inp, ...);
+
+template &lt;typename T, int block_dim, int ele_per_thread&gt;
+__global__ void ker_attn_softmax_lt32(T *inp, ...);
+</code></pre>
+<p>作业已提供 <code>ker_attn_softmax_lt32</code> 的完整参考实现，要求对照其逻辑完成通用大尺寸核函数 <code>ker_attn_softmax</code>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left"><code>ker_attn_softmax_lt32</code>（已提供参考）</th>
+<th style="text-align:left"><code>ker_attn_softmax</code>（需独立实现）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>适用序列长度</strong></td>
+<td style="text-align:left">短序列（<code>&lt; 32</code> 或单 Warp 可覆盖长度）</td>
+<td style="text-align:left">较长序列（跨多个 Warp，需 Block 级并行）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>归约硬件原语</strong></td>
+<td style="text-align:left">自定义 <code>warpReduce</code>（Warp Shuffle，寄存器直连）</td>
+<td style="text-align:left">CUB 块级归约（<code>blockReduce</code> + Shared Memory 跨 Warp 同步）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>访存合并手段</strong></td>
+<td style="text-align:left">线程直接从全局显存加载到寄存器数组</td>
+<td style="text-align:left">结合 CUB <code>BlockLoad</code> / <code>BlockStore</code> 优化全局显存事务合并</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>同步屏障开销</strong></td>
+<td style="text-align:left">无需 <code>__syncthreads()</code>（Warp 内锁步执行）</td>
+<td style="text-align:left">两阶段归约（Max 与 Sum）各需一次块级归约与 Shared Memory 广播同步</td>
+</tr>
+</tbody>
+</table></div>
+<h4><code>ker_attn_softmax</code> 三阶段执行流水线详解</h4>
+<p>两个核函数在<strong>线程局部最大值阶段</strong>采用完全一致的数据布局与掩码逻辑，差异集中在随后的跨线程归约与写回方式：</p>
+<ol>
+<li>
+<p><strong>阶段一：计算行最大值（Compute Max）</strong></p>
+<ul>
+<li><strong>线程局部寄存器数组</strong>：声明 <code>val[token_per_reduce][ele_per_thread]</code> 暂存当前线程负责的若干行、每行 <code>ele_per_thread</code> 个修正后的元素；声明 <code>l_max[token_per_reduce]</code> 并初始化为 <code>REDUCE_FLOAT_INF_NEG</code>（负无穷常量）。</li>
+<li><strong>未来词元掩码（Future Token Masking）</strong>：当 <code>mask_future</code> 为真且列索引大于当前行索引（或越界超出 <code>to_len</code>）时，将该元素设为 <code>REDUCE_FLOAT_INF_NEG</code>，使其完全退出最大值竞争，并在后续指数阶段产生 <code>0</code>。</li>
+<li><strong>注意力掩码叠加（Attention Mask Adjustment）</strong>：对有效元素叠加上对应位置的 <code>attn_mask</code> 值。</li>
+<li><strong>局部迭代更新</strong>：在线程私有循环内调用 <code>fmaxf(l_max[i], val[i][j])</code> 求出线程局部最大值。</li>
+<li><strong>块级全局最大值归约</strong>：调用块级归约（如 <code>blockReduce&lt;ReduceType::kMax, token_per_reduce&gt;(l_max)</code>）将所有线程的 <code>l_max</code> 归约为全行最大值；由线程 0 写入 <code>__shared__ float s_max[token_per_reduce]</code>，执行 <code>__syncthreads()</code> 广播给 Block 内全体线程。</li>
+</ul>
+</li>
+<li>
+<p><strong>阶段二：计算平移指数与局部/全局和（Compute Exponentials and Sum）</strong></p>
+<ul>
+<li>每个线程用广播得到的 <code>s_max[i]</code> 对寄存器中缓存的 <code>val[i][j]</code> 原地更新：<code>val[i][j] = __expf(val[i][j] - s_max[i])</code>（对被掩码或越界槽位确保贡献为 <code>0.0f</code>），并累加至线程局部和 <code>l_sum[i]</code>。</li>
+<li>调用块级求和归约 <code>blockReduce&lt;ReduceType::kSum, token_per_reduce&gt;(l_sum)</code>，由线程 0 将归一化倒数（如 <code>__fdividef(1.0f, l_sum[i] + 1e-6f)</code> 或 <code>l_sum[i]</code>）写入 <code>__shared__ float s_sum[token_per_reduce]</code>，再执行 <code>__syncthreads()</code> 广播。</li>
+</ul>
+</li>
+<li>
+<p><strong>阶段三：归一化与合并写回（Compute Final Result）</strong></p>
+<ul>
+<li>每个线程将寄存器中的 <code>val[i][j]</code> 除以 <code>s_sum[i]</code>（或乘以预先计算好的倒数），完成原地归一化。</li>
+<li>利用 CUB 库的 <code>BlockStore</code>（如 <code>cub::BlockStore&lt;float, block_dim, ele_per_thread, cub::BLOCK_STORE_VECTORIZE&gt;</code> 或 <code>BLOCK_STORE_TRANSPOSE</code> / <code>BLOCK_STORE_STRIPED</code> 按原代码 <code>BlockLoad</code> 配对）将结果合并写回 <code>inp</code>，最小化全局显存写事务数。</li>
+</ul>
+</li>
+</ol>
+<div class="intuition-box">
+<div class="box-label">关键工程细节 · BlockLoad 与 BlockStore 的线程映射一致性</div>
+<p>在使用 CUB 的 <code>BlockLoad</code> 与 <code>BlockStore</code> 时，<strong>必须保证 <code>BlockLoad</code> 和 <code>BlockStore</code> 使用相同的分块映射模式</strong>（例如同为 <code>BLOCK_LOAD_DIRECT</code> / <code>BLOCK_STORE_DIRECT</code> 或同为 <code>STRIPED</code> / <code>TRANSPOSE</code>），并且列索引 <code>col_id</code> 的计算公式必须与该映射模式严格匹配！如果加载采用 Blocked 布局（线程 <code>tid</code> 持有 <code>[tid * E, (tid + 1) * E)</code>），但计算掩码时误用 Striped 索引 <code>tid + j * block_dim</code>，就会导致注意力掩码错位、因果遮挡失效。</p>
+</div>
+<h4>编译、MiniTorch 绑定与验收</h4>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 编译 Softmax 核函数为共享库</span>
+nvcc -o minitorch/cuda_kernels/softmax_kernel.so --shared src/softmax_kernel.cu -Xcompiler -fPIC
+</code></pre>
+<p>完成以下两处 Python 胶水代码绑定：</p>
+<ul>
+<li><code>minitorch/cuda_kernel_ops.py</code>：在 <code>CudaKernelOps(TensorOps)</code> 中实现 <code>@staticmethod def attn_softmax_fw(inp: Tensor, mask: Tensor)</code>，显式获取并传入 CUDA Stream：<code>stream_1 = torch.cuda.current_stream().cuda_stream</code>。</li>
+<li><code>minitorch/tensor_functions.py</code>：在 <code>Attn_Softmax(Function)</code> 中实现 <code>@staticmethod def forward(ctx: Context, inp: Tensor, mask: Tensor) -&gt; Tensor</code>，调用 <code>inp.f.attn_softmax_fw(inp, mask)</code>，并<strong>将前向输出 <code>out</code> 保存到 <code>ctx.save_for_backward(out)</code></strong> 供 Problem 1.2 反向传播复用。</li>
+</ul>
+<p>运行单元测试，验证精度完全通过且平均加速比达到 <strong>~6.5×</strong>：</p>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_softmax_fw
+</code></pre>
+<details class="details-box"><summary>展开参考模式：ker_attn_softmax 核心结构与 MiniTorch 前向绑定模板</summary><div class="details-body"><p><strong>1. <code>src/softmax_kernel.cu</code> 中 <code>ker_attn_softmax</code> 核心执行骨架</strong>：</p>
+<pre><code class="hljs">template &lt;typename T, int block_dim, int ele_per_thread&gt;
+__global__ void ker_attn_softmax(T *inp, const T *attn_mask, int from_len,
+                                 int to_len, bool mask_future) {
+  int batch_id = blockIdx.y;
+  int head_id = blockIdx.z;
+  const int nhead = gridDim.z;
+  const int token_per_reduce = 1;
+
+  typedef cub::BlockLoad&lt;T, block_dim, ele_per_thread,
+                         cub::BLOCK_LOAD_VECTORIZE&gt;
+      BlockLoad;
+  __shared__ typename BlockLoad::TempStorage ts_load;
+  typedef cub::BlockStore&lt;T, block_dim, ele_per_thread,
+                          cub::BLOCK_STORE_VECTORIZE&gt;
+      BlockStore;
+  __shared__ typename BlockStore::TempStorage ts_store;
+
+  T mval[ele_per_thread];
+  if (attn_mask) {
+    attn_mask += batch_id * to_len;
+    BlockLoad(ts_load).Load(attn_mask, mval, to_len, REDUCE_FLOAT_INF_NEG);
+  }
+
+  inp += flat_3dim(batch_id, head_id, 0, nhead, from_len * to_len);
+  for (int token_id = blockIdx.x; token_id &lt; from_len; token_id += gridDim.x) {
+    T inp_val[token_per_reduce][ele_per_thread];
+    BlockLoad(ts_load).Load(inp + token_id * to_len, inp_val[0], to_len,
+                            REDUCE_FLOAT_INF_NEG);
+
+    // Step 1: 掩码修正与线程局部最大值
+    float val[token_per_reduce][ele_per_thread];
+    float l_max[token_per_reduce];
+    l_max[0] = REDUCE_FLOAT_INF_NEG;
+    for (int i = 0; i &lt; ele_per_thread; i++) {
+      int col_id = threadIdx.x * ele_per_thread + i;
+      float temp_val;
+      if (col_id &gt;= to_len || (mask_future &amp;&amp; col_id &gt; token_id)) {
+        temp_val = REDUCE_FLOAT_INF_NEG;
+      } else {
+        temp_val = (float)inp_val[0][i];
+        if (attn_mask) {
+          temp_val += (float)mval[i];
+        }
+      }
+      val[0][i] = temp_val;
+      l_max[0] = fmaxf(l_max[0], temp_val);
+    }
+
+    // 块级最大值归约与广播
+    blockReduce&lt;ReduceType::kMax, token_per_reduce&gt;(l_max);
+    __shared__ float s_max[token_per_reduce];
+    if (threadIdx.x == 0) {
+      s_max[0] = l_max[0];
+    }
+    __syncthreads();
+
+    // Step 2: 计算平移指数与块级求和
+    float l_sum[token_per_reduce];
+    l_sum[0] = 0.0f;
+    for (int i = 0; i &lt; ele_per_thread; i++) {
+      int col_id = threadIdx.x * ele_per_thread + i;
+      if (col_id &lt; to_len &amp;&amp; !(mask_future &amp;&amp; col_id &gt; token_id)) {
+        val[0][i] = __expf(val[0][i] - s_max[0]);
+      } else {
+        val[0][i] = 0.0f;
+      }
+      l_sum[0] += val[0][i];
+    }
+    blockReduce&lt;ReduceType::kSum, token_per_reduce&gt;(l_sum);
+
+    __shared__ float s_sum[token_per_reduce];
+    if (threadIdx.x == 0) {
+      s_sum[0] = __fdividef(1.0f, l_sum[0] + 1e-6f);
+    }
+    __syncthreads();
+
+    // Step 3: 归一化并通过 BlockStore 写回
+    for (int i = 0; i &lt; ele_per_thread; i++) {
+      inp_val[0][i] = (T)(val[0][i] * s_sum[0]);
+    }
+    BlockStore(ts_store).Store(inp + token_id * to_len, inp_val[0], to_len);
+  }
+}
+</code></pre>
+<blockquote>
+<p><strong>注意</strong>：<code>ts_load</code> 与 <code>ts_store</code> 若共用 <code>__shared__ union</code> 可节省共享内存；循环多行复用 <code>ts_load</code> / <code>ts_store</code> 前若存在同一 Block 的重用，务必在必要处通过 <code>__syncthreads()</code> 避免上一次 <code>Store</code> 未读完共享内存就被下一轮 <code>Load</code> 覆写。同时请核对起始代码中 <code>ker_attn_softmax_lt32</code> 的真实参数列表（如 <code>is_causal</code> / <code>mask_future</code> / <code>attn_mask</code> 形状）并保持 100% 一致。</p>
+</blockquote>
+<p><strong>2. <code>minitorch/cuda_kernel_ops.py</code> 与 <code>minitorch/tensor_functions.py</code> 绑定模式</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># minitorch/cuda_kernel_ops.py</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">CudaKernelOps</span>(<span class="hljs-title class_ inherited__">TensorOps</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">attn_softmax_fw</span>(<span class="hljs-params">inp: Tensor, mask: Tensor</span>):
+        batch_size, nhead, from_len, to_len = inp.shape
+        is_dec_self_attn = <span class="hljs-literal">False</span>
+        stream = torch.cuda.current_stream().cuda_stream
+
+        lib_softmax.launch_attn_softmax.argtypes = [
+            np.ctypeslib.ndpointer(dtype=datatype, ndim=<span class="hljs-number">1</span>, flags=<span class="hljs-string">&quot;C_CONTIGUOUS&quot;</span>),
+            np.ctypeslib.ndpointer(dtype=datatype, ndim=<span class="hljs-number">1</span>, flags=<span class="hljs-string">&quot;C_CONTIGUOUS&quot;</span>),
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_bool,
+            ctypes.c_void_p,
+        ]
+        lib_softmax.launch_attn_softmax.restype = <span class="hljs-literal">None</span>
+
+        <span class="hljs-comment"># 避免原地覆写破坏外部引用，先拷贝一份连续输出缓冲</span>
+        out = inp.contiguous()._tensor._storage.copy()
+        mask_storage = mask.contiguous()._tensor._storage
+        lib_softmax.launch_attn_softmax(
+            out, mask_storage, batch_size, nhead, from_len, to_len,
+            is_dec_self_attn, stream
+        )
+        <span class="hljs-keyword">return</span> Tensor.make(out, inp.shape, backend=inp.backend)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># minitorch/tensor_functions.py</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Attn_Softmax</span>(<span class="hljs-title class_ inherited__">Function</span>):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx: Context, inp: Tensor, mask: Tensor</span>) -&gt; Tensor:
+        out = inp.f.attn_softmax_fw(inp, mask)
+        ctx.save_for_backward(out)
+        <span class="hljs-keyword">return</span> out
+</code></pre>
+</div></details>
+<hr>
+<h3 id="22-problem-12softmax-backward20-分">2.2 Problem 1.2：Softmax Backward（20 分）</h3>
+<h4>Jacobian 与向量-雅可比积（VJP）的 $O(L^2) \to O(L)$ 化简</h4>
+<p>记前向输出向量为 $\mathbf{y} = \text{softmax}(\mathbf{x}) \in \mathbb{R}^L$，上游回传梯度为 $\nabla \mathbf{y} = \frac{\partial \mathcal{L}}{\partial \mathbf{y}} \in \mathbb{R}^L$。Softmax 的 Jacobian 矩阵元素为：</p>
+<p>\[
+\frac{\partial y_i}{\partial x_j} = y_i (\delta_{ij} - y_j)
+\]</p>
+<p>其中 $\delta_{ij}$ 为 Kronecker delta（当 $i = j$ 时为 $1$，否则为 $0$）。若显式构造 $L \times L$ 的 Jacobian 矩阵再做矩阵-向量乘法，时间和空间复杂度均为 $O(L^2)$；而在反向核函数中，我们直接展开链式法则，将其化简为<strong>单次行内点积归约 + 逐元素乘减</strong>：</p>
+<div class="formula-card">
+<div class="box-label">Softmax 反向 VJP 闭式（单次 Warp 归约）</div>
+<p>\[
+\nabla x_j = y_j \left(\nabla y_j - \sum_{i=1}^{L} \nabla y_i \, y_i\right) = y_j \bigl(\nabla y_j - \langle \nabla \mathbf{y}, \mathbf{y} \rangle\bigr)
+\]</p>
+<ul>
+<li><strong>只需保存前向输出 $\mathbf{y}$</strong>：反向计算完全不依赖原始输入 $\mathbf{x}$ 或掩码 <code>mask</code>（被掩码位置的 $y_i = 0$ 自动将对应梯度项清零）；</li>
+<li><strong>仅需 1 次归约</strong>：全行先并行求内积标量 $s = \sum_{i=1}^{L} \nabla y_i \, y_i$，再逐元素原地更新 <code>grad[j] = y_j * (grad[j] - s)</code>。</li>
+</ul>
+</div>
+<details class="details-box"><summary>展开推导：从 Softmax 偏导数到 VJP 线性复杂度公式的完整代数步骤</summary><div class="details-body"><p><strong>第一步：验证 Jacobian 偏导公式</strong></p>
+<p>由 $y_i = \dfrac{e^{x_i}}{Z}$，其中 $Z = \sum_k e^{x_k}$ 且 $\dfrac{\partial Z}{\partial x_j} = e^{x_j}$：</p>
+<ol>
+<li>当 $i = j$ 时（商的求导法则）：
+\[
+   \frac{\partial y_i}{\partial x_i}
+   = \frac{e^{x_i} Z - e^{x_i} e^{x_i}}{Z^2}
+   = \frac{e^{x_i}}{Z}\left(1 - \frac{e^{x_i}}{Z}\right)
+   = y_i (1 - y_i)
+   \]</li>
+<li>当 $i \neq j$ 时：
+\[
+   \frac{\partial y_i}{\partial x_j}
+   = \frac{0 \cdot Z - e^{x_i} e^{x_j}}{Z^2}
+   = - y_i y_j
+   \]</li>
+</ol>
+<p>合并两种情形即得 $\dfrac{\partial y_i}{\partial x_j} = y_i(\delta_{ij} - y_j)$。</p>
+<p><strong>第二步：展开向量-雅可比积（VJP）</strong></p>
+<p>根据多元链式法则，对每个输入分量 $x_j$：</p>
+<p>\[
+\begin{aligned}
+\nabla x_j
+= \frac{\partial \mathcal{L}}{\partial x_j}
+&= \sum_{i=1}^{L} \frac{\partial \mathcal{L}}{\partial y_i} \frac{\partial y_i}{\partial x_j} \\
+&= \sum_{i=1}^{L} \nabla y_i \cdot y_i (\delta_{ij} - y_j) \\
+&= \underbrace{\sum_{i=1}^{L} \nabla y_i \, y_i \, \delta_{ij}}_{\text{仅 } i = j \text{ 项非零}} - y_j \sum_{i=1}^{L} \nabla y_i \, y_i \\
+&= \nabla y_j \, y_j - y_j \sum_{i=1}^{L} \nabla y_i \, y_i \\
+&= y_j \left(\nabla y_j - \sum_{i=1}^{L} \nabla y_i \, y_i\right)
+\end{aligned}
+\]</p>
+<p><strong>边界核验</strong>：若第 $k$ 个词元在前向被 Mask 掉，则 $y_k = 0$。代入上式可得：</p>
+<ol>
+<li>其在内积项中的贡献为 $\nabla y_k \cdot 0 = 0$；</li>
+<li>回传到该位置的梯度 $\nabla x_k = 0 \cdot (\nabla y_k - s) = 0$。</li>
+</ol>
+<p>因此反向核无需再次传入 <code>attn_mask</code> 或 <code>mask_future</code>，仅凭前向输出 <code>soft_outp</code> 即可精确保持掩码语义。</p>
+</div></details>
+<h4>模板参数 <code>ITERATIONS</code> 与编译期序列长度分发</h4>
+<p>反向核函数与启动器签名如下（位于 <code>src/softmax_kernel.cu</code>）：</p>
+<pre><code class="hljs">template &lt;typename T, int ITERATIONS&gt;
+__global__ void ker_attn_softmax_bw(T *grad, const T *inp, int softmax_length);
+
+void launch_attn_softmax_bw(float *out_grad, const float *soft_outp,
+                            int rows, int softmax_len, cudaStream_t stream);
+</code></pre>
+<p>本核函数采用 <strong>1 个 Warp（32 线程）负责 1 行</strong>（或按 <code>blockDim.y</code> 打包多行）的寄存器驻留策略：</p>
+<ul>
+<li><strong>模板参数 <code>ITERATIONS</code></strong>：表示单 Warp 内每个线程需要迭代处理的元素个数。对给定的最大序列长度档位 <code>MAX_LEN</code>，每线程最多处理 <code>ITERATIONS = MAX_LEN / WARP_SIZE</code>（即 <code>MAX_LEN / 32</code>）个元素。</li>
+<li><strong>默认分级档位</strong>：作业要求在 <code>launch_attn_softmax_bw</code> 中参照 <code>launch_attn_softmax</code> 的模板分发方式，覆盖以下 9 个最大序列长度档位：
+\[
+  \text{softmax\_len} \in \{32,\; 64,\; 128,\; 256,\; 384,\; 512,\; 768,\; 1024,\; 2048\}
+  \]
+对应的 <code>ITERATIONS</code> 编译期常量依次为 <code>{1, 2, 4, 8, 12, 16, 24, 32, 64}</code>（若允许单线程每次加载 2 或 4 个元素，需按起始代码内 <code>ker_attn_softmax_bw</code> 的步长约定严格匹配，如 <code>WARP_SIZE = 32</code> 时 <code>ITERATIONS = max_len / 32</code>）。</li>
+</ul>
+<blockquote>
+<p><strong>性能调优提示</strong>：使用默认 9 档配置即可获得约 <strong>5.5×</strong> 平均加速比；你可以自行实验更细粒度的档位划分以获取更高加速比（额外档位不计入评分）。</p>
+</blockquote>
+<h4><code>ker_attn_softmax_bw</code> 三步硬件执行机制</h4>
+<ol>
+<li><strong>初始化（Initialization）</strong>：
+<ul>
+<li>根据 <code>rows = batch_size * nhead * from_len</code> 和 <code>softmax_len = to_len</code> 配置 <code>gridDim</code> 与 <code>blockDim</code>（典型配置为 <code>dim3 block_dim(WARP_SIZE, warps_per_block)</code> 与 <code>dim3 grid_dim((rows + warps_per_block - 1) / warps_per_block)</code>，使每个 Warp 独立处理一行，无跨 Warp 同步）。</li>
+<li>计算当前 Warp 负责的行号 <code>row_idx</code>，越界行直接返回（因为不涉及跨 Warp <code>__syncthreads()</code>，单 Warp 越界返回安全）。</li>
+</ul>
+</li>
+<li><strong>局部点积计算（Gradient Calculation）</strong>：
+<ul>
+<li>以 <code>#pragma unroll</code> 展开长度为 <code>ITERATIONS</code> 的循环，将当前线程负责的 <code>grad_reg[i]</code>（来自 <code>out_grad</code>）与 <code>inp_reg[i]</code>（来自 <code>soft_outp</code>）<strong>一次性载入私有寄存器</strong>，避免写回阶段第二次读取全局显存。</li>
+<li>累加线程局部点积：<code>sum += grad_reg[i] * inp_reg[i]</code>。</li>
+</ul>
+</li>
+<li><strong>Warp Shuffle 归约与原地写回（Gradient Computation）</strong>：
+<ul>
+<li>在 Warp 内使用 <code>__shfl_xor_sync(0xffffffff, sum, offset)</code>（蝴蝶形规约，<code>offset = 16, 8, 4, 2, 1</code>）将全行点积 <code>sum</code> 同步广播到 Warp 内全部 32 个线程，全程<strong>零共享内存占用、零块级屏障</strong>。</li>
+<li>遍历寄存器数组，原地计算 <code>grad[offset] = inp_reg[i] * (grad_reg[i] - sum)</code> 并写回 <code>out_grad</code>。</li>
+</ul>
+</li>
+</ol>
+<h4>编译、绑定与测试</h4>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/softmax_kernel.so --shared src/softmax_kernel.cu -Xcompiler -fPIC
+</code></pre>
+<ul>
+<li>在 <code>minitorch/cuda_kernel_ops.py</code> 实现 <code>CudaKernelOps.attn_softmax_bw(out_grad: Tensor, soft_inp: Tensor)</code>，传入 <code>stream_1 = torch.cuda.current_stream().cuda_stream</code>。</li>
+<li>在 <code>minitorch/tensor_functions.py</code> 实现 <code>Attn_Softmax.backward(ctx: Context, out_grad: Tensor) -&gt; Tuple[Tensor, Tensor]</code>（注意 <code>forward</code> 接收 <code>(inp, mask)</code> 两个参数，若 <code>mask</code> 也作为 <code>Tensor</code> 参与计算图，请核对 MiniTorch 测试对 <code>backward</code> 返回值的个数要求：返回 <code>inp_grad</code> 还是 <code>(inp_grad, zeros_like(mask))</code>）。</li>
+</ul>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_softmax_bw
+</code></pre>
+<p>验收标准：全部精度用例通过，平均加速比约 <strong>5.5×</strong>。</p>
+<details class="details-box"><summary>展开参考模式：launch_attn_softmax_bw 模板分发与 ker_attn_softmax_bw 核函数</summary><div class="details-body"><pre><code class="hljs">// src/softmax_kernel.cu
+template &lt;typename T, int ITERATIONS&gt;
+__global__ void ker_attn_softmax_bw(T *grad, const T *inp, int softmax_length) {
+  int batch_idx = blockIdx.x * blockDim.y + threadIdx.y;
+  int offset = batch_idx * softmax_length + threadIdx.x;
+
+  grad += offset;
+  inp += offset;
+
+  T grad_reg[ITERATIONS];
+  T inp_reg[ITERATIONS];
+  float sum = 0.0f;
+
+#pragma unroll
+  for (int i = 0; i &lt; ITERATIONS; ++i) {
+    int curr_idx = threadIdx.x + i * WARP_SIZE;
+    if (curr_idx &lt; softmax_length) {
+      grad_reg[i] = grad[i * WARP_SIZE];
+      inp_reg[i] = inp[i * WARP_SIZE];
+      sum += (float)grad_reg[i] * (float)inp_reg[i];
+    }
+  }
+
+  // Warp 级蝴蝶规约（每个 lane 最终都拿到整行点积 sum）
+  cg::thread_block b = cg::this_thread_block();
+  cg::thread_block_tile&lt;WARP_SIZE&gt; g = cg::tiled_partition&lt;WARP_SIZE&gt;(b);
+  sum = warpReduceSum(sum); // 等价于 5 轮 __shfl_xor_sync(0xffffffff, sum, mask)
+
+#pragma unroll
+  for (int i = 0; i &lt; ITERATIONS; ++i) {
+    int curr_idx = threadIdx.x + i * WARP_SIZE;
+    if (curr_idx &lt; softmax_length) {
+      grad[i * WARP_SIZE] = (T)((float)inp_reg[i] * ((float)grad_reg[i] - sum));
+    }
+  }
+}
+
+void launch_attn_softmax_bw(float *out_grad, const float *soft_outp,
+                            int rows, int softmax_len, cudaStream_t stream) {
+  const int warps_per_block = 4;
+  dim3 grid_dim((rows + warps_per_block - 1) / warps_per_block);
+  dim3 block_dim(WARP_SIZE, warps_per_block);
+
+  // 注意：若起始代码中 ker_attn_softmax_bw 没有越界 rows 检查，
+  // 必须确认 rows 是 warps_per_block 的倍数或在核函数开头加入 if (batch_idx &gt;= rows) return;
+  if (softmax_len &lt;= 32) {
+    ker_attn_softmax_bw&lt;float, 1&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 64) {
+    ker_attn_softmax_bw&lt;float, 2&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 128) {
+    ker_attn_softmax_bw&lt;float, 4&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 256) {
+    ker_attn_softmax_bw&lt;float, 8&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 384) {
+    ker_attn_softmax_bw&lt;float, 12&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 512) {
+    ker_attn_softmax_bw&lt;float, 16&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 768) {
+    ker_attn_softmax_bw&lt;float, 24&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 1024) {
+    ker_attn_softmax_bw&lt;float, 32&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else if (softmax_len &lt;= 2048) {
+    ker_attn_softmax_bw&lt;float, 64&gt;&lt;&lt;&lt;grid_dim, block_dim, 0, stream&gt;&gt;&gt;(
+        out_grad, soft_outp, softmax_len);
+  } else {
+    throw std::runtime_error(
+        &quot;Sequence length greater than 2048 is currently not supported&quot;);
+  }
+}
+</code></pre>
+<blockquote>
+<p><strong>安全检查</strong>：如果输入 <code>rows</code> 不能被 <code>warps_per_block</code> 整除（例如 <code>batch_size=1, nhead=1, from_len=7</code>），务必向核函数传递 <code>rows</code> 并在开头添加 <code>if (batch_idx &gt;= rows) return;</code>，否则末尾 Block 的多余 Warp 会发生越界写！</p>
+</blockquote>
+</div></details>
+<h4>系统延伸：为什么序列长度从 32 扩到 2048 会触发内存拐点？</h4>
+<p>在 HW4 的训练场景下，Softmax 需要对形状为 $[B, H, L, L]$ 的完整注意力分数矩阵逐行归约，显存占用与计算量随 $L$ 呈 $O(L^2)$ 增长——这也是为何 <code>launch_attn_softmax_bw</code> 必须在 <code>softmax_len = 2048</code> 处截断，否则单线程寄存器数组 <code>grad_reg[64]</code> + <code>inp_reg[64]</code> 将瞬间触及每线程 255 个寄存器的硬件上限并溢出到慢速 Local Memory（这正是 <a href="../lec19-flashattention/">Lecture 19 · FlashAttention</a> 引入分块在线 Softmax 的根本原因）。而在推理 Decode 阶段，历史 Token 的 Key/Value 被持久化为线性增长的 <strong>KV Cache</strong>。拖动下方模拟器，观察当序列长度 <code>L</code> 从 <code>512</code> 推升至 <code>32768</code> 时，单请求 KV 显存与并发批大小的剧烈拐点：</p>
+<div class="interactive-widget" data-widget="llmsys-kv-paged"></div>
+<ul>
+<li><strong>动手实验 1</strong>：保持可用显存 <code>32 GB</code>、KV Heads <code>8</code>，将序列长度从 <code>512</code> 拖动到 <code>16384</code>，观察最大并发批大小如何从数百骤降至个位数。</li>
+<li><strong>动手实验 2</strong>：将 GQA KV Heads 从 <code>32</code>（MHA）下调至 <code>8</code>（Llama-8B GQA），观察单 Token KV 开销立即压缩为原来的 $1/4$，并发容量直接翻 4 倍。</li>
+</ul>
+<hr>
+<h2 id="3-problem-2layernorm-融合优化40-分">3. Problem 2：LayerNorm 融合优化（40 分）</h2>
+<h3 id="31-problem-21layernorm-forward20-分">3.1 Problem 2.1：LayerNorm Forward（20 分）</h3>
+<h4>二阶矩代数重写：将两次串行归约合并为单次同步</h4>
+<p>对输入隐藏向量 $\mathbf{x} \in \mathbb{R}^{m}$（$m = \text{hidden\_dim}$），LayerNorm 定义为：</p>
+<p>\[
+y_i = \gamma_i \cdot \frac{x_i - \mu(\mathbf{x})}{\sigma(\mathbf{x})} + \beta_i
+\]</p>
+<p>其中 $\gamma, \beta \in \mathbb{R}^m$ 为可学习的缩放和平移参数。朴素实现必须先归约均值 $\mu(\mathbf{x}) = \frac{1}{m}\sum_{i=1}^m x_i$（同步 1），再用 $\mu(\mathbf{x})$ 归约方差 $\frac{1}{m}\sum_{i=1}^m (x_i - \mu(\mathbf{x}))^2$（同步 2），两次归约存在严格数据依赖且需两遍读取输入。</p>
+<p>LightSeq2 通过方差二阶矩恒等式打破该依赖：</p>
+<div class="formula-card">
+<div class="box-label">LayerNorm 前向单遍同步公式</div>
+<p>\[
+\sigma(\mathbf{x}) = \sqrt{\mu(\mathbf{x}^2) - \mu(\mathbf{x})^2 + \epsilon}, \qquad \epsilon = 1 \times 10^{-8}
+\]</p>
+<p>在单次遍历中同时累加一阶和 $S_1 = \sum_{i=1}^m x_i$ 与二阶和 $S_2 = \sum_{i=1}^m x_i^2$，打包成长度为 2 的数组 <code>l_sum[2]</code> 传入<strong>单次</strong> <code>blockReduce</code>，同步开销直接减半，且消除一遍 HBM 重复读。</p>
+</div>
+<details class="details-box"><summary>展开推导：方差二阶矩恒等式与灾难性相消注记</summary><div class="details-body"><p><strong>1. 代数展开</strong>：</p>
+<p>\[
+\begin{aligned}
+\text{Var}(\mathbf{x})
+= \frac{1}{m}\sum_{i=1}^{m}\bigl(x_i - \mu(\mathbf{x})\bigr)^2
+&= \frac{1}{m}\sum_{i=1}^{m}\bigl(x_i^2 - 2\mu(\mathbf{x}) x_i + \mu(\mathbf{x})^2\bigr) \\
+&= \frac{1}{m}\sum_{i=1}^{m} x_i^2 - 2\mu(\mathbf{x})\cdot\underbrace{\frac{1}{m}\sum_{i=1}^{m} x_i}_{\mu(\mathbf{x})} + \mu(\mathbf{x})^2 \\
+&= \mu(\mathbf{x}^2) - 2\mu(\mathbf{x})^2 + \mu(\mathbf{x})^2 \\
+&= \mu(\mathbf{x}^2) - \mu(\mathbf{x})^2
+\end{aligned}
+\]</p>
+<p>加入数值稳定项 $\epsilon = \text{LN\_EPSILON} = 10^{-8}$ 后得到 $\sigma(\mathbf{x}) = \sqrt{\mu(\mathbf{x}^2) - \mu(\mathbf{x})^2 + \epsilon}$。</p>
+<p><strong>2. 精度边界提示</strong>：当 $|\mu(\mathbf{x})| \gg \sigma(\mathbf{x})$ 时，$\mu(\mathbf{x}^2)$ 与 $\mu(\mathbf{x})^2$ 两个大数相减可能发生浮点<strong>灾难性相消</strong>（Catastrophic Cancellation）。因此在 CUDA 核函数内，<code>l_sum[0]</code>、<code>l_sum[1]</code>、<code>s_mean</code> 与 <code>s_var</code> 必须全程使用 <strong>FP32</strong> 累加（即使输入张量未来切换为 FP16），且在开方前确保加了 <code>LN_EPSILON</code>（必要时对 <code>mean_sq - mean * mean</code> 做非负保护 <code>fmaxf(..., 0.0f)</code>）。</p>
+</div></details>
+<h4><code>float4</code> 128-bit 向量化访存与 <code>reinterpret_cast</code></h4>
+<p><code>ker_layer_norm</code> 之所以能跑出高达 <strong>15.8×</strong> 的加速比，除了单次同步外，另一核心武器是 <strong>SIMD 向量化访存（<code>float4</code>）</strong>：</p>
+<ul>
+<li><strong>硬件收益</strong>：NVIDIA GPU 的单条全局显存加载指令最宽支持 128-bit（<code>LDG.E.128</code>），等价于 1 条指令同时读取 4 个连续的 <code>float</code>（16 字节）。相比逐个读取 <code>float</code>（32-bit <code>LDG.E</code>），<code>float4</code> 将内存指令发射数压缩为 <strong>1/4</strong>，大幅提升指令发射槽效率与 L2/HBM 带宽利用率。</li>
+<li><strong>使用规范</strong>：借助 C++ <code>reinterpret_cast&lt;const float4 *&gt;(inp)</code> 将一维 <code>float*</code> 转换为 <code>float4*</code> 指针（行步长随之除以 4，即 <code>hidden_dim_f4 = hidden_dim &gt;&gt; 2</code>），通过成员 <code>.x, .y, .z, .w</code> 分别展开计算。</li>
+</ul>
+<h4><code>ker_layer_norm</code> 三步执行流程</h4>
+<pre><code class="hljs">template &lt;typename T&gt;
+__global__ void ker_layer_norm(T *ln_res, T *vars, T *means, const T *inp,
+                               const T *scale, const T *bias, int hidden_size);
+</code></pre>
+<ol>
+<li><strong>Step 1：并行累加 $\sum x$ 与 $\sum x^2$</strong>：
+<ul>
+<li>将 <code>inp</code> 指针通过 <code>reinterpret_cast&lt;const float4 *&gt;</code> 转换为 <code>inp_f4</code>，定位到当前行 <code>blockIdx.x * hidden_size</code>（按 <code>float4</code> 计索引步长为 <code>hidden_size</code>，注意确认传入的 <code>hidden_size</code> 是以 <code>float</code> 计还是以 <code>float4</code> 计！）。</li>
+<li>每个线程以步长 <code>blockDim.x</code> 遍历所属的 <code>float4</code> 槽位，分别将 <code>.x, .y, .z, .w</code> 的一次项与平方项累加至 <code>l_sum[0]</code> 和 <code>l_sum[1]</code>。</li>
+</ul>
+</li>
+<li><strong>Step 2：单次块级归约与保存统计量</strong>：
+<ul>
+<li>调用 <code>blockReduce&lt;ReduceType::kSum, 2&gt;(l_sum)</code> 同时完成两个标量的 Block 级求和。</li>
+<li>在 <code>if (threadIdx.x == 0)</code> 分支中计算：
+<ul>
+<li><code>s_mean = __fdividef(l_sum[0], hidden_dim)</code>；</li>
+<li><code>s_var = __fdividef(l_sum[1], hidden_dim) - s_mean * s_mean + LN_EPSILON</code>（注意核对起始代码约定：<code>vars[blockIdx.x]</code> 存的是<strong>方差 $\sigma^2 + \epsilon$</strong>、<strong>标准差 $\sigma$</strong> 还是<strong>标准差倒数 $1/\sigma$</strong>，该约定必须与 Problem 2.2 反向核完全一致！）；</li>
+<li>将 <code>s_mean</code> 写入 <code>means[blockIdx.x]</code>、<code>s_var</code> 写入 <code>vars[blockIdx.x]</code>（供反向传播复用），随后 <code>__syncthreads()</code> 广播。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>Step 3：向量化归一化写回</strong>：
+<ul>
+<li>将 <code>ln_res</code>、<code>scale</code>（$\gamma$）、<code>bias</code>（$\beta$）均通过 <code>reinterpret_cast</code> 转为 <code>float4*</code>。</li>
+<li>对每个 <code>float4</code> 分量计算 <code>res.c = (val.c - s_mean) * inv_std * gamma.c + beta.c</code>，直接以 128-bit 事务写回 <code>ln_res_f4[idx]</code>。</li>
+</ul>
+</li>
+</ol>
+<h4>编译、绑定与测试</h4>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/layernorm_kernel.so --shared src/layernorm_kernel.cu -Xcompiler -fPIC
+</code></pre>
+<ul>
+<li><code>minitorch/cuda_kernel_ops.py</code>：实现 <code>CudaKernelOps.layernorm_fw(inp: Tensor, gamma: Tensor, beta: Tensor)</code>，使用 <code>stream_1 = torch.cuda.current_stream().cuda_stream</code> 调用启动器，返回 <code>(out, vars, means)</code> 或按框架约定透传统计量。</li>
+<li><code>minitorch/tensor_functions.py</code>：实现 <code>LayerNorm.forward(ctx: Context, inp: Tensor, gamma: Tensor, beta: Tensor) -&gt; Tensor</code>，在 <code>ctx.save_for_backward(...)</code> 中保存反向所需张量（如 <code>inp, gamma, vars, means</code>），返回 <code>out</code>。</li>
+</ul>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_layernorm_fw
+</code></pre>
+<p>验收标准：精度全过，平均加速比约 <strong>15.8×</strong>。</p>
+<details class="details-box"><summary>展开参考模式：ker_layer_norm（float4 向量化单次同步实现）</summary><div class="details-body"><pre><code class="hljs">// src/layernorm_kernel.cu
+template &lt;typename T&gt;
+__global__ void ker_layer_norm(T *ln_res, T *vars, T *means, const T *inp,
+                               const T *scale, const T *bias, int hidden_size) {
+  // 注：若启动器传入的 hidden_size 已是 float4 个数（hidden_dim / 4），
+  // 则实际 float 维度为 hidden_dim = hidden_size * 4；请以起始代码注释为准！
+  float l_sum[2] = {0.0f, 0.0f};
+  const float4 *inp_f4 = reinterpret_cast&lt;const float4 *&gt;(inp) + blockIdx.x * hidden_size;
+
+  // Step 1: 向量化计算 sum(x) 与 sum(x^2)
+  for (uint idx = threadIdx.x; idx &lt; hidden_size; idx += blockDim.x) {
+    float4 val = inp_f4[idx];
+    l_sum[0] += val.x + val.y + val.z + val.w;
+    l_sum[1] += val.x * val.x + val.y * val.y + val.z * val.z + val.w * val.w;
+  }
+
+  // Step 2: 单次块级归约，计算并缓存 mean 与 var
+  blockReduce&lt;ReduceType::kSum, 2&gt;(l_sum);
+
+  __shared__ float s_mean, s_var;
+  if (threadIdx.x == 0) {
+    float mean_dim = float(hidden_size) * 4.0f;
+    s_mean = __fdividef(l_sum[0], mean_dim);
+    // 存入方差 var = E[x^2] - (E[x])^2 + eps，计算归一化时取 rsqrtf(s_var)
+    s_var = __fdividef(l_sum[1], mean_dim) - s_mean * s_mean + LN_EPSILON;
+    means[blockIdx.x] = s_mean;
+    vars[blockIdx.x] = s_var;
+  }
+  __syncthreads();
+
+  // Step 3: float4 向量化仿射变换并写回
+  float inv_std = rsqrtf(s_var);
+  float4 *out_f4 = reinterpret_cast&lt;float4 *&gt;(ln_res) + blockIdx.x * hidden_size;
+  const float4 *scale_f4 = reinterpret_cast&lt;const float4 *&gt;(scale);
+  const float4 *bias_f4 = reinterpret_cast&lt;const float4 *&gt;(bias);
+
+  for (uint idx = threadIdx.x; idx &lt; hidden_size; idx += blockDim.x) {
+    float4 val = inp_f4[idx];
+    float4 g = scale_f4[idx];
+    float4 b = bias_f4[idx];
+    float4 res;
+    res.x = (val.x - s_mean) * inv_std * g.x + b.x;
+    res.y = (val.y - s_mean) * inv_std * g.y + b.y;
+    res.z = (val.z - s_mean) * inv_std * g.z + b.z;
+    res.w = (val.w - s_mean) * inv_std * g.w + b.w;
+    out_f4[idx] = res;
+  }
+}
+</code></pre>
+</div></details>
+<hr>
+<h3 id="32-problem-22layernorm-backward20-分">3.2 Problem 2.2：LayerNorm Backward（20 分）</h3>
+<h4>正交双轴归约结构：为什么必须拆成两个独立 CUDA 核？</h4>
+<p>设输入批次展平后的二维矩阵为 $X \in \mathbb{R}^{N \times m}$（$N$ 为总行数 <code>rows = batch_size * seq_len</code>，$m$ 为隐藏维度 <code>hidden_dim</code>），标准化激活为 $\hat{x}_{r,i} = \frac{x_{r,i} - \mu_r}{\sigma_r}$。观察输入梯度与参数梯度的求和维度：</p>
+<div class="formula-card">
+<div class="box-label">LayerNorm 反向传播双轴梯度公式</div>
+<ol>
+<li>
+<p><strong>输入梯度 $\nabla \mathbf{x}$（沿特征维 $j \in \{1, \dots, m\}$ 逐行并行归约）</strong>：
+\[
+   \nabla x_{r,i} = \frac{\nabla y_{r,i}\,\gamma_i}{\sigma_r} - \frac{1}{m\,\sigma_r}\left(\sum_{j=1}^{m} \nabla y_{r,j}\,\gamma_j + \hat{x}_{r,i}\sum_{j=1}^{m} \nabla y_{r,j}\,\gamma_j\,\hat{x}_{r,j}\right)
+   \]
+括号内两个特征维求和项相互独立，可打包进<strong>单次</strong> <code>blockReduce&lt;ReduceType::kSum, 2&gt;</code> 并行归约。</p>
+</li>
+<li>
+<p><strong>参数梯度 $\nabla \boldsymbol{\gamma}, \nabla \boldsymbol{\beta}$（沿样本行维 $r \in \{1, \dots, N\}$ 逐列归约）</strong>：
+\[
+   \nabla \gamma_i = \sum_{r=1}^{N} \nabla y_{r,i}\,\hat{x}_{r,i}, \qquad \nabla \beta_i = \sum_{r=1}^{N} \nabla y_{r,i}
+   \]</p>
+</li>
+</ol>
+</div>
+<blockquote>
+<p><strong>极易混淆的下标辨析</strong>：作业题面将两个参数梯度简记为 $\nabla\gamma_i = \sum_j \nabla y_j \hat{x}_j$ 与 $\nabla\beta_i = \sum_j \nabla y_j$，此处的求和指标 $j$ 遍历的是<strong>批次行维（所有 $N$ 个 Token 行）</strong>，而非特征维 $m$！正因为 $\nabla \mathbf{x}$ 是<strong>横向归约</strong>（行间完全独立，1 Block 管 1 行），而 $\nabla \boldsymbol{\gamma}, \nabla \boldsymbol{\beta}$ 是<strong>纵向归约</strong>（跨行累加同一列，列间完全独立），LightSeq2 将 LayerNorm 反向拆分为两个各司其职的核函数：</p>
+<ul>
+<li><code>ker_ln_bw_dinp</code>：负责横向归约计算 <code>inp_grad</code>；</li>
+<li><code>ker_ln_bw_dgamma_dbetta</code>：负责纵向归约计算 <code>gamma_grad</code> 与 <code>betta_grad</code>（注意起始代码拼写为 <code>dbetta</code> / <code>betta_buffer</code> / <code>betta_grad</code>）。</li>
+</ul>
+</blockquote>
+<details class="details-box"><summary>展开推导：LayerNorm 反向链式法则全步骤（含与 Lecture 08 形式的等价证明）</summary><div class="details-body"><p>固定某一行 $r$，简写 $\mu = \frac{1}{m}\sum_{j=1}^m x_j$，$\sigma^2 = \frac{1}{m}\sum_{j=1}^m (x_j - \mu)^2 + \epsilon$，$\hat{x}_j = \frac{x_j - \mu}{\sigma}$，$y_j = \gamma_j \hat{x}_j + \beta_j$。</p>
+<p><strong>1. 对参数 $\gamma_i, \beta_i$ 求偏导</strong>：</p>
+<p>单行对 $\gamma_i, \beta_i$ 的贡献分别为 $\frac{\partial \mathcal{L}_r}{\partial \gamma_i} = \nabla y_{r,i}\hat{x}_{r,i}$ 与 $\frac{\partial \mathcal{L}_r}{\partial \beta_i} = \nabla y_{r,i}$。由于所有 $N$ 行共享同一组参数向量 $(\boldsymbol{\gamma}, \boldsymbol{\beta})$，由多变量链式法则对所有行求和即得：</p>
+<p>\[
+\nabla \gamma_i = \sum_{r=1}^{N} \nabla y_{r,i}\,\hat{x}_{r,i}, \qquad \nabla \beta_i = \sum_{r=1}^{N} \nabla y_{r,i}
+\]</p>
+<p><strong>2. 对输入 $x_i$ 求偏导</strong>：</p>
+<ul>
+<li>首先对标准化量 $\hat{x}_j$ 求导：
+\[
+  \frac{\partial \mathcal{L}}{\partial \hat{x}_j} = \nabla y_j \gamma_j
+  \]</li>
+<li>接着对标准差 $\sigma$（或方差 $\sigma^2$）求导，利用 $\frac{\partial \hat{x}_j}{\partial \sigma^2} = -\frac{1}{2}(x_j - \mu)(\sigma^2)^{-3/2} = -\frac{\hat{x}_j}{2\sigma^2}$：
+\[
+  \frac{\partial \mathcal{L}}{\partial \sigma^2}
+  = \sum_{j=1}^{m} \frac{\partial \mathcal{L}}{\partial \hat{x}_j}\frac{\partial \hat{x}_j}{\partial \sigma^2}
+  = -\frac{1}{2\sigma^2}\sum_{j=1}^{m} \nabla y_j \gamma_j \hat{x}_j
+  \]</li>
+<li>再对均值 $\mu$ 求导。注意 $\frac{\partial \sigma^2}{\partial \mu} = -\frac{2}{m}\sum_{j=1}^m (x_j - \mu) = 0$，因此均值仅通过 $\hat{x}_j$ 的分子影响损失：
+\[
+  \frac{\partial \mathcal{L}}{\partial \mu}
+  = \sum_{j=1}^{m} \frac{\partial \mathcal{L}}{\partial \hat{x}_j}\left(-\frac{1}{\sigma}\right)
+  = -\frac{1}{\sigma}\sum_{j=1}^{m} \nabla y_j \gamma_j
+  \]</li>
+<li>最后汇总 $x_i$ 经由 $\hat{x}_i$、$\sigma^2$、$\mu$ 三条路径的全导数：
+\[
+  \begin{aligned}
+  \nabla x_i
+  &= \frac{\partial \mathcal{L}}{\partial \hat{x}_i}\frac{\partial \hat{x}_i}{\partial x_i}
+   + \frac{\partial \mathcal{L}}{\partial \sigma^2}\frac{\partial \sigma^2}{\partial x_i}
+   + \frac{\partial \mathcal{L}}{\partial \mu}\frac{\partial \mu}{\partial x_i} \\
+  &= (\nabla y_i \gamma_i)\frac{1}{\sigma}
+   + \left(-\frac{1}{2\sigma^2}\sum_{j=1}^m \nabla y_j \gamma_j \hat{x}_j\right)\frac{2(x_i - \mu)}{m}
+   + \left(-\frac{1}{\sigma}\sum_{j=1}^m \nabla y_j \gamma_j\right)\frac{1}{m} \\
+  &= \frac{\nabla y_i \gamma_i}{\sigma}
+   - \frac{1}{m\sigma}\left(\sum_{j=1}^{m}\nabla y_j \gamma_j + \hat{x}_i \sum_{j=1}^{m}\nabla y_j \gamma_j \hat{x}_j\right)
+  \end{aligned}
+  \]</li>
+</ul>
+<p><strong>3. 与 Lecture 08 重排形式的等价性</strong>：将 $\hat{x}_i = (x_i - \mu)/\sigma$ 与 $\hat{x}_j = (x_j - \mu)/\sigma$ 代入上式并按 $\sum_j \nabla y_j \gamma_j$ 和 $\sum_j \nabla y_j \gamma_j x_j$ 重新分组，即可得到 <a href="../lec08-transformer-acc/">Lecture 08 · Transformer 加速</a> 中的 $(\alpha_i, \beta_i)$ 形式；而 HW4 的 <code>ker_ln_bw_dinp</code> 直接在寄存器内算出 <code>x_hat</code> 与 <code>dy_gamma</code> 后对括号内两项执行并发 <code>blockReduce</code>，数值完全等价且逻辑更直接。</p>
+</div></details>
+<h4>核函数一：<code>ker_ln_bw_dinp</code>（特征维 <code>float4</code> 并发归约）</h4>
+<pre><code class="hljs">template &lt;typename T&gt;
+__global__ void ker_ln_bw_dinp(T *inp_grad, const T *out_grad, const T *inp,
+                               const T *gamma, const T *vars, const T *means,
+                               int hidden_dim);
+</code></pre>
+<p>每个 Block 处理一行（<code>blockIdx.x</code>），每个线程以 <code>float4</code> 向量化方式完成四步流水线：</p>
+<ol>
+<li><strong>Step 1</strong>：利用 <code>reinterpret_cast&lt;const float4 *&gt;</code> 加载 <code>out_grad</code> 与 <code>gamma</code>，计算 $\nabla y_i \gamma_i$ 并暂存到寄存器 <code>float4 dy_gamma</code>。</li>
+<li><strong>Step 2</strong>：利用 <code>reinterpret_cast&lt;const float4 *&gt;</code> 加载 <code>inp</code>，结合前向保存的 <code>means[blockIdx.x]</code> 与 <code>rsqrtf(vars[blockIdx.x])</code>，计算 $\hat{x}_i = (x_i - \mu) \cdot \text{inv\_std}$ 并暂存到寄存器 <code>float4 x_hat</code>。</li>
+<li><strong>Step 3</strong>：在线程局部累加 <code>l_sum[0] += sum4(dy_gamma)</code> 与 <code>l_sum[1] += sum4(dy_gamma * x_hat)</code>，随后调用单次 <code>blockReduce&lt;ReduceType::kSum, 2&gt;(l_sum)</code>，由线程 0 存入 <code>__shared__ float s_sum[2]</code> 并 <code>__syncthreads()</code> 广播。</li>
+<li><strong>Step 4</strong>：复用寄存器中的 <code>dy_gamma</code> 与 <code>x_hat</code>（无需二次访问全局显存！），套用公式计算每个分量的最终梯度：
+\[
+   \nabla x_i = \left(\text{dy\_gamma}_i - \frac{s_0 + \hat{x}_i \cdot s_1}{m}\right) \cdot \frac{1}{\sigma}
+   \]
+通过 <code>reinterpret_cast&lt;float4 *&gt;(inp_grad)</code> 向量化写回。</li>
+</ol>
+<h4>核函数二：<code>ker_ln_bw_dgamma_dbetta</code>（Cooperative Groups 二维分块 + <code>shfl_down</code> 归约）</h4>
+<pre><code class="hljs">template &lt;typename T&gt;
+__global__ void ker_ln_bw_dgamma_dbetta(T *gamma_grad, T *betta_grad,
+                                        const T *out_grad, const T *inp,
+                                        const T *means, const T *vars,
+                                        int rows, int width);
+</code></pre>
+<p>纵向归约面临一个经典 GPU 访存矛盾：</p>
+<ul>
+<li>为了让同一 Warp 的 32 个线程在读取 <code>out_grad[r, c]</code> 与 <code>inp[r, c]</code> 时实现<strong>全局显存合并访存（Coalesced Access）</strong>，<code>threadIdx.x</code> 必须映射到列方向（<code>width</code>），<code>threadIdx.y</code> 映射到行方向（<code>rows</code>）；</li>
+<li>然而求和归约需要沿着<strong>列相同、行不同</strong>（即沿 <code>threadIdx.y</code> 方向）进行！同一列的线程分属不同的 Warp，无法直接互相 Shuffle。</li>
+</ul>
+<p>LightSeq2 利用 <strong>2D 线程块 + Shared Memory 局部转置 + Cooperative Groups <code>g.shfl_down()</code></strong> 优雅化解该矛盾：</p>
+<pre><code class="hljs language-text">Block 维度: (TILE_DIM=32, TILE_DIM=32) 或 (32, block_y)
+  ├── 阶段 A (Loop Over Rows):
+  │     列号 col = blockIdx.x * TILE_DIM + threadIdx.x  ◀── 同 Warp 内 threadIdx.x 连续 → 100% 合并访存！
+  │     每个线程沿行以步长 blockDim.y 累加局部 dgamma_sum, dbeta_sum
+  │
+  ├── 阶段 B (Shared Memory Tiled Transpose):
+  │     写入共享内存: gamma_buffer[threadIdx.y][threadIdx.x] = dgamma_sum
+  │                   betta_buffer[threadIdx.y][threadIdx.x] = dbeta_sum
+  │     __syncthreads()
+  │     转置读入寄存器: val_g = gamma_buffer[threadIdx.x][threadIdx.y]  ◀── 同一列的元素落入同一 Warp！
+  │                    val_b = betta_buffer[threadIdx.x][threadIdx.y]
+  │
+  ├── 阶段 C (Warp Shuffle Reduction via Cooperative Groups):
+  │     cg::thread_block b = cg::this_thread_block();
+  │     cg::thread_block_tile&lt;TILE_DIM&gt; g = cg::tiled_partition&lt;TILE_DIM&gt;(b);
+  │     for (int offset = TILE_DIM / 2; offset &gt; 0; offset &gt;&gt;= 1) {
+  │         val_g += g.shfl_down(val_g, offset);
+  │         val_b += g.shfl_down(val_b, offset);
+  │     }
+  │
+  └── 阶段 D (Write Back):
+        if (threadIdx.x == 0 &amp;&amp; write_col &lt; width) {
+            gamma_grad[write_col] = val_g;
+            betta_grad[write_col] = val_b;
+        }
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">为什么用 g.shfl_down() 且共享内存要开 [TILE_DIM][TILE_DIM + 1]？</div>
+<ol>
+<li><strong>消除树形共享内存归约开销</strong>：对照 <a href="../hw1-cuda/">HW1 · CUDA 编程</a> 中使用共享内存逐轮折半并频繁 <code>__syncthreads()</code> 的归约方式，Cooperative Groups 的 <code>thread_block_tile::shfl_down()</code> 直接通过 Warp 内部寄存器交换总线完成 5 轮归约（偏移 <code>16 → 8 → 4 → 2 → 1</code>），<strong>无需额外的共享内存读写与块级同步屏障</strong>（参见 <a href="https://developer.nvidia.com/blog/cooperative-groups/">NVIDIA Cooperative Groups 官方博客</a>）。</li>
+<li><strong>消除共享内存 Bank 冲突</strong>：在阶段 B 执行 <code>gamma_buffer[threadIdx.x][threadIdx.y]</code> 按列读取时，若共享内存声明为 <code>[32][32]</code>，同 Warp 内 32 个线程访问同一列的相邻行，地址间隔恰好为 <code>32 * 4 = 128</code> 字节，全部撞上同一个 Memory Bank，引发 <strong>32-way Bank Conflict</strong>！将第二维多填充 1 个元素声明为 <code>__shared__ float gamma_buffer[TILE_DIM][TILE_DIM + 1]</code>，相邻行地址偏移变为 33 个 Bank，彻底实现 <strong>0 Bank Conflict</strong>。</li>
+</ol>
+</div>
+<h4>编译、绑定与测试</h4>
+<pre><code class="hljs language-bash">nvcc -o minitorch/cuda_kernels/layernorm_kernel.so --shared src/layernorm_kernel.cu -Xcompiler -fPIC
+</code></pre>
+<ul>
+<li><code>minitorch/cuda_kernel_ops.py</code>：实现 <code>CudaKernelOps.layernorm_bw(out_grad: Tensor, inp: Tensor, gamma: Tensor, beta: Tensor, vars: Tensor, means: Tensor)</code>（具体参数表以起始代码为准），传入 <code>stream_1 = torch.cuda.current_stream().cuda_stream</code>。</li>
+<li><code>minitorch/tensor_functions.py</code>：实现 <code>LayerNorm.backward(ctx: Context, out_grad: Tensor) -&gt; Tuple[Tensor, Tensor, Tensor]</code>，解包 <code>ctx.saved_values</code> 并返回 <code>(inp_grad, gamma_grad, beta_grad)</code>。</li>
+</ul>
+<pre><code class="hljs language-bash">python -m kernel_tests.test_layernorm_bw
+</code></pre>
+<p>验收标准：精度全过，平均加速比约 <strong>3.7×</strong>。</p>
+<details class="details-box"><summary>展开参考模式：ker_ln_bw_dinp 与 ker_ln_bw_dgamma_dbetta 核心代码</summary><div class="details-body"><p><strong>1. <code>ker_ln_bw_dinp</code>（特征维单次同步反向输入梯度核）</strong>：</p>
+<pre><code class="hljs">template &lt;typename T&gt;
+__global__ void ker_ln_bw_dinp(T *inp_grad, const T *out_grad, const T *inp,
+                               const T *gamma, const T *vars, const T *means,
+                               int hidden_dim) {
+  // 假设 hidden_dim 已按 float4 计（即原始特征维 / 4）；若传入原始维度，请除以 4
+  const int row = blockIdx.x;
+  const float mean = (float)means[row];
+  const float inv_std = rsqrtf((float)vars[row]); // 若 vars 存的已是 std 或 inv_std 请对应调整
+
+  const float4 *out_grad_f4 = reinterpret_cast&lt;const float4 *&gt;(out_grad) + row * hidden_dim;
+  const float4 *inp_f4 = reinterpret_cast&lt;const float4 *&gt;(inp) + row * hidden_dim;
+  const float4 *gamma_f4 = reinterpret_cast&lt;const float4 *&gt;(gamma);
+  float4 *inp_grad_f4 = reinterpret_cast&lt;float4 *&gt;(inp_grad) + row * hidden_dim;
+
+  // 若每个线程仅处理 1 个 float4（即 blockDim.x &gt;= hidden_dim），可直接驻留寄存器；
+  // 若 blockDim.x &lt; hidden_dim，可用循环先归约再循环写回。
+  float l_sum[2] = {0.0f, 0.0f};
+  for (int idx = threadIdx.x; idx &lt; hidden_dim; idx += blockDim.x) {
+    float4 dy = out_grad_f4[idx];
+    float4 x = inp_f4[idx];
+    float4 g = gamma_f4[idx];
+
+    float4 dy_g = {dy.x * g.x, dy.y * g.y, dy.z * g.z, dy.w * g.w};
+    float4 x_hat = {(x.x - mean) * inv_std, (x.y - mean) * inv_std,
+                    (x.z - mean) * inv_std, (x.w - mean) * inv_std};
+
+    l_sum[0] += dy_g.x + dy_g.y + dy_g.z + dy_g.w;
+    l_sum[1] += dy_g.x * x_hat.x + dy_g.y * x_hat.y +
+                dy_g.z * x_hat.z + dy_g.w * x_hat.w;
+  }
+
+  blockReduce&lt;ReduceType::kSum, 2&gt;(l_sum);
+
+  __shared__ float s_sum[2];
+  if (threadIdx.x == 0) {
+    float inv_m = 1.0f / (float(hidden_dim) * 4.0f);
+    s_sum[0] = l_sum[0] * inv_m;
+    s_sum[1] = l_sum[1] * inv_m;
+  }
+  __syncthreads();
+
+  for (int idx = threadIdx.x; idx &lt; hidden_dim; idx += blockDim.x) {
+    float4 dy = out_grad_f4[idx];
+    float4 x = inp_f4[idx];
+    float4 g = gamma_f4[idx];
+
+    float4 dx;
+    dx.x = (dy.x * g.x - s_sum[0] - (x.x - mean) * inv_std * s_sum[1]) * inv_std;
+    dx.y = (dy.y * g.y - s_sum[0] - (x.y - mean) * inv_std * s_sum[1]) * inv_std;
+    dx.z = (dy.z * g.z - s_sum[0] - (x.z - mean) * inv_std * s_sum[1]) * inv_std;
+    dx.w = (dy.w * g.w - s_sum[0] - (x.w - mean) * inv_std * s_sum[1]) * inv_std;
+    inp_grad_f4[idx] = dx;
+  }
+}
+</code></pre>
+<p><strong>2. <code>ker_ln_bw_dgamma_dbetta</code>（Cooperative Groups 分块转置 + <code>shfl_down</code> 核）</strong>：</p>
+<pre><code class="hljs">template &lt;typename T&gt;
+__global__ void ker_ln_bw_dgamma_dbetta(T *gamma_grad, T *betta_grad,
+                                        const T *out_grad, const T *inp,
+                                        const T *means, const T *vars,
+                                        int rows, int width) {
+  __shared__ float betta_buffer[TILE_DIM][TILE_DIM + 1];
+  __shared__ float gamma_buffer[TILE_DIM][TILE_DIM + 1];
+
+  cg::thread_block b = cg::this_thread_block();
+  cg::thread_block_tile&lt;TILE_DIM&gt; g = cg::tiled_partition&lt;TILE_DIM&gt;(b);
+
+  int idx = blockDim.x * blockIdx.x + threadIdx.x;
+  int offset = threadIdx.y * width + idx;
+  int y_stride = width * TILE_DIM;
+
+  // Step 1: 沿行方向累加当前列的局部梯度
+  float dgamma_sum = 0.0f;
+  float dbetta_sum = 0.0f;
+  if (idx &lt; width) {
+    for (int r = threadIdx.y; r &lt; rows; r += TILE_DIM) {
+      float dy = (float)out_grad[offset];
+      float x = (float)inp[offset];
+      float x_hat = (x - (float)means[r]) * rsqrtf((float)vars[r]);
+      dbetta_sum += dy;
+      dgamma_sum += dy * x_hat;
+      offset += y_stride;
+    }
+  }
+
+  // Step 2: 写入共享内存（+1 Padding 消除转置读 Bank 冲突）
+  betta_buffer[threadIdx.y][threadIdx.x] = dbetta_sum;
+  gamma_buffer[threadIdx.y][threadIdx.x] = dgamma_sum;
+  __syncthreads();
+
+  // Step 3: 转置加载到同 Warp 寄存器，并用 g.shfl_down 沿原 y 方向归约
+  float s1 = betta_buffer[threadIdx.x][threadIdx.y];
+  float s2 = gamma_buffer[threadIdx.x][threadIdx.y];
+  __syncthreads();
+
+  for (int i = 1; i &lt; TILE_DIM; i &lt;&lt;= 1) {
+    s1 += g.shfl_down(s1, i);
+    s2 += g.shfl_down(s2, i);
+  }
+
+  // Step 4: Warp 的 lane 0 写回对应列位置（注意转置后列索引对应 threadIdx.y！）
+  int pos = blockIdx.x * TILE_DIM + threadIdx.y;
+  if (threadIdx.x == 0 &amp;&amp; pos &lt; width) {
+    betta_grad[pos] = (T)s1;
+    gamma_grad[pos] = (T)s2;
+  }
+}
+</code></pre>
+<blockquote>
+<p><strong>最易踩坑点</strong>：注意 Step 4 的写回列号是 <code>pos = blockIdx.x * TILE_DIM + threadIdx.y</code>，而不是 <code>+ threadIdx.x</code>！因为 Step 3 已经将共享内存按 <code>[threadIdx.x][threadIdx.y]</code> 转置：此时每个 Warp（固定 <code>threadIdx.y</code>）汇总的是原第 <code>threadIdx.y</code> 列在 32 个行桶上的部分和，归约完成后结果落在 <code>threadIdx.x == 0</code> 线程中。</p>
+</blockquote>
+</div></details>
+<hr>
+<h2 id="4-problem-3transformer-端到端集成与阿姆达尔定律分析20-分">4. Problem 3：Transformer 端到端集成与阿姆达尔定律分析（20 分）</h2>
+<h3 id="41-在-minitorchmodulestransfomerpy-中接入融合算子">4.1 在 <code>minitorch/modules_transfomer.py</code> 中接入融合算子</h3>
+<p>完成 Problem 1 与 Problem 2 的单测后，在 <code>minitorch/modules_transfomer.py</code> 中依据 <code>self.use_fused_kernel</code> 开关，替换以下三个核心模块里的 Softmax 与 LayerNorm 调用：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模块类</th>
+<th style="text-align:left">需替换的算子位置</th>
+<th style="text-align:left">未融合路径（<code>use_fused_kernel=False</code>）</th>
+<th style="text-align:left">融合路径（<code>use_fused_kernel=True</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>MultiHeadAttention</code></strong></td>
+<td style="text-align:left">注意力权重归一化</td>
+<td style="text-align:left"><code>softmax(scores + mask, dim=3)</code></td>
+<td style="text-align:left"><code>scores.attn_softmax(mask)</code>（或 <code>Attn_Softmax.apply(scores, mask)</code>，注意掩码不再提前相加以免叠加两次！）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>TransformerLayer</code></strong></td>
+<td style="text-align:left">注意力子层与前馈子层的 LayerNorm（<code>ln_1</code> / <code>ln_2</code>）</td>
+<td style="text-align:left"><code>LayerNorm1d(...)</code>（基于基础张量原语拼装）</td>
+<td style="text-align:left">调用融合 <code>layernorm(x, weight, bias)</code>（或 <code>LayerNorm.apply</code> / 内部根据 <code>use_fused_kernel</code> 分发）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>DecoderLM</code></strong></td>
+<td style="text-align:left">输出头前的最终 LayerNorm（<code>ln_f</code> / <code>lm_head</code> 前）</td>
+<td style="text-align:left">基础 <code>LayerNorm1d</code></td>
+<td style="text-align:left">透传 <code>use_fused_kernel</code> 至各层 <code>TransformerLayer</code> 及最终 LayerNorm</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">接入必查项 · 严防注意力掩码“双重叠加”</div>
+<p>在未融合的 <code>MultiHeadAttention</code> 中，常见写法是先算 <code>scores = scores + mask</code> 再调 <code>softmax(scores, dim=3)</code>。切换到融合核 <code>attn_softmax(scores, mask)</code> 时，<strong>掩码加法已经融合在 <code>ker_attn_softmax</code> 内部</strong>！若保留了外部的 <code>scores + mask</code> 再传入 <code>mask</code>，虽然填充位 <code>-1e9 + -1e9</code> 仍是极大负数，但在使用 <code>causal_mask</code> 叠加 <code>padding_mask</code> 或半精度下极易溢出或行为异常；务必确认传入 <code>attn_softmax</code> 的 <code>mask</code> 与核函数预期形状（如 <code>[batch_size, 1, 1, seq_len]</code> 或 <code>[batch_size, seq_len]</code>）精确匹配。</p>
+</div>
+<h3 id="42-端到端训练基准对比命令">4.2 端到端训练基准对比命令</h3>
+<p>使用机器翻译训练脚本分别跑完 1 个 Epoch，记录两次运行的端到端耗时：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 基线：禁用融合核（未融合 MiniTorch 原语）</span>
+python -m project.run_machine_translation --use-fused-kernel False
+
+<span class="hljs-comment"># 加速版：启用手写融合 Softmax 与 LayerNorm CUDA 核</span>
+python -m project.run_machine_translation --use-fused-kernel True
+</code></pre>
+<p>验收标准：</p>
+<ul>
+<li>两次训练的 Loss 下降曲线与最终验证指标在浮点舍入误差内保持一致；</li>
+<li>启用融合核后单 Epoch 训练总耗时平均提速约 <strong>1.1×</strong>。</li>
+</ul>
+<h3 id="43-阿姆达尔定律amdahls-law定量拆解为何-158-单核提速只带来-11-整网提速">4.3 阿姆达尔定律（Amdahl's Law）定量拆解：为何 15.8× 单核提速只带来 1.1× 整网提速？</h3>
+<p>许多初次手写底层核函数的工程师看到单算子提速 5.5×～15.8×、整网却只有 ~1.1× 时会怀疑是不是哪里没生效。直接用<strong>阿姆达尔定律</strong>算一笔账，答案一目了然：</p>
+<div class="formula-card">
+<div class="box-label">阿姆达尔定律（Amdahl's Law）整网加速上界</div>
+<p>若被优化算子（Softmax + LayerNorm 前反向）在原始单步训练总耗时中占比为 $p$，其综合平均加速比为 $s$，则端到端整体加速比为：</p>
+<p>\[
+S_{\text{total}} = \frac{1}{(1 - p) + \dfrac{p}{s}}
+\]</p>
+<p>代入 HW4 的典型实测比例：在 MiniTorch Transformer 训练中，Softmax 与 LayerNorm 合计约占总步时的 $p \approx 10\% \sim 12\%$（其余 $88\% \sim 90\%$ 消耗在 QKV/Output/FFN/LM-Head 矩阵乘法 GEMM、逐元素激活、Python 自动微分图构建及 Host-Device 拷贝上）。即使将 Softmax 与 LayerNorm 的综合加速比推至 $s \approx 8\times$：</p>
+<p>\[
+S_{\text{total}} = \frac{1}{(1 - 0.11) + \dfrac{0.11}{8}} = \frac{1}{0.89 + 0.01375} \approx 1.106\times
+\]</p>
+<p>即便将其加速到无穷快（$s \to \infty$，耗时归零），整网加速比的理论天花板也仅为 $\frac{1}{1 - 0.11} \approx 1.12\times$。</p>
+</div>
+<p>这正是真实 LLM 系统工程的第一个重要拐点：</p>
+<ol>
+<li><strong>单卡算子优化阶段（HW1 / HW4 / Lecture 08）</strong>：先通过融合 Softmax、LayerNorm、Bias-GELU-Dropout、CrossEntropy 把全部 Memory-Bound 小算子的带宽与核启动碎片压扁，让 GPU 计算时间重新聚焦到高算术强度的 GEMM（Tensor Core）上；</li>
+<li><strong>多卡与显存扩展阶段（HW5 / Lecture 12–15）</strong>：当单卡算子接近硬件极限、模型参数量 $\Phi$ 继续放大至 7B–70B 时，瓶颈随即转移至单卡显存容量上限（混合精度 Adam 仅静态参数、梯度与优化器状态即占用 $16\Phi$ 字节）与跨卡通信。</li>
+</ol>
+<p>借助下方交互式显存账本，观察脱离 MiniTorch 教学模型进入真实 7B–70B 训练后，静态显存如何迅速越过单卡 80 GB 边界，以及为何下一步必须迈入 <a href="../hw5-distributed/">HW5 · 分布式训练与微调</a> 与 <a href="../lec15-zero/">Lecture 15 · ZeRO 显存优化</a>：</p>
+<div class="interactive-widget" data-widget="llmsys-zero-mem"></div>
+<ul>
+<li><strong>动手实验 1</strong>：将参数量设为 <code>7B</code>、<code>ZeRO Stage = 0 (DDP)</code>，查看静态显存总计（<code>112.0 GB</code>），感受即使单卡内核再快，80 GB H100 也无法在不分片的情况下放下混合精度 Adam 状态。</li>
+<li><strong>动手实验 2</strong>：将参数量拉升至 <code>70B</code>、<code>N_d = 64</code>，对比 <code>ZeRO-1 → ZeRO-2 → ZeRO-3</code> 单卡显存的逐级下降与每步集合通信量从 <code>2.0Φ</code> 增至 <code>3.0Φ</code> 的权衡。</li>
+</ul>
+<hr>
+<h2 id="5-提交清单与高频避坑排错手册">5. 提交清单与高频避坑排错手册</h2>
+<h3 id="51-canvas-提交规范">5.1 Canvas 提交规范</h3>
+<p>提交前务必完成以下两项准备：</p>
+<ol>
+<li><strong>终端对比截图</strong>：清晰截屏展示 <code>--use-fused-kernel False</code> 与 <code>--use-fused-kernel True</code> 各跑完 1 个 Epoch 的运行时间对比，一并按 Canvas 要求提交。</li>
+<li><strong>干净打包仓库</strong>：退回到包含 <code>llmsys_hw4</code> 文件夹的<strong>父级目录</strong>，运行官方指定命令打包（自动排除 <code>.venv</code>、<code>.git</code> 等隐藏文件与目录）：</li>
+</ol>
+<pre><code class="hljs language-bash">zip -r llmsys_hw4.zip llmsys_hw4 -x <span class="hljs-string">&#x27;*/.*&#x27;</span>
+</code></pre>
+<h3 id="52-hw4-高频-bug-诊断速查表">5.2 HW4 高频 Bug 诊断速查表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">故障现象</th>
+<th style="text-align:left">根因定位</th>
+<th style="text-align:left">修复方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>AttributeError</code> 或修改融合路径毫无效果</td>
+<td style="text-align:left">误将 HW3 整个 <code>modules_transfomer.py</code> 覆盖，抹掉了 <code>use_fused_kernel</code> 逻辑；或改完 <code>.cu</code> 未重编译 <code>.so</code></td>
+<td style="text-align:left">只增量迁移 HW3 函数；每次改 <code>.cu</code> 后重跑对应 <code>nvcc ... --shared ... -Xcompiler -fPIC</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>KeyError</code> 或反向梯度缺失/减半</td>
+<td style="text-align:left"><code>minitorch/autodiff.py</code> 的 <code>backpropagate()</code> 未在循环外将所有 <code>unique_id</code> 梯度初始化为 <code>0.0</code></td>
+<td style="text-align:left">在 <code>for</code> 循环外预先构建默认值为 <code>0.0</code> 的梯度字典再执行 <code>+=</code> 累加</td>
+</tr>
+<tr>
+<td style="text-align:left">Softmax 前向在 <code>mask_future=True</code> 或长序列下数值漂移</td>
+<td style="text-align:left"><code>ker_attn_softmax</code> 中 <code>BlockLoad</code> 与 <code>BlockStore</code> 的模板模式不一致，或 <code>col_id</code> 计算公式与加载模式错配</td>
+<td style="text-align:left">统一使用 <code>BLOCK_LOAD_VECTORIZE</code> / <code>BLOCK_STORE_VECTORIZE</code> 并核对 <code>col_id = threadIdx.x * ele_per_thread + i</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Softmax 反向在非 4 倍数行数报 <code>illegal memory access</code></td>
+<td style="text-align:left"><code>launch_attn_softmax_bw</code> 启动的末尾 Block 中存在 <code>batch_idx &gt;= rows</code> 的多余 Warp 未做越界拦截</td>
+<td style="text-align:left">向 <code>ker_attn_softmax_bw</code> 传入 <code>rows</code> 并在核函数最开头加上 <code>if (batch_idx &gt;= rows) return;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">LayerNorm 前向输出全 <code>NaN</code> 或放大 $\sigma$ 倍</td>
+<td style="text-align:left">1. 传给 <code>ker_layer_norm</code> 的 <code>hidden_size</code> 是 <code>float</code> 个数还是 <code>float4</code> 个数未对齐；2. <code>vars</code> 存方差还是标准差倒数在前反向之间不统一</td>
+<td style="text-align:left">明确约定 <code>vars[row]</code> 存储内容（如 $\sigma^2 + \epsilon$），前向写与反向读统一套用 <code>rsqrtf(vars[row])</code></td>
+</tr>
+<tr>
+<td style="text-align:left">LayerNorm 反向 <code>gamma_grad</code> / <code>betta_grad</code> 数值错位或归零</td>
+<td style="text-align:left"><code>ker_ln_bw_dgamma_dbetta</code> 转置后写回索引误写成 <code>blockIdx.x * TILE_DIM + threadIdx.x</code>；或共享内存缺少转置前的 <code>__syncthreads()</code></td>
+<td style="text-align:left">写回前确保两次屏障完整，且 <code>if (threadIdx.x == 0)</code> 分支写回列号为 <code>blockIdx.x * TILE_DIM + threadIdx.y</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>ctypes</code> 调用随机段错误或同步错乱</td>
+<td style="text-align:left">未向启动器传入 <code>torch.cuda.current_stream().cuda_stream</code>，或 <code>argtypes</code> 中把 <code>cudaStream_t</code> 错配为 32 位 <code>c_int</code>（在 64 位系统截断指针）</td>
+<td style="text-align:left"><code>argtypes</code> 中流参数严格声明为 <code>ctypes.c_void_p</code>，指针参数传入 <code>contiguous()</code> 后的连续内存</td>
+</tr>
+<tr>
+<td style="text-align:left">LayerNorm <code>float4</code> 核在特定隐藏维崩溃</td>
+<td style="text-align:left"><code>hidden_dim</code> 不是 4 的倍数或张量内存首地址未 16 字节对齐（非连续切片张量）</td>
+<td style="text-align:left">Python 绑定层先调用 <code>.contiguous()</code> 确保基址对齐；确认测试输入满足 <code>hidden_dim % 4 == 0</code></td>
+</tr>
+<tr>
+<td style="text-align:left">整网融合模式 Loss 发散而单测全过</td>
+<td style="text-align:left"><code>MultiHeadAttention</code> 中外部已执行 <code>scores + mask</code>，又把 <code>mask</code> 传给 <code>attn_softmax(scores, mask)</code> 造成重复叠加或形状错位</td>
+<td style="text-align:left">核对融合分支下只由 <code>attn_softmax</code> 内部执行一次掩码叠加，并确保 <code>mask</code> 维度与 <code>launch_attn_softmax</code> 一致</td>
+</tr>
+</tbody>
+</table></div>
+<div class="takeaway">
+<p><strong>HW4 核心工程 takeaway</strong></p>
+<ol>
+<li><strong>融合的本质是消灭 HBM 往返</strong>：Softmax 与 LayerNorm 均属低算术强度归约算子，把中间结果锁死在寄存器和 Shared Memory 中，单核即可收获 <strong>3.7×～15.8×</strong> 加速。</li>
+<li><strong>算法与硬件协同设计</strong>：二阶矩重写（$\sigma = \sqrt{\mu(x^2) - \mu(x)^2 + \epsilon}$）与反向并发归约直接砍半同步屏障；<code>float4</code> 128-bit 向量化、编译期模板展开与 Cooperative Groups <code>shfl_down</code> 共同榨干 SM 带宽与寄存器吞吐。</li>
+<li><strong>用阿姆达尔定律指导优化优先级</strong>：整网 1.1× 的实测结果直观验证了「优化占比 11% 的算子无法突破 1.12× 整网天花板」——系统优化必须始终由性能剖析（Profiling）驱动，瞄准主路径大头（GEMM、通信与显存墙）。</li>
+</ol>
+</div>
+<hr>
+<h2 id="6-工程自测题点击展开解析">6. 工程自测题（点击展开解析）</h2>
+<details class="details-box"><summary>自测题 1：为什么 Softmax 反向核 <code>ker_attn_softmax_bw</code> 只需传入前向输出 <code>soft_outp</code> 与上游梯度 <code>out_grad</code>，而完全不需要 <code>attn_mask</code> 和原始输入 <code>inp</code>？</summary><div class="details-body"><p>由 Softmax VJP 闭式 $\nabla x_j = y_j (\nabla y_j - \sum_i \nabla y_i y_i)$ 可知，梯度公式中仅出现前向概率 $y_i = \text{softmax}(\mathbf{x})_i$ 与上游梯度 $\nabla y_i$，原始 logits $x_i$ 与缩放最大值 $m_q$ 已完全吸收在 $y_i$ 中。同时，所有在前向被 Padding Mask 或 Future Mask 遮挡的位置均满足 $y_k = 0$，既不向点积和 $\sum_i \nabla y_i y_i$ 贡献任何非零值，又保证自身回传梯度 $\nabla x_k = 0 \cdot (\nabla y_k - s) = 0$。省去 <code>inp</code> 与 <code>mask</code> 不仅节省了 <code>ctx.save_for_backward</code> 的显存开销，也减少了反向核的全局显存读流量。</p>
+</div></details>
+<details class="details-box"><summary>自测题 2：在 <code>ker_layer_norm</code> 中，如果把 <code>reinterpret_cast&lt;const float4 *&gt;</code> 换成普通逐元素 <code>float</code> 循环，逻辑完全正确，为什么实测加速比会明显跌落？</summary><div class="details-body"><p>LayerNorm 是典型的 <strong>Memory-Bound</strong> 算子，瓶颈在指令发射与 HBM/L2 访存吞吐而非 FP32 算术单元。</p>
+<ul>
+<li>使用普通 <code>float</code> 加载时，每读 4 个浮点数需要发射 4 条 32-bit <code>LDG.E</code> 指令与 4 次地址计算；</li>
+<li>使用 <code>float4</code> 时，编译器生成单条 128-bit 向量访存指令 <code>LDG.E.128</code>（写回为 <code>STG.E.128</code>），在 1 个 Warp（32 线程）内单条指令即可搬运 $32 \times 16 = 512$ 字节（4 条完整缓存行），访存指令数降为 $1/4$，显著降低 Warp 调度停顿并更充分地打满显存总线带宽。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自测题 3：为什么 <code>ker_ln_bw_dgamma_dbetta</code> 不能像 <code>ker_ln_bw_dinp</code> 那样直接让每个 Block 负责一行并用 <code>atomicAdd</code> 累加到全局 <code>gamma_grad</code>？</summary><div class="details-body"><p>若让每个 Block 负责一行（共 $N$ 个 Block）再对长度为 $m$ 的全局 <code>gamma_grad</code> / <code>betta_grad</code> 执行 <code>atomicAdd</code>，当 $N$ 较大（如 <code>batch_size * seq_len = 4096</code>）时，4096 个 Block 会在同一时刻疯狂争抢同一批 $m$ 个全局显存地址的原子锁，导致 L2 原子单元严重串行化排队，性能退化一个数量级；同时浮点 <code>atomicAdd</code> 执行顺序不确定，还会引入非确定性舍入误差。而二维分块 + 共享内存转置 + <code>g.shfl_down</code> 方案在无原子争抢的前提下同时保证了全局显存 100% 合并读与无 Bank 冲突归约，写回全局显存每列仅发生 1 次普通写事务。</p>
+</div></details>
+<details class="details-box"><summary>自测题 4：在 <code>ker_ln_bw_dgamma_dbetta</code> 中，既然已经用 <code>g.shfl_down()</code> 完成了无共享内存归约，为什么核函数开头仍然声明了共享内存 <code>betta_buffer</code> 与 <code>gamma_buffer</code>？</summary><div class="details-body"><p>两个组件解决的是<strong>不同维度上的硬件约束</strong>：</p>
+<ol>
+<li><strong>共享内存 <code>betta_buffer</code> / <code>gamma_buffer</code> 用于跨 Warp 局部转置</strong>：为了实现全局显存的合并读取，每个 Warp 的 32 个线程读取的是<strong>同一行、不同列</strong>的数据；要沿同一列（跨越不同 <code>threadIdx.y</code>，即跨越不同 Warp）求和，必须先通过共享内存完成一次块内 $32 \times 32$ 矩阵转置，把原本分散在不同 Warp 的同一列数据聚集到<strong>同一个 Warp</strong> 的 32 个线程寄存器中。</li>
+<li><strong><code>g.shfl_down()</code> 用于转置后的 Warp 内归约</strong>：一旦同一列的 32 个部分和进入同一个 Warp，就不再需要再借助共享内存做 5 轮树形折半读写与 <code>__syncthreads()</code>，直接用 <code>g.shfl_down()</code> 在寄存器总线内 5 步完成归约即可。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw3-transformer/"><span class="pager-dir">← 上一节 (HW3)</span><span class="pager-title">HW3 · Transformer 构建</span></a>
+        <a class="pager-card next" href="../hw5-distributed/"><span class="pager-dir">下一节 (HW5) →</span><span class="pager-title">HW5 · 分布式训练与微调</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-任务全景代码迁移与编译流水线">1. 任务全景、代码迁移与编译流水线</a></li><li class="toc-h3"><a href="#11-题目结构交付文件与目标加速比">1.1 题目结构、交付文件与目标加速比</a></li><li class="toc-h3"><a href="#12-四步初始化与-hw3-代码迁移">1.2 四步初始化与 HW3 代码迁移</a></li><li class="toc-h3"><a href="#13-hw4-系统调用栈与共享库架构">1.3 HW4 系统调用栈与共享库架构</a></li><li class="toc-h2"><a href="#2-problem-1softmax-融合优化40-分">2. Problem 1：Softmax 融合优化（40 分）</a></li><li class="toc-h3"><a href="#21-problem-11softmax-forward20-分">2.1 Problem 1.1：Softmax Forward（20 分）</a></li><li class="toc-h3"><a href="#22-problem-12softmax-backward20-分">2.2 Problem 1.2：Softmax Backward（20 分）</a></li><li class="toc-h2"><a href="#3-problem-2layernorm-融合优化40-分">3. Problem 2：LayerNorm 融合优化（40 分）</a></li><li class="toc-h3"><a href="#31-problem-21layernorm-forward20-分">3.1 Problem 2.1：LayerNorm Forward（20 分）</a></li><li class="toc-h3"><a href="#32-problem-22layernorm-backward20-分">3.2 Problem 2.2：LayerNorm Backward（20 分）</a></li><li class="toc-h2"><a href="#4-problem-3transformer-端到端集成与阿姆达尔定律分析20-分">4. Problem 3：Transformer 端到端集成与阿姆达尔定律分析（20 分）</a></li><li class="toc-h3"><a href="#41-在-minitorchmodulestransfomerpy-中接入融合算子">4.1 在 minitorch/modules_transfomer.py 中接入融合算子</a></li><li class="toc-h3"><a href="#42-端到端训练基准对比命令">4.2 端到端训练基准对比命令</a></li><li class="toc-h3"><a href="#43-阿姆达尔定律amdahls-law定量拆解为何-158-单核提速只带来-11-整网提速">4.3 阿姆达尔定律（Amdahl's Law）定量拆解：为何 15.8× 单核提速只带来 1.1× 整网提速？</a></li><li class="toc-h2"><a href="#5-提交清单与高频避坑排错手册">5. 提交清单与高频避坑排错手册</a></li><li class="toc-h3"><a href="#51-canvas-提交规范">5.1 Canvas 提交规范</a></li><li class="toc-h3"><a href="#52-hw4-高频-bug-诊断速查表">5.2 HW4 高频 Bug 诊断速查表</a></li><li class="toc-h2"><a href="#6-工程自测题点击展开解析">6. 工程自测题（点击展开解析）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

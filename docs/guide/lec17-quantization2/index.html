@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 17：模型量化进阶（Model Quantization II · GPTQ） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="二阶海森矩阵误差补偿、OBQ/GPTQ 逐块量化与权重量化推理加速" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec17-quantization2/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/" class="active"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L17 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 17：模型量化进阶（Model Quantization II · GPTQ）</h1>
+        <p class="chapter-subtitle">二阶海森矩阵误差补偿、OBQ/GPTQ 逐块量化与权重量化推理加速</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec17-quantization2/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 二阶误差补偿溯源</div>
+    <p>从层内二次重建目标出发，完整推导 OBS 剪枝、OBQ 逐行量化与秩-1 逆矩阵更新公式，厘清 $O(d^4) \to O(d_{\text{row}} d_{\text{col}}^3)$ 的演进脉络。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · GPTQ 三大算法突破</div>
+    <p>拆解任意列序共享逆海森、惰性批量矩阵更新（BLAS-3 GEMM）与 Cholesky 上三角预计算三大机制，将 175B 模型单卡量化压缩至 4 小时内。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · 实测基准与带宽收益</div>
+    <p>系统复盘 OPT/BLOOM 3-bit、4-bit 与分组 2-bit 困惑度实验，结合 A100/A6000 端到端延迟与交互模拟器定量刻画 W4A16 访存加速边界。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · 源码实现与工程边界</div>
+    <p>逐行剖析 <code>GPTQ-for-LLaMa</code> 流式 Hessian 累积、阻尼 Cholesky 与 <code>AutoGPTQ</code> 实战脚本，明确 W4A16 仅压缩权重、不降理论 FLOPs 的局限。</p>
+  </div>
+</div>
+<p>本讲聚焦面向千亿参数大语言模型的后训练权重量化算法 <strong>GPTQ</strong>（Frantar et al., ICLR 2023），深入剖析如何借助近似二阶曲率信息在不依赖重训练的前提下，将权重高精度压缩至 4-bit、3-bit 乃至分组 2-bit，并在单批次解码阶段兑现真实的端到端加速。低比特数值表示、仿射/对称量化与 <code>LLM.int8()</code> 基础见 <a href="../lec16-quantization1/">Lecture 16 · 模型量化基础</a>，基于量化基座的低秩微调（LoRA / QLoRA）见 <a href="../lec18-peft/">Lecture 18 · 参数高效微调 PEFT</a>。</p>
+<hr>
+<h2 id="一基础量化回顾与千亿模型的低比特困局">一、基础量化回顾与千亿模型的低比特困局</h2>
+<h3 id="1-基础量化方法脉络速览">1. 基础量化方法脉络速览</h3>
+<p>在切入二阶误差补偿之前，先收束 <a href="../lec16-quantization1/">Lecture 16</a> 建立的三层基础工具：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">层次</th>
+<th style="text-align:left">代表方案</th>
+<th style="text-align:left">核心机制与定位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>底层数值表示</strong></td>
+<td style="text-align:left"><strong>BF16</strong> / <strong>INT8</strong></td>
+<td style="text-align:left">BF16 保留与 FP32 相同的 8 位指数域，动态范围更适配深度学习训练与推理；INT8 用 8 位定点数换取更高存储密度与整数指令吞吐</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>张量直接映射</strong></td>
+<td style="text-align:left"><strong>Absmax</strong> / <strong>Zero-point</strong></td>
+<td style="text-align:left">分别以最大绝对值做对称线性缩放，或以最小值与极差构造非对称仿射映射</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>逐层权重校准</strong></td>
+<td style="text-align:left"><strong>AdaQuant</strong> / <strong>ZeroQuant</strong> / <strong>LLM.int8()</strong></td>
+<td style="text-align:left">AdaQuant 逐层优化舍入与参数；ZeroQuant 结合知识蒸馏（KD）；LLM.int8() 采用 8-bit 主体 + 16-bit 离群通道的混合精度分解</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-对称-absmax-与非对称-zero-point-精确映射">2. 对称 Absmax 与非对称 Zero-point 精确映射</h3>
+<p>以将浮点张量 $\mathbf{X}$ 量化至有符号 <strong>INT8</strong>（值域 $[-128, 127]$）为例，两种直接量化方案的编解码方程如下：</p>
+<div class="formula-card">
+<div class="box-label">INT8 直接量化与反量化方程</div>
+<p><strong>1. 对称 Absmax 量化</strong>（以 $0$ 为对称中心，使用 $[-127, 127]$ 区间）：
+\[
+\mathbf{X}_{\text{quant}} = \operatorname{round}\!\left(\frac{127}{\max|\mathbf{X}|} \cdot \mathbf{X}\right), \qquad
+\mathbf{X}_{\text{dequant}} = \frac{\max|\mathbf{X}|}{127} \cdot \mathbf{X}_{\text{quant}}
+\]</p>
+<p><strong>2. 非对称 Zero-point（仿射）量化</strong>（铺满 $[-128, 127]$ 全部 $255$ 格跨度）：
+\[
+\begin{aligned}
+\text{scale} &= \frac{255}{\max(\mathbf{X}) - \min(\mathbf{X})} \\
+\text{zeropoint} &= -\operatorname{round}\!\bigl(\text{scale} \cdot \min(\mathbf{X})\bigr) - 128 \\
+\mathbf{X}_{\text{quant}} &= \operatorname{round}\!\bigl(\text{scale} \cdot \mathbf{X} + \text{zeropoint}\bigr) \\
+\mathbf{X}_{\text{dequant}} &= \frac{\mathbf{X}_{\text{quant}} - \text{zeropoint}}{\text{scale}}
+\end{aligned}
+\]</p>
+</div>
+<p>以讲义第 3 页输入样本 $\mathbf{X} = [-3.0,\; 0.1,\; 3.2]$ 为例，逐步核对两种映射的数值结果：</p>
+<ul>
+<li><strong>Absmax 量化</strong>：$\max|\mathbf{X}| = 3.2$，缩放系数 $127 / 3.2 = 39.6875$。
+<ul>
+<li>$3.2 \mapsto \operatorname{round}(3.2 \times 39.6875) = \mathbf{127}$；</li>
+<li>$0.1 \mapsto \operatorname{round}(0.1 \times 39.6875) = \operatorname{round}(3.96875) = \mathbf{4}$；</li>
+<li>$-3.0 \mapsto \operatorname{round}(-3.0 \times 39.6875) = \operatorname{round}(-119.0625) = \mathbf{-119}$（对称左端点 $-3.2$ 才对应 $-127$，负数侧浪费了 $[-127, -120]$ 这 $8$ 个编码槽位）。</li>
+</ul>
+</li>
+<li><strong>Zero-point 量化</strong>：极差 $\max(\mathbf{X}) - \min(\mathbf{X}) = 3.2 - (-3.0) = 6.2$，$\text{scale} = 255 / 6.2 \approx 41.129$。
+<ul>
+<li>先缩放：$-3.0 \mapsto -123.39 \approx -123$，$0.1 \mapsto 4.11 \approx 4$，$3.2 \mapsto 131.61 \approx +132$（注：原讲义第 3 页示意图右端将 $+132$ 误印为 <code>-132</code>）；</li>
+<li>再计算零点偏移：$\text{zeropoint} = -(-123) - 128 = -5$；</li>
+<li>最终平移至有符号 INT8 全量程：$-123 + (-5) = \mathbf{-128}$，$4 + (-5) = \mathbf{-1}$，$132 + (-5) = \mathbf{127}$。</li>
+</ul>
+</li>
+</ul>
+<h3 id="3-直接就近舍入为何在-3-bit-4-bit-崩溃">3. 直接就近舍入为何在 3-bit / 4-bit 崩溃？</h3>
+<p>在 INT8 下，离散格点多达 $256$ 个，直接就近舍入（Round-to-Nearest, RTN）尚可维持可用精度；但一旦推进到 <strong>4-bit（16 个格点）</strong>、<strong>3-bit（8 个格点）</strong> 甚至 <strong>2-bit（4 个格点）</strong>，舍入步长急剧变宽，单个关键权重上的舍入误差会经由后续几十层非线性变换被指数放大。</p>
+<p>GPTQ 的核心出发点是重新审视 <strong>逐层权重量化重建问题</strong>（Layer-wise Weight Quantization）：给定某一线性层的输入激活矩阵 $X \in \mathbb{R}^{d_{\text{col}} \times \text{Len}}$ 与原始全精度投影权重 $W \in \mathbb{R}^{d_{\text{row}} \times d_{\text{col}}}$，寻找低比特量化权重矩阵 $\widehat{W}$，使该层输出的平方误差最小化：</p>
+<p>\[
+\arg\min_{\widehat{W}} \| W X - \widehat{W} X \|_2^2
+\]</p>
+<div class="intuition-box">
+<div class="box-label">GPTQ 的两条第一性直觉</div>
+<ol>
+<li><strong>分块逐列量化</strong>：不把权重矩阵当作彼此独立的标量各自就近取整，而是每次按列块顺序量化一部分权重；</li>
+<li><strong>动态误差补偿</strong>：每当某个权重（或一整列权重）被强行压到离散格点并产生舍入误差时，立刻利用输入特征之间的相关性（二阶海森矩阵），<strong>主动微调尚未量化的浮点权重来抵消这一输出偏差</strong>。</li>
+</ol>
+</div>
+<p>这一思想并非凭空而来，而是沿着三篇里程碑论文一脉相承：</p>
+<ol>
+<li><strong>OBS（1993）</strong>：Hassibi &amp; Stork, <em>Optimal Brain Surgeon and General Network Pruning</em>（二阶泰勒单权剪枝与最优补偿）；</li>
+<li><strong>OBC / OBQ（2022）</strong>：Frantar &amp; Alistarh, <em>Optimal Brain Compression: A Framework for Accurate Post-Training Quantization and Pruning</em>（将 OBS 推广至逐行量化与秩-1 逆矩阵更新）；</li>
+<li><strong>GPTQ（ICLR 2023）</strong>：Frantar et al., <em>GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</em>（任意列序共享海森 + 惰性批量更新 + Cholesky 预计算，真正打通千亿参数大模型）。</li>
+</ol>
+<hr>
+<h2 id="二理论基石从-obs-到-obq-的二阶数学推导">二、理论基石：从 OBS 到 OBQ 的二阶数学推导</h2>
+<h3 id="1-optimal-brain-surgeonobs最优单权移除与补偿">1. Optimal Brain Surgeon（OBS）：最优单权移除与补偿</h3>
+<p>考虑一个已经训练收敛的网络（或单层目标函数 $L(w)$），在当前权重向量 $w \in \mathbb{R}^d$ 处梯度近似为零（$\nabla L(w) \approx 0$）。若对权重施加扰动 $\delta \in \mathbb{R}^d$，损失函数的二阶泰勒展开为：</p>
+<p>\[
+\Delta L = L(w + \delta) - L(w) \approx \underbrace{\nabla L(w)^\top \delta}_{\approx\, 0} + \frac{1}{2} \delta^\top H \delta
+\]</p>
+<p>其中 $H = \nabla^2 L(w) \in \mathbb{R}^{d \times d}$ 为海森矩阵（Hessian）。OBS 希望选出一个权重 $w_p$ 将其剪枝置零（即满足线性约束 $\delta_p + w_p = e_p^\top \delta + w_p = 0$，其中 $e_p$ 为第 $p$ 个标准基向量），同时调整其余所有权重 $\delta$ 使得总损失增量 $\Delta L$ 最小。</p>
+<div class="formula-card">
+<div class="box-label">OBS 闭式解：最优剪枝对象与剩余权重补偿量</div>
+<p>\[
+p^* = \arg\min_{p} \frac{w_p^2}{[H^{-1}]_{pp}}, \qquad
+\delta_p = -\frac{w_p}{[H^{-1}]_{pp}} \cdot H^{-1}_{:, p}, \qquad
+\Delta L_p = \frac{1}{2}\frac{w_p^2}{[H^{-1}]_{pp}}
+\]</p>
+</div>
+<details class="details-box"><summary>展开推导：OBS 拉格朗日乘子法完整求解过程</summary><div class="details-body"><p>构造带等式约束的拉格朗日函数（以标量 $\lambda$ 为乘子）：</p>
+<p>\[
+\mathcal{L}(\delta, \lambda) = \frac{1}{2} \delta^\top H \delta + \lambda \bigl(e_p^\top \delta + w_p\bigr)
+\]</p>
+<p><strong>第一步：对 $\delta$ 求偏导并令其为零</strong></p>
+<p>\[
+\nabla_\delta \mathcal{L} = H \delta + \lambda e_p = 0 \implies \delta = -\lambda H^{-1} e_p = -\lambda H^{-1}_{:, p}
+\]</p>
+<p><strong>第二步：代回剪枝约束 $e_p^\top \delta = -w_p$ 解出 $\lambda$</strong></p>
+<p>\[
+e_p^\top (-\lambda H^{-1} e_p) = -w_p \implies \lambda [H^{-1}]_{pp} = w_p \implies \lambda = \frac{w_p}{[H^{-1}]_{pp}}
+\]</p>
+<p>将 $\lambda$ 回代即得最优补偿向量：</p>
+<p>\[
+\delta_p = -\frac{w_p}{[H^{-1}]_{pp}} \cdot H^{-1}_{:, p}
+\]</p>
+<p>容易验证其第 $p$ 个分量恰好为 $(\delta_p)_p = -\frac{w_p}{[H^{-1}]_{pp}} [H^{-1}]_{pp} = -w_p$，严格满足剪枝后 $w_p + (\delta_p)_p = 0$。</p>
+<p><strong>第三步：计算最小损失增量 $\Delta L_p$</strong></p>
+<p>\[
+\Delta L_p = \frac{1}{2} \delta_p^\top H \delta_p
+= \frac{1}{2} \left(-\frac{w_p}{[H^{-1}]_{pp}} H^{-1} e_p\right)^\top H \left(-\frac{w_p}{[H^{-1}]_{pp}} H^{-1} e_p\right)
+= \frac{1}{2} \frac{w_p^2}{\bigl([H^{-1}]_{pp}\bigr)^2} \, e_p^\top H^{-1} \underbrace{H H^{-1}}_{I} e_p
+= \frac{1}{2} \frac{w_p^2}{[H^{-1}]_{pp}}
+\]</p>
+<p>由于常数因子 $\frac{1}{2}$ 不改变极小值点位置，选择最优剪枝索引时只需最小化 $\frac{w_p^2}{[H^{-1}]_{pp}}$（注：讲义第 14 页式子中 $\arg\min$ 右侧多印了一个冗余系数 $\omega_p$，正确目标即为 $\frac{w_p^2}{[H^{-1}]_{pp}}$）。</p>
+</div></details>
+<p><strong>OBS 应用于 Transformer 的复杂度障碍</strong>：在 Transformer 中，单个权重矩阵（如 MHA 或 FFN 线性投影层，以及 LayerNorm 参数）的参数总数为 $d = d_{\text{row}} \cdot d_{\text{col}}$。若直接维护全局 $d \times d$ 海森矩阵，并在 $O(d)$ 步剪枝中每步重算矩阵逆（耗时 $\Theta(d^3)$），则总存储为 $O(d^2)$、总计算复杂度高达 <strong>$O(d^4)$</strong>，即使对百万级参数层也完全不可行。</p>
+<hr>
+<h3 id="2-optimal-brain-quantizationobq逐行解耦与秩-1-逆更新">2. Optimal Brain Quantization（OBQ）：逐行解耦与秩-1 逆更新</h3>
+<p>OBQ（Frantar &amp; Alistarh, 2022）将 OBS 框架精准迁移至逐层量化问题 $\|WX - \widehat{W}X\|_2^2$，实现了三项关键改造：</p>
+<h4>改造一：将剪枝约束替换为量化约束</h4>
+<p>设当前尚未量化的权重下标集合为 $F$，若选择下标 $q \in F$ 将其全精度值 $w_q$ 量化为离散值 $\operatorname{quant}(w_q)$，则约束变为 $e_q^\top \delta_F = \operatorname{quant}(w_q) - w_q$（等价于将 OBS 公式中的 $-w_p$ 替换为 $\operatorname{quant}(w_q) - w_q$）。由此立即得到 OBQ 贪心选权与补偿公式：</p>
+<div class="formula-card">
+<div class="box-label">OBQ 贪心量化与未量化集合补偿公式</div>
+<p>\[
+q^* = \arg\min_{q \in F} \frac{\bigl(\operatorname{quant}(w_q) - w_q\bigr)^2}{[H_F^{-1}]_{qq}}, \qquad
+\delta_F = -\frac{w_q - \operatorname{quant}(w_q)}{[H_F^{-1}]_{qq}} \cdot \bigl(H_F^{-1}\bigr)_{:, q}
+\]</p>
+</div>
+<p>其中 $w_q$ 为当前全精度权重，$\delta_F$ 为施加到所有剩余未量化权重集合 $F$ 上的补偿更新量（注：讲义第 15 页分母下标误沿用了 OBS 的 $pp$，严格记法应为与选中权重一致的 $qq$）。OBQ 不断重复「选出损失增量最小的 $w_q$ → 量化 $w_q$ → 用 $\delta_F$ 更新剩余权重 → 将 $q$ 从 $F$ 中剔除」的循环，直至所有权重全部量化完毕。</p>
+<h4>改造二：逐行独立分解与精确海森矩阵</h4>
+<p>展开 Frobenius 范数平方可见，输出矩阵的每一行仅由权重矩阵对应的那一行独立计算：</p>
+<p>\[
+\| W X - \widehat{W} X \|_2^2 = \sum_{i=1}^{d_{\text{row}}} \| W_{i,:} X - \widehat{W}_{i,:} X \|_2^2
+\]</p>
+<p>不同行之间<strong>不存在任何海森交叉项</strong>！对任意第 $i$ 行，记权重偏差列向量为 $\Delta w = (\widehat{W}_{i,:} - W_{i,:})^\top \in \mathbb{R}^{d_{\text{col}}}$，则该行的重建损失为严格二次型：</p>
+<p>\[
+E_i(\widehat{W}_{i,:}) = \| \Delta w^\top X \|_2^2 = \Delta w^\top (X X^\top) \Delta w
+\]</p>
+<p>对其求二阶导数，即得精确的、与权重取值无关的常系数海森矩阵：</p>
+<p>\[
+H = \frac{\partial^2 E_i}{\partial \widehat{W}_{i,:}^2} = 2 X X^\top \in \mathbb{R}^{d_{\text{col}} \times d_{\text{col}}}
+\]</p>
+<p>这一分解带来两个深刻结果：</p>
+<ol>
+<li>因为损失函数本身就是严格的二次函数，二阶泰勒展开<strong>没有任何高阶截断误差</strong>，OBS/OBQ 的补偿公式对该层局部重建误差是<strong>严格精确</strong>的；</li>
+<li>原本 $(d_{\text{row}} d_{\text{col}}) \times (d_{\text{row}} d_{\text{col}})$ 的巨型海森矩阵坍缩为 $d_{\text{row}}$ 个共享的 $d_{\text{col}} \times d_{\text{col}}$ 小矩阵，显存占用骤降至 <strong>$O(d_{\text{col}}^2)$</strong>。</li>
+</ol>
+<h4>改造三：高斯消元秩-1 逆矩阵更新</h4>
+<p>每当权重 $q$ 量化完成并被锁死后，它不再参与后续补偿，需要从海森矩阵 $H_F$ 中删去第 $q$ 行与第 $q$ 列得到 $H_{F \setminus \{q\}}$，再求其逆 $H_{-q}^{-1}$。直接重算矩阵逆需 $O(d_{\text{col}}^3)$，而利用分块矩阵求逆（Schur 补）只需一步秩-1 高斯消元，在 <strong>$O(d_{\text{col}}^2)$</strong> 内即可精确完成更新：</p>
+<p>\[
+H_{-q}^{-1} = \left( H^{-1} - \frac{1}{[H^{-1}]_{qq}} H^{-1}_{:, q} H^{-1}_{q, :} \right)_{-q}
+\]</p>
+<details class="details-box"><summary>展开推导：证明秩-1 逆更新公式 $H_{-q}^{-1} = (H^{-1} - \frac{1}{[H^{-1}]_{qq}} H^{-1}_{:,q} H^{-1}_{q,:})_{-q}$</summary><div class="details-body"><p>不失一般性，通过行列对称置换将待剔除的下标 $q$ 移至首位，将对称正定矩阵 $H$ 及其逆矩阵 $M = H^{-1}$ 分块写为：</p>
+<p>\[
+H = \begin{pmatrix} h_{qq} & u^\top \\ u & H_{-q} \end{pmatrix}, \qquad
+M = H^{-1} = \begin{pmatrix} m_{qq} & v^\top \\ v & M_{-q} \end{pmatrix}
+\]</p>
+<p>其中 $m_{qq} = [H^{-1}]_{qq} > 0$，$v = (H^{-1})_{-q, q}$，$M_{-q} = (H^{-1})_{-q, -q}$。由 $H M = I$ 展开右下与左下子块方程：</p>
+<p>\[
+\begin{cases}
+u m_{qq} + H_{-q} v = 0 & \text{(式 1)} \\
+u v^\top + H_{-q} M_{-q} = I & \text{(式 2)}
+\end{cases}
+\]</p>
+<p>由（式 1）解出 $u = -\dfrac{1}{m_{qq}} H_{-q} v$，代入（式 2）：</p>
+<p>\[
+-\frac{1}{m_{qq}} H_{-q} v v^\top + H_{-q} M_{-q} = I
+\implies H_{-q} \left( M_{-q} - \frac{1}{m_{qq}} v v^\top \right) = I
+\]</p>
+<p>两边左乘 $H_{-q}^{-1}$，立得：</p>
+<p>\[
+H_{-q}^{-1} = M_{-q} - \frac{1}{m_{qq}} v v^\top = \left( H^{-1} - \frac{1}{[H^{-1}]_{qq}} H^{-1}_{:, q} H^{-1}_{q, :} \right)_{-q}
+\]</p>
+<p>（注：讲义第 16 页最末下标写作 $-p$，实为剔除第 $q$ 行第 $q$ 列之意。）</p>
+</div></details>
+<p>借助逐行解耦与秩-1 逆更新，OBQ 对每行执行 $d_{\text{col}}$ 次 $O(d_{\text{col}}^2)$ 更新，单层总时间复杂度降至 <strong>$O(d_{\text{row}} \cdot d_{\text{col}}^3)$</strong>，显存降至 <strong>$O(d_{\text{col}}^2)$</strong>。但在大语言模型尺度下（如 OPT-175B 的 FFN 投影维度达 $d_{\text{col}} = 12288$ 或 $49152$），$O(d_{\text{row}} \cdot d_{\text{col}}^3)$ 依然高达数十万亿次浮点运算，量化单个 175B 模型需要数周时间。</p>
+<hr>
+<h2 id="三gptq-核心算法三大系统级突破与逐拍推演">三、GPTQ 核心算法：三大系统级突破与逐拍推演</h2>
+<p>GPTQ 在 OBQ 的二阶框架上连续引入三项环环相扣的算法与系统优化，彻底打穿了千亿模型量化的计算墙、访存墙与数值稳定墙。</p>
+<h3 id="1-突破一任意量化顺序与列级共享海森">1. 突破一：任意量化顺序与列级共享海森</h3>
+<p><strong>OBQ 为何依然慢？</strong> 因为 OBQ 对每一行独立执行「贪心挑选最小损失权重」策略，导致第 $1$ 行与第 $2$ 行的量化顺序各不相同。一旦不同行的剩余未量化集合 $F$ 分道扬镳，每行就必须单独维护并迭代更新自己的 $H_F^{-1}$，累计触发 $d_{\text{row}} \cdot d_{\text{col}}$ 次秩-1 矩阵更新。</p>
+<p><strong>GPTQ 的核心洞察（任意顺序等价性）</strong>：
+Frantar et al.（ICLR 2023）在实验中发现，当权重矩阵维度较大时，<strong>按任意固定顺序量化权重</strong>相比 OBQ 的贪心误差排序，最终精度差距微乎其微。背后的补偿动力学在于：</p>
+<ul>
+<li>贪心排序固然把当前误差最小的权重优先处理，但它会把那些<strong>单点量化误差极大的难啃权重全部挤压到最后阶段</strong>——此时尚未量化的剩余权重已经所剩无几，根本无力吸收这些巨大的误差；</li>
+<li>而在任意固定顺序下，部分大误差权重会较早被量化，此时后面还留有大量全精度权重可供精细调整补偿，二者在整体上几乎相互抵消。</li>
+</ul>
+<p><strong>从逐权重升级为逐列同步更新</strong>：
+既然所有行可以采用<strong>完全相同的固定列顺序</strong>（例如从第 $0$ 列线性扫到第 $d_{\text{col}}-1$ 列），那么在任意时刻，所有 $d_{\text{row}}$ 行的未量化列集合 $F$ 完全一致。又因为 $H_F = 2 X_F X_F^\top$ 仅依赖于该层输入激活 $X_F$（与权重行号无关），<strong>整张权重矩阵的 $d_{\text{row}}$ 行在每一步严格共享同一份 $H_F^{-1}$</strong>！</p>
+<p>由此，$H_F^{-1}$ 的更新次数从 $d_{\text{row}} \cdot d_{\text{col}}$ 骤降至仅 <strong>$d_{\text{col}}$ 次</strong>（每列一次），总时间复杂度从 $O(d_{\text{row}} \cdot d_{\text{col}}^3)$ 断崖式下降至：</p>
+<p>\[
+O\!\left(\max\bigl(d_{\text{row}} \cdot d_{\text{col}}^2,\; d_{\text{col}}^3\bigr)\right)
+\]</p>
+<p>对于方阵投影层（$d_{\text{row}} = d_{\text{col}} = d$），理论计算量直接缩减 <strong>$O(d)\times$</strong>（当 $d = 12288$ 时超过一万倍）。</p>
+<hr>
+<h3 id="2-突破二惰性批量更新lazy-batch-updates">2. 突破二：惰性批量更新（Lazy Batch Updates）</h3>
+<p>即便算法复杂度已经降至 $O(\max(d_{\text{row}} d_{\text{col}}^2, d_{\text{col}}^3))$，朴素的逐列更新在现代 GPU 上依然跑不快——根源在于<strong>极低的计算访存比（Arithmetic Intensity）</strong>。</p>
+<p>每量化完第 $j$ 列，朴素算法都要用一列误差向量（$d_{\text{row}} \times 1$）与一行逆海森向量（$1 \times (d_{\text{col}} - j - 1)$）做外积，然后把整个右侧剩余权重矩阵 $W_{:, (j+1):}$ 从 HBM 读出、减去外积、再写回 HBM。这种逐列 BLAS-2 操作导致 GPU 大量时间空等显存读写，Tensor Core 严重闲置。</p>
+<p><strong>关键依赖观察</strong>：
+在固定从左到右的列序下，<strong>第 $j$ 列的量化舍入决策只取决于累积到第 $j$ 列上的历史误差补偿</strong>；至于右侧更靠后列（如第 $i+B$ 列及以后）的更新是否立刻写回，完全不影响当前列块 $[i, i+B)$ 内部的任何舍入结果！</p>
+<p>因此，GPTQ 将列按固定块大小 $B$（如 $B = 128$）切分为若干列块：</p>
+<ol>
+<li><strong>块内即时更新</strong>：处理列块 $[i, i+B)$ 时，仅将补偿实时写入当前块内的剩余列 $W_{:, j:(i+B)}$，同时把该块 $B$ 列的归一化误差缓存至小矩阵 $E \in \mathbb{R}^{d_{\text{row}} \times B}$；</li>
+<li><strong>块外惰性批量更新</strong>：待当前块全部 $B$ 列量化完毕后，用一次高算术强度的 <strong>BLAS-3 矩阵乘（GEMM）</strong> 一次性将累积误差刷到所有后续未量化列：</li>
+</ol>
+<p>\[
+W_{:, (i+B):} \leftarrow W_{:, (i+B):} - E \cdot G_{i:(i+B),\, (i+B):}
+\]</p>
+<p>这一改写与逐列更新在数学上<strong>完全等价</strong>（浮点累加顺序外的精确恒等），却将核心更新从带宽受限的 BLAS-2 转化为算力打满的 BLAS-3 GEMM，实际 GPU 量化速度再提速一个数量级。</p>
+<hr>
+<h3 id="3-突破三cholesky-预计算与数值稳定性">3. 突破三：Cholesky 预计算与数值稳定性</h3>
+<p>在百亿至千亿参数尺度下，连续执行数千次甚至数万次 OBQ 秩-1 高斯消元更新 $H_{-q}^{-1} = (H^{-1} - \frac{1}{[H^{-1}]_{qq}} H^{-1}_{:,q} H^{-1}_{q,:})_{-q}$ 会触发严重的<strong>浮点舍入误差累积</strong>，甚至导致 $H_F^{-1}$ 失去正定性而变为<strong>不定矩阵（Indefinite）</strong>——一旦对角元 $[H_F^{-1}]_{qq}$ 趋近于零或变负，补偿更新会瞬间发散爆炸，彻底摧毁整层权重。</p>
+<p><strong>关键代数观察</strong>：
+当按固定顺序 $q = 0, 1, \dots, d_{\text{col}}-1$ 逐列量化时，第 $q$ 步唯一需要从动态逆海森 $H_{F_q}^{-1}$ 读取的信息，仅仅是<strong>第 $q$ 行从主对角元开始向右的切片</strong> $(H_{F_q}^{-1})_{q, q:}$！</p>
+<p>GPTQ 指出：通过先对海森矩阵加入微小对角阻尼 $\lambda I$（保证严格对称正定），求逆后再调用高度优化且数值稳定的底层 <strong>Cholesky 分解内核</strong>（LAPACK / cuSOLVER），可以一次性预计算出全过程所需的全部行切片：</p>
+<div class="formula-card">
+<div class="box-label">Cholesky 上三角预计算矩阵 $G$</div>
+<p>\[
+G = \operatorname{Cholesky}\!\left(\bigl(2 X X^\top + \lambda I\bigr)^{-1}\right)^\top
+\]</p>
+<p>其中对任意对称正定矩阵 $A$，标准 Cholesky 分解满足 $A = L L^\top$（$L$ 为下三角矩阵），因此其转置 $G = L^\top$ 是一个<strong>上三角矩阵</strong>（主对角线以下全为零）。</p>
+</div>
+<details class="details-box"><summary>展开推导：为什么单次 Cholesky 分解 $G = \operatorname{Cholesky}(H^{-1})^\top$ 与逐列 OBQ 秩-1 更新严格代数等价？</summary><div class="details-body"><p>设 $A^{(0)} = H^{-1} = (2 X X^\top + \lambda I)^{-1}$ 为对称正定矩阵，其 Cholesky 分解为 $A^{(0)} = L L^\top$，记 $G = L^\top$（上三角矩阵）。我们将 $A^{(0)}$ 与 $L$ 按第 $0$ 列与剩余 $1:$ 列分块写出：</p>
+<p>\[
+A^{(0)} = \begin{pmatrix} a_{00} & b^\top \\ b & C \end{pmatrix}
+= \begin{pmatrix} \ell_{00} & 0 \\ l & \tilde{L} \end{pmatrix}
+  \begin{pmatrix} \ell_{00} & l^\top \\ 0 & \tilde{L}^\top \end{pmatrix}
+= \begin{pmatrix} \ell_{00}^2 & \ell_{00} l^\top \\ \ell_{00} l & l l^\top + \tilde{L}\tilde{L}^\top \end{pmatrix}
+\]</p>
+<p>逐块比对等式两端，立刻得到三个精确恒等式：</p>
+<ol>
+<li><strong>主对角元</strong>：$a_{00} = [H^{-1}]_{00} = \ell_{00}^2 = G_{0,0}^2$；</li>
+<li><strong>第 $0$ 行右侧切片</strong>：$b^\top = (H^{-1})_{0, 1:} = \ell_{00} l^\top = G_{0,0} \cdot G_{0, 1:}$；</li>
+<li><strong>Schur 补递归</strong>：右下子块 $C = l l^\top + \tilde{L}\tilde{L}^\top$，因此 OBQ 剔除第 $0$ 列后的新逆海森 $A^{(1)} = H_{F_1}^{-1}$ 恰好等于：
+\[
+   A^{(1)} = C - \frac{1}{a_{00}} b b^\top = C - \frac{1}{\ell_{00}^2}(\ell_{00} l)(\ell_{00} l^\top) = C - l l^\top = \tilde{L} \tilde{L}^\top
+   \]</li>
+</ol>
+<p>注意这一惊人的递归结构：<strong>剔除第 $0$ 列后的动态逆海森 $H_{F_1}^{-1}$，其 Cholesky 因子恰好就是原 Cholesky 因子 $L$ 删去第 $0$ 行第 $0$ 列后的右下子矩阵 $\tilde{L}$！</strong></p>
+<p>由数学归纳法推广至任意第 $q$ 列（$q = 0, 1, \dots, d_{\text{col}}-1$）：</p>
+<ul>
+<li>动态逆海森对角元为 $[H_{F_q}^{-1}]_{qq} = G_{q,q}^2$；</li>
+<li>动态逆海森第 $q$ 行切片为 $(H_{F_q}^{-1})_{q, q:} = G_{q,q} \cdot G_{q, q:}$；</li>
+<li>代入 OBQ 补偿公式，分子分母各消去一个 $G_{q,q}$：
+\[
+  \delta_{:, q:} = -\frac{W_{:, q} - Q_{:, q}}{[H_{F_q}^{-1}]_{qq}} \cdot (H_{F_q}^{-1})_{q, q:}
+  = -\frac{W_{:, q} - Q_{:, q}}{G_{q,q}^2} \cdot \bigl(G_{q,q}\, G_{q, q:}\bigr)
+  = -\underbrace{\frac{W_{:, q} - Q_{:, q}}{G_{q,q}}}_{E_{:, q-i}} \cdot G_{q, q:}
+  \]</li>
+<li>同时，该列引发的二阶重构损失增量为：
+\[
+  \Delta L_q = \frac{1}{2} \frac{(W_{:, q} - Q_{:, q})^2}{[H_{F_q}^{-1}]_{qq}} = \frac{1}{2} \frac{(W_{:, q} - Q_{:, q})^2}{G_{q,q}^2}
+  \]</li>
+</ul>
+<p>这同时解释了 GPTQ 算法伪代码中为何只需除以一次 $G_{j,j}$（而非 $G_{j,j}^2$），以及源码 <code>gptq.py</code> 中计算损失时为何写成 <code>Losses1[:, i] = (w - q) ** 2 / d ** 2</code> 再整体除以 <code>2</code>！</p>
+</div></details>
+<p><strong>维度实算（DeepSeek-V3 案例）</strong>：在讲义第 7 页给出的 DeepSeek-V3 线性层场景中，若输入激活张量原始形状为 $\text{batch\_size} \times 128\text{k (len)} \times 7168\text{ (dim)}$，只需将其展平转置为二维矩阵 $X \in \mathbb{R}^{7168 \times (\text{bs} \times 128\text{k})}$，则外积 $H = 2 X X^\top$ 的尺寸恒定为 <strong>$7168 \times 7168$</strong>（FP32 仅占约 205 MB），完全不随校准序列长度或批大小膨胀，且 Cholesky 预计算几乎不增加额外显存开销。</p>
+<hr>
+<h3 id="4-算法全流程与分块逐拍图解">4. 算法全流程与分块逐拍图解</h3>
+<p>将上述三大突破合并，即得到论文 <strong>Algorithm 1（GPTQ 完整算法）</strong>。下述伪代码中沿用原论文记号，将上三角 Cholesky 预计算结果 $G$ 原地覆写回 $H^{-1}$ 以节省显存：</p>
+<pre><code class="hljs language-text">Algorithm 1: GPTQ — 给定逆海森 H^{-1} = (2 X X^T + λ I)^{-1} 与块大小 B，量化权重矩阵 W ∈ R^{d_row × d_col}
+────────────────────────────────────────────────────────────────────────────────────────────
+1: Q ← 0_{d_row × d_col}                              // 初始化量化输出矩阵
+2: E ← 0_{d_row × B}                                  // 当前列块的归一化误差缓存
+3: G ← Cholesky(H^{-1})^T                             // 上三角预计算（论文中原地复用符号 H^{-1}）
+4: for i = 0, B, 2B, ... do                           // 按块步长 B 遍历所有列
+5:     for j = i, ..., i + B - 1 do                   // 块内逐列量化与即时补偿
+6:         Q_{:, j}     ← quant(W_{:, j})             // (1) 量化第 j 列（如 INT8 / INT4 / INT3）
+7:         E_{:, j - i} ← (W_{:, j} - Q_{:, j}) / G_{j, j}   // (2) 计算经对角元归一化的舍入误差
+8:         W_{:, j:(i+B)} ← W_{:, j:(i+B)} - E_{:, j - i} · G_{j, j:(i+B)}  // (3) 仅更新当前块内剩余列
+9:     end for
+10:    W_{:, (i+B):} ← W_{:, (i+B):} - E · G_{i:(i+B), (i+B):}  // (4) 块外所有剩余列执行一次 BLAS-3 GEMM 惰性更新
+11: end for
+</code></pre>
+<p>以块大小 $B = 4$、当前处理块起始列为 $i$、当前列为 $j$ 为例，权重矩阵 $W$ 与上三角矩阵 $G$ 的内存划分和四步数据流如下：</p>
+<pre><code class="hljs language-text">上三角矩阵 G = Cholesky(H^{-1})^T            权重矩阵 W（块大小 B = 4）
+┌──────┬──────┬──────┐                       ┌───────────┬─────┬───┬─────┬─────────────┐
+│ ╲    │      │      │                       │ 已量化区块 │ i.. │ j │..i+B│  剩余浮点区  │
+│  ╲   │  行切片 G_{i:i+B, i+B:} ──(Step 4)─▶│  (锁死)   │已量化│当前│块内待│ (本块结束时  │
+│   ╲  │      │      │                       │           │列   │列 │更列 │ 一次性 GEMM) │
+│ 0  ╲ │ ╲    │      │                       │           │     │ ▲ │  ▲  │      ▲      │
+│     ╲│  ╲   │      │                       │           │     │ │ │  │  │      │      │
+└──────┴───╲──┴──────┘                       └───────────┴─────┴─┼─┴──┼──┴──────┼──────┘
+            └─ Step 2/3 仅读 G_{j, j:(i+B)} ─────────────────────┴────┘         │
+               Step 4 批量乘 E · G_{i:(i+B), (i+B):} ───────────────────────────┘
+</code></pre>
+<h3 id="5-四代二阶压缩方法复杂度全景对比">5. 四代二阶压缩方法复杂度全景对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">算法阶段</th>
+<th style="text-align:left">误差补偿粒度</th>
+<th style="text-align:left">$H^{-1}$ 更新策略</th>
+<th style="text-align:left">矩阵更新形态</th>
+<th style="text-align:center">单层时间复杂度</th>
+<th style="text-align:center">额外海森显存</th>
+<th style="text-align:left">175B 可行性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>全局 OBS (1993)</strong></td>
+<td style="text-align:left">整层所有权重全局贪心</td>
+<td style="text-align:left">每删一权全量重求逆</td>
+<td style="text-align:left">逐权重更新</td>
+<td style="text-align:center">$O(d^4)$（$d = d_{\text{row}} d_{\text{col}}$）</td>
+<td style="text-align:center">$O(d^2)$</td>
+<td style="text-align:left">完全不可行</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>OBQ (2022)</strong></td>
+<td style="text-align:left">逐行独立贪心</td>
+<td style="text-align:left">每行独立秩-1 消元（$d_{\text{row}} d_{\text{col}}$ 次）</td>
+<td style="text-align:left">逐权重逐行更新</td>
+<td style="text-align:center">$O(d_{\text{row}} \cdot d_{\text{col}}^3)$</td>
+<td style="text-align:center">$O(d_{\text{col}}^2)$</td>
+<td style="text-align:left">需数周，不可行</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>列序 OBQ</strong></td>
+<td style="text-align:left">全行共享固定列序</td>
+<td style="text-align:left">整层共享秩-1 消元（$d_{\text{col}}$ 次）</td>
+<td style="text-align:left">逐列 BLAS-2 外积</td>
+<td style="text-align:center">$O(\max(d_{\text{row}} d_{\text{col}}^2, d_{\text{col}}^3))$</td>
+<td style="text-align:center">$O(d_{\text{col}}^2)$</td>
+<td style="text-align:left">带宽受限且易数值不定</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPTQ (2023)</strong></td>
+<td style="text-align:left">固定列序 + 块内/块外分治</td>
+<td style="text-align:left">单次阻尼 Cholesky 上三角预计算</td>
+<td style="text-align:left">块外 <strong>BLAS-3 GEMM</strong> 惰性更新</td>
+<td style="text-align:center">$O(\max(d_{\text{row}} d_{\text{col}}^2, d_{\text{col}}^3))$</td>
+<td style="text-align:center">$O(d_{\text{col}}^2)$</td>
+<td style="text-align:left"><strong>单张 A100 约 4 小时</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="四实验评估带宽收益与交互量化模拟">四、实验评估、带宽收益与交互量化模拟</h2>
+<h3 id="1-标准实验设定">1. 标准实验设定</h3>
+<p>为严格检验 GPTQ 的泛化性与实用性，论文围绕五个核心问题展开评估，基础实验配置如下：</p>
+<ul>
+<li><strong>无任务偏置校准集</strong>：校准样本随机抽样自通用语料 <strong>C4</strong> 数据集（非下游评估任务数据），确保 GPTQ 属于真正的任务无关后训练量化；</li>
+<li><strong>标准量化网格</strong>：采用最基础的<strong>逐行非对称均匀量化</strong>（Uniform Per-row Asymmetric Quantization on Min-Max Grid），未依赖复杂非均匀浮点格式；</li>
+<li><strong>逐块串行前向传递</strong>：以单个 Transformer Block（包含 Q/K/V/O 及 FFN 上下投影共 <strong>6 个线性层</strong>）为单位依次推进，<strong>下一层的校准输入 $X$ 取自上一个已量化 Block 的实际输出</strong>，使后续层自动吸收并补偿前序层累积的量化漂移。</li>
+</ul>
+<h3 id="2-问题一端到端推理加速与-w4a16-带宽瓶颈">2. 问题一：端到端推理加速与 W4A16 带宽瓶颈</h3>
+<p>在 <strong>OPT-175B</strong> 模型上启用流水线并行（Pipeline Parallelism）实测单批次（Batch Size = 1）单 Token 生成延迟，GPTQ 3-bit 配合定制反量化-矩阵向量乘核函数（Custom Dequant-GEMV Kernel）相比 FP16 基线的实测表现如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件平台</th>
+<th style="text-align:center">FP16 单 Token 延迟</th>
+<th style="text-align:center">GPTQ 3-bit 延迟</th>
+<th style="text-align:center">端到端加速比</th>
+<th style="text-align:center">所需 GPU 卡数缩减</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>NVIDIA A6000 (48 GB)</strong></td>
+<td style="text-align:center"><code>589 ms</code></td>
+<td style="text-align:center"><code>130 ms</code></td>
+<td style="text-align:center"><strong>$4.53\times$</strong></td>
+<td style="text-align:center"><code>8 → 2</code>（节省 75% 卡数）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NVIDIA A100 (80 GB)</strong></td>
+<td style="text-align:center"><code>230 ms</code></td>
+<td style="text-align:center"><code>71 ms</code></td>
+<td style="text-align:center"><strong>$3.24\times$</strong></td>
+<td style="text-align:center"><code>5 → 1</code>（单卡完整部署 175B）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为何反量化增加了额外算术指令，端到端反而快了 $3.24\times$–$4.53\times$？</strong>
+根本原因在于单批次自回归解码阶段的核心算子是矩阵-向量乘（GEMV），其算术强度 $I \approx 1\text{ FLOP/byte}$ 远低于 GPU 的 Roofline 拐点，<strong>完全处于显存带宽受限区（Memory-bound）</strong>。</p>
+<ul>
+<li>定制融合核函数以压缩后的 3-bit/4-bit 格式从 HBM 读取权重，将片外访存量削减 $4\times$–$5\times$；</li>
+<li>权重读入片上寄存器后即时反量化为 FP16 并完成乘加，额外的反量化 ALU 指令完全隐藏在 HBM 访存延迟背后；</li>
+<li>同时卡数从 <code>5 → 1</code>（A100）或 <code>8 → 2</code>（A6000）直接消除了跨卡流水线通信与启动开销，使 OPT-175B 首次能够在<strong>单张 80 GB A100</strong> 上实现低延迟生成。</li>
+</ul>
+<h4>分组量化的有效位宽与理论带宽极限</h4>
+<p>实际部署 GPTQ 时，常结合<strong>分组量化（Group-wise Quantization）</strong>进一步拉升极低比特精度：将每行连续的 $g$ 个权重划为一组（Group Size $g \in \{32, 64, 128, 256\}$），每组共享一个 FP16 缩放因子 <code>scale</code>（16 bits）和一个 $b$-bit 零点 <code>zero-point</code>（$b$ bits）。则每个参数的<strong>平均有效位宽</strong>与单流 HBM 带宽吞吐上界为：</p>
+<div class="formula-card">
+<div class="box-label">分组权重量化有效位宽与单流解码吞吐上界</div>
+<p>\[
+b_{\text{eff}} = b + \frac{16 + b}{g} \quad (b < 16), \qquad
+M_{\text{weight}} = \frac{\Phi \cdot b_{\text{eff}}}{8}\text{ bytes}, \qquad
+\text{TPS}_{\max} = \frac{\text{BW}_{\text{HBM}}}{M_{\text{weight}}}
+\]</p>
+</div>
+<p>在下方交互模拟器中亲手调节模型规模、权重位宽与分组大小，直接观察有效位宽、显存缩减及 H100（$3.35\text{ TB/s}$ HBM3）单流理论解码极限的变化拐点：</p>
+<div class="interactive-widget"><div data-widget="llmsys-quant-sim"></div></div>
+<p><strong>动手观察建议（操作上方模拟器）</strong>：</p>
+<ul>
+<li><strong>拐点实验 1（70B 单卡落盘边界）</strong>：保持参数量 <code>70B</code>、分组 <code>128</code>，将位宽从 <code>16-bit</code> 拨至 <code>4-bit</code>。观察权重显存从 <code>140.0 GB</code>（双卡 H100 才放得下）直降至 <code>36.4 GB</code>（单卡 80 GB 轻松部署且预留超 40 GB 给 KV Cache），有效位宽仅多出 $20 / 128 = 0.16\text{ bit}$（总 <code>4.16 bits/param</code>），H100 单流理论吞吐极限从 <code>23.9 tok/s</code> 跃升至 <code>92.1 tok/s</code>（压缩比 <code>3.85×</code>）。</li>
+<li><strong>拐点实验 2（2-bit 细粒度分组的元数据代价）</strong>：将位宽拨至 <code>2-bit</code>，依次对比 Group Size = <code>256</code>、<code>128</code>、<code>64</code>、<code>32</code>。当 $g = 32$ 时，元数据开销高达 $(16+2)/32 = 0.56\text{ bit/param}$，有效位宽抬升至 <code>2.56 bits/param</code>（额外膨胀 $28\%$）；这也是下文 2-bit 实验中 <code>g32</code> 精度逼近 3-bit 但压缩比明显低于纯 2-bit 的定量原因。</li>
+<li><strong>拐点实验 3（超百亿模型单卡极限）</strong>：将参数量推至 <code>120B</code>，测试 <code>4-bit (g=128)</code> 需要 <code>62.3 GB</code>，而 <code>2-bit (g=128)</code> 仅需 <code>32.1 GB</code>，H100 理论极限翻倍至 <code>104.3 tok/s</code>。</li>
+</ul>
+<hr>
+<h3 id="3-问题二至五精度耗时极低比特与小模型全维度验证">3. 问题二至五：精度、耗时、极低比特与小模型全维度验证</h3>
+<p>将讲义第 24–28 页五组核心实验图表定量汇总如下：</p>
+<h4>（1）大模型精度对比：GPTQ vs. Round-to-Nearest（OPT 125M → 175B）</h4>
+<p>在 OPT 全系列（<code>125M, 350M, 1.3B, 2.7B, 6.7B, 13B, 30B, 66B, 175B</code>）上对比 WikiText2 困惑度（Perplexity，越低越好）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">位宽设定</th>
+<th style="text-align:left">Round-to-Nearest（RTN）表现</th>
+<th style="text-align:left">GPTQ 表现</th>
+<th style="text-align:left">核心结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>4-bit 量化</strong></td>
+<td style="text-align:left">出现严重非单调坍塌：在 <strong>1.3B</strong> 处 PPL 尖峰冲至 $\approx 48$，在 <strong>66B</strong> 处直接暴涨崩溃至 <strong>$\approx 110$</strong>（未量化基线仅 $\approx 9.3$）</td>
+<td style="text-align:left">全尺寸曲线几乎与 <strong>FP16 未量化基线完全重合</strong>（66B 约 $9.5$，175B 约 $8.4$ vs. 基线 $8.3$）</td>
+<td style="text-align:left">二阶误差补偿彻底消除了大模型 4-bit 的离群崩溃现象</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3-bit 量化</strong></td>
+<td style="text-align:left"><strong>全线灾难性崩溃</strong>：1.3B 飙升至 $\approx 1.3 \times 10^4$，2.7B 峰值达 <strong>$1.6 \times 10^4$</strong>，即便在 66B / 175B 仍高达 $6.1 \times 10^3$ 与 $7.3 \times 10^3$</td>
+<td style="text-align:left">全尺寸稳定贴合 FP16 基线底部（66B / 175B 维持在 $10$ 以内，175B 仅约 $8.68$）</td>
+<td style="text-align:left">在 3-bit 极端压缩下，GPTQ 是首个让 175B 模型保持可用生成能力的后训练量化方法</td>
+</tr>
+</tbody>
+</table></div>
+<h4>（2）量化耗时随模型规模的扩展性（单张 A100）</h4>
+<ul>
+<li><strong>GPTQ</strong>：在 OPT 与 BLOOM 两条曲线上均呈现<strong>近乎完美的线性扩展</strong>——13B 约 <code>0.35 h</code>、30B 约 <code>0.75 h</code>、66B 约 <code>1.6 h</code>、<strong>OPT-175B 仅需约 <code>4.2 h</code></strong>、<strong>BLOOM-176B 仅需约 <code>3.8 h</code></strong>（单卡 A100 完成全部层的 Cholesky 与分块更新）；</li>
+<li><strong>ZeroQuant-LKD 对比</strong>：仅量化一个 <strong>1.3B</strong> 模型就需要 <strong><code>3 h</code></strong>——GPTQ 用接近的耗时完成了规模大 <strong>$135\times$</strong> 的千亿模型压缩。</li>
+</ul>
+<h4>（3）极限 2-bit 分组量化可行性（OPT-175B &amp; BLOOM-176B）</h4>
+<p>配合细粒度分组（<code>g128</code> → <code>g64</code> → <code>g32</code>），GPTQ 在极端的 2-bit 下依然未崩溃，且困惑度随分组缩小单调逼近 3-bit 与 FP16 基线（讲义第 27 页柱状图读数）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">FP16 基线</th>
+<th style="text-align:center">GPTQ 2-bit (<code>g128</code>)</th>
+<th style="text-align:center">GPTQ 2-bit (<code>g64</code>)</th>
+<th style="text-align:center">GPTQ 2-bit (<code>g32</code>)</th>
+<th style="text-align:center">GPTQ 3-bit（无分组）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>OPT-175B</strong></td>
+<td style="text-align:center"><code>8.34</code></td>
+<td style="text-align:center"><code>9.58</code>（$2.14\text{ bit}$）</td>
+<td style="text-align:center"><code>9.18</code>（$2.28\text{ bit}$）</td>
+<td style="text-align:center"><code>8.94</code>（$2.56\text{ bit}$）</td>
+<td style="text-align:center"><code>8.68</code>（$3.00\text{ bit}$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BLOOM-176B</strong></td>
+<td style="text-align:center"><code>8.11</code></td>
+<td style="text-align:center"><code>9.55</code>（$2.14\text{ bit}$）</td>
+<td style="text-align:center"><code>9.17</code>（$2.28\text{ bit}$）</td>
+<td style="text-align:center"><code>8.83</code>（$2.56\text{ bit}$）</td>
+<td style="text-align:center"><code>8.64</code>（$3.00\text{ bit}$）</td>
+</tr>
+</tbody>
+</table></div>
+<h4>（4）小模型横向对比：ResNet-18 / ResNet-50（4-bit &amp; 3-bit）</h4>
+<p>在经典视觉模型 <code>RN18-4bit</code>、<code>RN18-3bit</code>、<code>RN50-4bit</code>、<code>RN50-3bit</code> 上对比高精度但昂贵的 PTQ 方法（<code>AdaRound</code>、<code>BRECQ</code>、<code>OBQ</code>）与此前最快的基线 <code>AdaQuant</code>（Top-1 准确率 %）：</p>
+<ul>
+<li><strong>4-bit 下</strong>：GPTQ（RN18 $\approx 69.4\%$，RN50 $\approx 75.8\%$）与 AdaRound、BRECQ、OBQ 持平，逼近未量化基线，稳定优于 AdaQuant；</li>
+<li><strong>3-bit 下</strong>：此前最快的 <strong>AdaQuant</strong> 出现明显掉点（RN18 跌至 $\approx 59\%$，RN50 跌至 $\approx 65\%$），而 <strong>GPTQ</strong>（RN18 $\approx 68\%$，RN50 $\approx 75\%$）与耗时昂贵的 AdaRound / BRECQ 处于同一梯队，仅略低于逐行贪心 OBQ 约 1%–2%，同时速度高出数个数量级。</li>
+</ul>
+<hr>
+<h2 id="五生产级源码逐行拆解gptq-for-llama-与-autogptq">五、生产级源码逐行拆解：<code>GPTQ-for-LLaMa</code> 与 <code>AutoGPTQ</code></h2>
+<p>课程以开源社区代表实现 <a href="https://github.com/qwopqwop200/GPTQ-for-LLaMa/blob/triton/gptq.py"><code>GPTQ-for-LLaMa/blob/triton/gptq.py</code></a> 与高层封装库 <strong>AutoGPTQ</strong> 为蓝本，展示如何将上述数学方程落成仅几十行核心 PyTorch 代码。</p>
+<h3 id="1-初始化与层权重统一重排init">1. 初始化与层权重统一重排（<code>__init__</code>）</h3>
+<p>不同 PyTorch 层类型的权重张量布局各异，初始化阶段先统一规整为二维矩阵 $W \in \mathbb{R}^{d_{\text{row}} \times d_{\text{col}}}$，再为海森矩阵分配 $(d_{\text{col}}, d_{\text{col}})$ 显存：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, layer</span>):
+    <span class="hljs-variable language_">self</span>.layer = layer
+    <span class="hljs-variable language_">self</span>.dev = <span class="hljs-variable language_">self</span>.layer.weight.device
+    W = layer.weight.data.clone()
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, nn.Conv2d):
+        W = W.flatten(<span class="hljs-number">1</span>)                <span class="hljs-comment"># [C_out, C_in, kH, kW] -&gt; [C_out, C_in*kH*kW]</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, transformers.Conv1D):
+        W = W.t()                       <span class="hljs-comment"># HuggingFace GPT-2 Conv1D 存储为 [in, out]，需转置</span>
+    <span class="hljs-variable language_">self</span>.rows = W.shape[<span class="hljs-number">0</span>]
+    <span class="hljs-variable language_">self</span>.columns = W.shape[<span class="hljs-number">1</span>]
+    <span class="hljs-variable language_">self</span>.H = torch.zeros((<span class="hljs-variable language_">self</span>.columns, <span class="hljs-variable language_">self</span>.columns), device=<span class="hljs-variable language_">self</span>.dev)
+    <span class="hljs-variable language_">self</span>.nsamples = <span class="hljs-number">0</span>
+</code></pre>
+<h3 id="2-在线流式海森矩阵累积addbatch">2. 在线流式海森矩阵累积（<code>add_batch</code>）</h3>
+<p>校准阶段通常包含数百条长序列，无法把全部输入 $X$ 同时堆在显存里一次性做 $2 X X^\top$。源码采用<strong>在线加权移动平均</strong>流式更新 <code>self.H</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">add_batch</span>(<span class="hljs-params">self, inp, out</span>):
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(inp.shape) == <span class="hljs-number">2</span>:
+        inp = inp.unsqueeze(<span class="hljs-number">0</span>)
+    tmp = inp.shape[<span class="hljs-number">0</span>]
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, nn.Linear) <span class="hljs-keyword">or</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, transformers.Conv1D):
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(inp.shape) == <span class="hljs-number">3</span>:
+            inp = inp.reshape((-<span class="hljs-number">1</span>, inp.shape[-<span class="hljs-number">1</span>]))
+        inp = inp.t()                   <span class="hljs-comment"># 规整为 [d_col, batch * seq_len]</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, nn.Conv2d):
+        unfold = nn.Unfold(
+            <span class="hljs-variable language_">self</span>.layer.kernel_size,
+            dilation=<span class="hljs-variable language_">self</span>.layer.dilation,
+            padding=<span class="hljs-variable language_">self</span>.layer.padding,
+            stride=<span class="hljs-variable language_">self</span>.layer.stride
+        )
+        inp = unfold(inp)               <span class="hljs-comment"># im2col 展开为二维矩阵，统一纳入线性层框架</span>
+        inp = inp.permute([<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">2</span>])
+        inp = inp.flatten(<span class="hljs-number">1</span>)
+    <span class="hljs-variable language_">self</span>.H *= <span class="hljs-variable language_">self</span>.nsamples / (<span class="hljs-variable language_">self</span>.nsamples + tmp)
+    <span class="hljs-variable language_">self</span>.nsamples += tmp
+    inp = math.sqrt(<span class="hljs-number">2</span> / <span class="hljs-variable language_">self</span>.nsamples) * inp.<span class="hljs-built_in">float</span>()
+    <span class="hljs-variable language_">self</span>.H += inp.matmul(inp.t())
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">工程细节深挖：为何先乘 $\sqrt{2/\text{nsamples}}$ 再做矩阵乘？</div>
+<p>设已有 $N_0 = \text{nsamples}$ 个样本构成的均值海森 $H_0 = \frac{2}{N_0}\sum_{k=1}^{N_0} X_k X_k^\top$，新来 $\text{tmp}$ 个样本后令 $N_1 = N_0 + \text{tmp}$。上述四行代码计算的是：
+\[
+H_1 = \frac{N_0}{N_1} H_0 + \left(\sqrt{\frac{2}{N_1}} X_{\text{new}}\right)\left(\sqrt{\frac{2}{N_1}} X_{\text{new}}\right)^\top = \frac{2}{N_1}\left(\sum_{k=1}^{N_0} X_k X_k^\top + X_{\text{new}} X_{\text{new}}^\top\right)
+\]</p>
+<ol>
+<li><strong>比例缩放不改变补偿解</strong>：将 $H$ 整体乘以正常数 $1/N$ 时，$H^{-1}$ 乘以 $N$，在误差补偿比值 $(H^{-1})_{:,q} / [H^{-1}]_{qq}$ 中因子 $N$ 精确抵消；归一化仅为了让海森对角元量级与校准集大小解耦；</li>
+<li><strong>先缩放再乘防止溢出</strong>：注释掉的写法 <code># self.H += 2 / self.nsamples * inp.matmul(inp.t())</code> 在极长序列或大离群激活下可能使 <code>inp.matmul(inp.t())</code> 中间结果出现 FP32 上溢或精度损失，将 $\sqrt{2/N_1}$ 提前吸收进 <code>inp</code> 即可有效钳制中间值范围。</li>
+</ol>
+</div>
+<h3 id="3-对角阻尼与三步-cholesky-逆矩阵重构">3. 对角阻尼与三步 Cholesky 逆矩阵重构</h3>
+<p>在校准前向全部收集完毕后，在进入分块量化循环之前，先对 <code>H</code> 施加相对均值阻尼并三步构造上三角预计算矩阵 $G$（代码中记为 <code>Hinv</code>）：</p>
+<pre><code class="hljs language-python">damp = percdamp * torch.mean(torch.diag(H))
+diag = torch.arange(<span class="hljs-variable language_">self</span>.columns, device=<span class="hljs-variable language_">self</span>.dev)
+H[diag, diag] += damp
+H = torch.linalg.cholesky(H)              <span class="hljs-comment"># 第 1 步：H + λI = L_H L_H^T（下三角）</span>
+H = torch.cholesky_inverse(H)             <span class="hljs-comment"># 第 2 步：利用 L_H 精确求逆得到 (H + λI)^{-1}</span>
+H = torch.linalg.cholesky(H, upper=<span class="hljs-literal">True</span>)  <span class="hljs-comment"># 第 3 步：分解逆矩阵并直接取上三角 G = Cholesky(H^{-1})^T</span>
+Hinv = H
+</code></pre>
+<ul>
+<li><strong>为何用均值比例阻尼 <code>percdamp * mean(diag(H))</code></strong>（默认 <code>percdamp = 0.01</code>）：不同网络层的激活幅值可能相差几个数量级，采用对角线均值的 $1\%$ 自适应缩放 $\lambda$，既能保证奇异或病态输入通道下矩阵严格正定，又不会过度扭曲真实的二阶曲率方向。</li>
+</ul>
+<h3 id="4-惰性分块量化主循环与分组-激活排序控制">4. 惰性分块量化主循环与分组 / 激活排序控制</h3>
+<p>拿到上三角 <code>Hinv</code> 后，进入外层分块、内层逐列的核心量化循环（整合讲义第 32–33 页代码）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, <span class="hljs-variable language_">self</span>.columns, blocksize):
+    i2 = <span class="hljs-built_in">min</span>(i1 + blocksize, <span class="hljs-variable language_">self</span>.columns)
+    count = i2 - i1
+
+    W1 = W[:, i1:i2].clone()
+    Q1 = torch.zeros_like(W1)
+    Err1 = torch.zeros_like(W1)
+    Losses1 = torch.zeros_like(W1)
+    Hinv1 = Hinv[i1:i2, i1:i2]
+
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(count):
+        w = W1[:, i]
+        d = Hinv1[i, i]
+
+        <span class="hljs-comment"># 条件更新分组量化参数（支持动态分组、静态分组与 actorder 列重排）</span>
+        <span class="hljs-keyword">if</span> groupsize != -<span class="hljs-number">1</span>:
+            <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> static_groups:
+                <span class="hljs-keyword">if</span> (i1 + i) % groupsize == <span class="hljs-number">0</span>:
+                    <span class="hljs-variable language_">self</span>.quantizer.find_params(W[:, (i1 + i):(i1 + i + groupsize)], weight=<span class="hljs-literal">True</span>)
+            <span class="hljs-keyword">else</span>:
+                idx = i1 + i
+                <span class="hljs-keyword">if</span> actorder:
+                    idx = perm[idx]
+                <span class="hljs-variable language_">self</span>.quantizer = groups[idx // groupsize]
+
+        <span class="hljs-comment"># 1. 量化当前列并记录二阶重构损失 (w - q)^2 / G_{jj}^2</span>
+        q = quantize(
+            w.unsqueeze(<span class="hljs-number">1</span>), <span class="hljs-variable language_">self</span>.quantizer.scale, <span class="hljs-variable language_">self</span>.quantizer.zero, <span class="hljs-variable language_">self</span>.quantizer.maxq
+        ).flatten()
+        Q1[:, i] = q
+        Losses1[:, i] = (w - q) ** <span class="hljs-number">2</span> / d ** <span class="hljs-number">2</span>
+
+        <span class="hljs-comment"># 2. 计算归一化误差并立刻补偿当前块内剩余列</span>
+        err1 = (w - q) / d
+        W1[:, i:] -= err1.unsqueeze(<span class="hljs-number">1</span>).matmul(Hinv1[i, i:].unsqueeze(<span class="hljs-number">0</span>))
+        Err1[:, i] = err1
+
+    <span class="hljs-comment"># 3. 写回本块量化结果与完整二阶损失（补上 1/2 系数）</span>
+    Q[:, i1:i2] = Q1
+    Losses[:, i1:i2] = Losses1 / <span class="hljs-number">2</span>
+
+    <span class="hljs-comment"># 4. 惰性批量更新：单次 BLAS-3 GEMM 将误差补偿至所有后续未量化列</span>
+    W[:, i2:] -= Err1.matmul(Hinv[i1:i2, i2:])
+</code></pre>
+<p><strong>两个关键工程开关辨析</strong>：</p>
+<ul>
+<li><strong><code>groupsize</code> 与 <code>static_groups</code></strong>：当 <code>groupsize != -1</code>（如 <code>128</code>）且 <code>static_groups=False</code> 时，每走过一个分组边界就用<strong>经过前面列补偿更新后的最新权重</strong>重新计算该组的 <code>scale</code> / <code>zero</code>；若启用 <code>static_groups=True</code>，则预先按原始列索引算好所有组的量化参数并锁定。</li>
+<li><strong><code>actorder</code>（在 AutoGPTQ 中命名为 <code>desc_act</code>）</strong>：开启后按 <code>torch.diag(H)</code> 降序排列列顺序（<code>perm = torch.argsort(torch.diag(H), descending=True)</code>），优先量化输入激活方差最大的显著通道，让剩余的次要通道去吸收它们的舍入误差。注意：启用 <code>desc_act=True</code> 后，同一物理分组内的权重索引被打散，推理内核需要维护一张列重排索引表 <code>g_idx</code>，会略微降低部分定制内核的反量化吞吐；若结合 <code>static_groups=True</code> 则可在保留重排精度收益的同时避免推理期查找开销与组内参数错配。</li>
+</ul>
+<h3 id="5-autogptq-端到端一键量化脚本">5. <code>AutoGPTQ</code> 端到端一键量化脚本</h3>
+<p>在实际工程落地中，可直接通过 <code>auto_gptq</code> 配合 C4 随机校准集完成模型量化与 <code>safetensors</code> 导出（整理自讲义第 35 页）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> random
+<span class="hljs-keyword">from</span> auto_gptq <span class="hljs-keyword">import</span> AutoGPTQForCausalLM, BaseQuantizeConfig
+<span class="hljs-keyword">from</span> datasets <span class="hljs-keyword">import</span> load_dataset
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> transformers <span class="hljs-keyword">import</span> AutoTokenizer
+
+<span class="hljs-comment"># 1. 定义基座模型与输出目录</span>
+model_id = <span class="hljs-string">&quot;gpt2&quot;</span>  <span class="hljs-comment"># 可替换为任意支持的 CausalLM（如 LLaMA / OPT / Qwen）</span>
+out_dir = model_id + <span class="hljs-string">&quot;-GPTQ&quot;</span>
+
+<span class="hljs-comment"># 2. 配置 GPTQ 超参并加载模型与分词器</span>
+quantize_config = BaseQuantizeConfig(
+    bits=<span class="hljs-number">4</span>,
+    group_size=<span class="hljs-number">128</span>,
+    damp_percent=<span class="hljs-number">0.01</span>,
+    desc_act=<span class="hljs-literal">False</span>,
+)
+model = AutoGPTQForCausalLM.from_pretrained(model_id, quantize_config)
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+
+<span class="hljs-comment"># 3. 加载 C4 校准语料并随机切片构造校准样本</span>
+n_samples = <span class="hljs-number">1024</span>
+data = load_dataset(
+    <span class="hljs-string">&quot;allenai/c4&quot;</span>,
+    data_files=<span class="hljs-string">&quot;en/c4-train.00001-of-01024.json.gz&quot;</span>,
+    split=<span class="hljs-string">f&quot;train[:<span class="hljs-subst">{n_samples * <span class="hljs-number">5</span>}</span>]&quot;</span>,
+)
+tokenized_data = tokenizer(<span class="hljs-string">&quot;\n\n&quot;</span>.join(data[<span class="hljs-string">&quot;text&quot;</span>]), return_tensors=<span class="hljs-string">&quot;pt&quot;</span>)
+
+examples_ids = []
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(n_samples):
+    i = random.randint(<span class="hljs-number">0</span>, tokenized_data.input_ids.shape[<span class="hljs-number">1</span>] - tokenizer.model_max_length - <span class="hljs-number">1</span>)
+    j = i + tokenizer.model_max_length
+    input_ids = tokenized_data.input_ids[:, i:j]
+    attention_mask = torch.ones_like(input_ids)
+    examples_ids.append({<span class="hljs-string">&quot;input_ids&quot;</span>: input_ids, <span class="hljs-string">&quot;attention_mask&quot;</span>: attention_mask})
+
+<span class="hljs-comment"># 4. 执行 GPTQ 量化（开启 Triton 加速核）</span>
+model.quantize(examples_ids, batch_size=<span class="hljs-number">1</span>, use_triton=<span class="hljs-literal">True</span>)
+
+<span class="hljs-comment"># 5. 保存量化权重与分词器</span>
+model.save_quantized(out_dir, use_safetensors=<span class="hljs-literal">True</span>)
+tokenizer.save_pretrained(out_dir)
+</code></pre>
+<hr>
+<h2 id="六gptq-的根本局限方法定位与下讲衔接">六、GPTQ 的根本局限、方法定位与下讲衔接</h2>
+<h3 id="1-两大核心局限">1. 两大核心局限</h3>
+<p>尽管 GPTQ 在低比特权重量化上取得了巨大成功，但系统工程师在生产部署时必须清醒认识其两条硬边界：</p>
+<ol>
+<li><strong>理论计算量（FLOPs）并未减少</strong>：GPTQ 属于 <strong>W4A16 / W3A16</strong>（低比特权重 + FP16 激活）方案，计算时必须先将低比特权重反量化回 FP16 再执行 FP16 矩阵乘。因此：
+<ul>
+<li>在<strong>单批次或小批次 Decode</strong> 阶段（访存受限），压缩权重带宽能带来 $3\times$–$4.5\times$ 实打实的端到端提速；</li>
+<li>一旦进入<strong>大批量 Prefill 或高并发 Batch Decode</strong>（算术强度超过硬件 Roofline 拐点进入计算受限区），反量化指令反而成为额外开销，速度可能<strong>持平甚至略慢于原生 FP16</strong>！</li>
+</ul>
+</li>
+<li><strong>仅聚焦权重量化，未处理激活量化</strong>：输入激活与 KV Cache 依然维持 FP16 精度。若希望真正动用 INT8 / FP8 Tensor Core 将峰值算力翻倍（W8A8），必须解决激活值中动态出现的通道级离群点（详见 <a href="../lec16-quantization1/">Lecture 16</a> 中 <code>LLM.int8()</code> 及后续 SmoothQuant / FP8 路线）。</li>
+</ol>
+<h3 id="2-量化范式系统定位速查">2. 量化范式系统定位速查</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">量化路线</th>
+<th style="text-align:left">典型代表</th>
+<th style="text-align:center">权重 / 激活位宽</th>
+<th style="text-align:left">核心受益工作区</th>
+<th style="text-align:left">主要局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>混合精度离群分解</strong></td>
+<td style="text-align:left"><code>LLM.int8()</code></td>
+<td style="text-align:center">W8A8 + 离群 FP16</td>
+<td style="text-align:left">显存减半（无校准）</td>
+<td style="text-align:left">离群切分同步开销大，延迟往往慢于 FP16</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>二阶误差补偿 PTQ</strong></td>
+<td style="text-align:left"><strong>GPTQ</strong></td>
+<td style="text-align:center">W4A16 / W3A16 / W2gA16</td>
+<td style="text-align:left"><strong>Memory-bound 解码</strong>（显存省 $4\times$，单流提速 $3\times$–$4.5\times$）</td>
+<td style="text-align:left">理论 FLOPs 不减；高批大小下失去提速优势</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>微调期量化底座</strong></td>
+<td style="text-align:left"><strong>QLoRA</strong>（<a href="../lec18-peft/">L18</a>）</td>
+<td style="text-align:center">NF4 冻结底座 + BF16 LoRA</td>
+<td style="text-align:left">极低显存微调 65B+ 模型</td>
+<td style="text-align:left">推理前反量化开销，侧重训练显存而非极致吞吐</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="3-下讲预习文献对应-lecture-18-参数高效微调-peft">3. 下讲预习文献（对应 <a href="../lec18-peft/">Lecture 18 · 参数高效微调 PEFT</a>）</h3>
+<ol>
+<li>Yaoming Zhu, Jiangtao Feng, Chengqi Zhao, Mingxuan Wang, Lei Li. <em>Counter-Interference Adapter for Multilingual Machine Translation</em>. EMNLP 2021.</li>
+<li>Edward J. Hu et al. <em>LoRA: Low-Rank Adaptation of Large Language Models</em>. ICLR 2022.</li>
+<li>Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, Luke Zettlemoyer. <em>QLoRA: Efficient Finetuning of Quantized LLMs</em>. NeurIPS 2023.</li>
+</ol>
+<hr>
+<h2 id="七全讲核心总结与工程自测">七、全讲核心总结与工程自测</h2>
+<div class="takeaway">
+<p><strong>GPTQ 二阶权重量化核心速查卡</strong></p>
+<ol>
+<li><strong>优化目标</strong>：逐层最小化输出二次重建误差 $\arg\min_{\widehat{W}} \|WX - \widehat{W}X\|_2^2$，各行完全解耦，共享精确常系数海森矩阵 $H = 2 X X^\top \in \mathbb{R}^{d_{\text{col}} \times d_{\text{col}}}$。</li>
+<li><strong>三大算法与系统飞跃</strong>：
+<ul>
+<li><strong>任意固定列序</strong>：全行共享同一份 $H_F^{-1}$，逆矩阵更新次数缩减 $d_{\text{row}}\times$，复杂度降至 $O(\max(d_{\text{row}} d_{\text{col}}^2, d_{\text{col}}^3))$；</li>
+<li><strong>惰性批量更新</strong>：块内局部更新 + 块外单次 BLAS-3 GEMM（$W_{:, (i+B):} \leftarrow W_{:, (i+B):} - E \cdot G_{i:(i+B), (i+B):}$），打满 GPU 算力；</li>
+<li><strong>阻尼 Cholesky 预计算</strong>：$G = \operatorname{Cholesky}((2XX^\top + \lambda I)^{-1})^\top$ 一次性给出所有动态行切片，彻底根除迭代求逆导致的数值不定性。</li>
+</ul>
+</li>
+<li><strong>关键实测坐标</strong>：单张 A100 约 <strong>4.2 小时</strong> 即可量化 <strong>OPT-175B</strong>；3-bit 下 OPT-175B 在 A100 上从 5 卡缩至 <strong>1 卡</strong>、单 Token 延迟从 <code>230 ms</code> 降至 <code>71 ms</code>（<strong>$3.24\times$</strong>），A6000 上从 8 卡缩至 <strong>2 卡</strong>、延迟从 <code>589 ms</code> 降至 <code>130 ms</code>（<strong>$4.53\times$</strong>）；配合分组 <code>g32</code> 可将 2-bit 困惑度压低至接近 3-bit 水平。</li>
+<li><strong>核心局限</strong>：属于 <strong>Weight-only（W4A16/W3A16）</strong> 压缩，理论 FLOPs 不变，仅在访存受限的小批次解码阶段加速显著，未对激活与 KV Cache 做低比特量化。</li>
+</ol>
+</div>
+<details class="details-box"><summary>自测题 1：在 <code>gptq.py</code> 源码中，<code>d = Hinv1[i, i]</code>，为何计算误差向量写成 <code>err1 = (w - q) / d</code>（除以 $d$ 的一次方），而计算重构损失却写成 <code>Losses1[:, i] = (w - q) ** 2 / d ** 2</code> 再整体除以 <code>2</code>（除以 $d$ 的平方）？</summary><div class="details-body"><p>因为源码中的 <code>Hinv</code> 并不是原始逆海森 $H^{-1}$，而是经过 <code>torch.linalg.cholesky(H_inv, upper=True)</code> 得到的<strong>上三角 Cholesky 因子 $G$</strong>（满足 $H^{-1} = G^\top G$）。</p>
+<p>由第三节归纳证明，在第 $q$ 步时，动态逆海森 $H_{F_q}^{-1}$ 与上三角矩阵 $G$ 满足：
+\[
+[H_{F_q}^{-1}]_{qq} = G_{q,q}^2 = d^2, \qquad (H_{F_q}^{-1})_{q, q:} = G_{q,q} \cdot G_{q, q:} = d \cdot G_{q, q:}
+\]</p>
+<ol>
+<li><strong>补偿更新项</strong>：
+\[
+   \delta_{:, q:} = -\frac{w - q}{[H_{F_q}^{-1}]_{qq}} (H_{F_q}^{-1})_{q, q:} = -\frac{w - q}{d^2} \cdot (d \cdot G_{q, q:}) = -\left(\frac{w - q}{d}\right) G_{q, q:}
+   \]
+因此外积左因子 <code>err1</code> 只需除以 $d$ 的一次方即可与 <code>Hinv1[i, i:]</code> 相乘得到精确补偿量。</li>
+<li><strong>二阶重构损失项</strong>：
+\[
+   \Delta L_q = \frac{1}{2} \frac{(w - q)^2}{[H_{F_q}^{-1}]_{qq}} = \frac{1}{2} \frac{(w - q)^2}{d^2}
+   \]
+这里分子没有额外乘上 $G_{q,q}$ 来约分，分母必须保留完整的 $[H_{F_q}^{-1}]_{qq} = d^2$，并在块末统一除以 <code>2</code>。</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自测题 2：既然 GPTQ 4-bit（<code>g=128</code>）不减少理论 FLOPs，在 NVIDIA H100 SXM（BF16 峰值 $989\text{ TFLOPS}$，HBM3 带宽 $3.35\text{ TB/s}$）上，对于隐藏维度 $d_{\text{in}} = d_{\text{out}} = 8192$ 的线性层，大约在多大的并发批大小 $B^*$ 以上，W4A16 将从访存受限转入计算受限、失去相对 FP16 的理论加速优势？</summary><div class="details-body"><p>计算线性层 $Y = X W$（$X \in \mathbb{R}^{B \times d_{\text{in}}}$，$W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$）在 W4A16 下的算术强度：</p>
+<ul>
+<li><strong>总浮点计算量</strong>：仍为 FP16/BF16 矩阵乘的 $2 B d_{\text{in}} d_{\text{out}}\text{ FLOPs}$；</li>
+<li><strong>总 HBM 读写字节数</strong>：权重 $W$ 有效位宽为 $b_{\text{eff}} = 4 + \frac{20}{128} = 4.15625\text{ bits} \approx 0.52\text{ bytes/param}$，激活 $X$ 与输出 $Y$ 仍为 2 字节/元素。在中等批大小 $B \ll d_{\text{in}}$ 时，访存量由权重读取主导：
+\[
+  \text{Bytes}_{\text{W4A16}} \approx 0.52\, d_{\text{in}} d_{\text{out}} + 2 B (d_{\text{in}} + d_{\text{out}})
+  \]</li>
+<li><strong>硬件临界算术强度</strong>：$I^*_{\text{H100}} = \dfrac{989\text{ TFLOPS}}{3.35\text{ TB/s}} \approx 295\text{ FLOP/byte}$。</li>
+</ul>
+<p>令 W4A16 的算术强度达到硬件拐点 $I_{\text{W4A16}} = I^*_{\text{H100}}$：
+\[
+\frac{2 B^* d^2}{0.52\, d^2 + 4 B^* d} = 295
+\implies 2 B^* = 295 \times \left(0.52 + \frac{4 B^*}{8192}\right)
+\implies 2 B^* \approx 153.4 + 0.144 B^*
+\implies B^* \approx \mathbf{83}
+\]</p>
+<p>对比之下，原生 FP16 权重的临界拐点约为 $B^*_{\text{FP16}} \approx 320$：</p>
+<ul>
+<li>当 $B < 83$（典型小批次在线解码）：两者均处于访存受限区，W4A16 凭 $\approx 3.85\times$ 更低的权重读取量获得近 $3.8\times$ 理论提速；</li>
+<li>当 $83 \le B < 320$：W4A16 率先触及算力天花板，提速比随 $B$ 增大单调收缩；</li>
+<li>当 $B \ge 320$（高并发解码或 Prefill）：两者同时进入 FP16 计算受限区，由于 W4A16 还需承担寄存器内解包与反量化指令开销，吞吐将持平甚至略低于原生 FP16。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自测题 3：在 OPT-175B 的极低比特部署选型中，如果显存预算极度紧张，如何在「GPTQ 2-bit (<code>g32</code>)」与「GPTQ 3-bit（无分组，逐行量化）」之间权衡？请定量比较二者的有效位宽、权重显存与困惑度表现。</summary><div class="details-body"><p>依据分组有效位宽公式 $b_{\text{eff}} = b + \frac{16 + b}{g}$ 与讲义第 27 页 OPT-175B 实测结果：</p>
+<ol>
+<li><strong>GPTQ 2-bit (<code>g32</code>)</strong>：
+<ul>
+<li>有效位宽：$2 + \frac{16 + 2}{32} = \mathbf{2.5625\text{ bits/param}}$；</li>
+<li>175B 权重显存：$175 \times 2.5625 / 8 \approx \mathbf{56.1\text{ GB}}$；</li>
+<li>WikiText2 困惑度：<strong><code>8.94</code></strong>（较 FP16 基线 <code>8.34</code> 上升 <code>0.60</code>）。</li>
+</ul>
+</li>
+<li><strong>GPTQ 3-bit（逐行量化，$g = d_{\text{col}} \ge 12288$）</strong>：
+<ul>
+<li>有效位宽：$\approx \mathbf{3.00\text{ bits/param}}$（每行仅 1 对 <code>scale</code>/<code>zero</code>，摊销小于 $0.002\text{ bit}$）；</li>
+<li>175B 权重显存：$175 \times 3.00 / 8 \approx \mathbf{65.6\text{ GB}}$；</li>
+<li>WikiText2 困惑度：<strong><code>8.68</code></strong>（较 FP16 基线 <code>8.34</code> 仅上升 <code>0.34</code>）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>工程权衡结论</strong>：</p>
+<ul>
+<li>在单张 80 GB A100/H100 部署 175B 时，<strong>3-bit 无分组</strong>（65.6 GB）虽比 2-bit <code>g32</code> 多占约 <strong>9.5 GB</strong> 权重显存，但困惑度明显更优（<code>8.68</code> vs <code>8.94</code>），且无需在核函数内频繁加载细粒度组参数，计算访存更规整；</li>
+<li>仅当那额外的 9.5 GB 显存必须让渡给长上下文 KV Cache（或需要把模型塞入 64 GB 显存边界）时，2-bit <code>g32</code>（或折中方案 2-bit <code>g64</code>，约 <code>49.9 GB</code>、PPL <code>9.18</code>）才具备优先选用价值。</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自测题 4：为什么开启 <code>desc_act=True</code>（即 <code>actorder</code>）通常能降低 GPTQ 量化困惑度？在工程部署中，<code>static_groups=False</code> 与 <code>desc_act=True</code> 组合会带来什么推理隐患？</summary><div class="details-body"><ol>
+<li><strong>精度提升机理</strong>：在 LLM 的线性层中，输入激活的不同特征通道方差高度不均衡（存在显著通道 / 离群通道，其对应的海森对角元 $H_{jj} = 2 \sum_t x_{j,t}^2$ 极大）。按默认自然列序量化时，若某些高显著通道恰好位于矩阵右侧末尾，轮到它们量化时左侧列已被锁死，剩余可用于误差补偿的未量化列所剩无几。开启 <code>desc_act=True</code> 按 <code>diag(H)</code> 降序重排后，最重要的输入通道被安排在最前面量化，此时身后有几乎全部次要通道充当缓冲池吸收其舍入误差，从而显著压低整层输出重建误差。</li>
+<li><strong>推理期隐患与权衡</strong>：
+<ul>
+<li>若 <code>desc_act=True</code> 且 <code>static_groups=False</code>，量化阶段是在重排后的列序上每 <code>groupsize</code> 列切一个分组；推理还原回原始输入通道顺序后，同一组 <code>scale</code>/<code>zero</code> 对应的权重在内存中变得<strong>不连续</strong>，反量化核函数被迫对每一列查表读取 <code>g_idx</code>（列到分组的映射索引），造成非连续访存与寄存器压力，显著拉低自定义 CUDA/Triton 内核的解码速度；</li>
+<li>若同时开启 <code>static_groups=True</code>（或对权重与前一层输出通道做离线协同重排），即可保持分组在物理内存上的连续性，在多数模型上兼得精度与推理速度。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec16-quantization1/"><span class="pager-dir">← 上一节 (L16)</span><span class="pager-title">L16 · 模型量化基础</span></a>
+        <a class="pager-card next" href="../lec18-peft/"><span class="pager-dir">下一节 (L18) →</span><span class="pager-title">L18 · 参数高效微调 PEFT</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一基础量化回顾与千亿模型的低比特困局">一、基础量化回顾与千亿模型的低比特困局</a></li><li class="toc-h3"><a href="#1-基础量化方法脉络速览">1. 基础量化方法脉络速览</a></li><li class="toc-h3"><a href="#2-对称-absmax-与非对称-zero-point-精确映射">2. 对称 Absmax 与非对称 Zero-point 精确映射</a></li><li class="toc-h3"><a href="#3-直接就近舍入为何在-3-bit-4-bit-崩溃">3. 直接就近舍入为何在 3-bit / 4-bit 崩溃？</a></li><li class="toc-h2"><a href="#二理论基石从-obs-到-obq-的二阶数学推导">二、理论基石：从 OBS 到 OBQ 的二阶数学推导</a></li><li class="toc-h3"><a href="#1-optimal-brain-surgeonobs最优单权移除与补偿">1. Optimal Brain Surgeon（OBS）：最优单权移除与补偿</a></li><li class="toc-h3"><a href="#2-optimal-brain-quantizationobq逐行解耦与秩-1-逆更新">2. Optimal Brain Quantization（OBQ）：逐行解耦与秩-1 逆更新</a></li><li class="toc-h2"><a href="#三gptq-核心算法三大系统级突破与逐拍推演">三、GPTQ 核心算法：三大系统级突破与逐拍推演</a></li><li class="toc-h3"><a href="#1-突破一任意量化顺序与列级共享海森">1. 突破一：任意量化顺序与列级共享海森</a></li><li class="toc-h3"><a href="#2-突破二惰性批量更新lazy-batch-updates">2. 突破二：惰性批量更新（Lazy Batch Updates）</a></li><li class="toc-h3"><a href="#3-突破三cholesky-预计算与数值稳定性">3. 突破三：Cholesky 预计算与数值稳定性</a></li><li class="toc-h3"><a href="#4-算法全流程与分块逐拍图解">4. 算法全流程与分块逐拍图解</a></li><li class="toc-h3"><a href="#5-四代二阶压缩方法复杂度全景对比">5. 四代二阶压缩方法复杂度全景对比</a></li><li class="toc-h2"><a href="#四实验评估带宽收益与交互量化模拟">四、实验评估、带宽收益与交互量化模拟</a></li><li class="toc-h3"><a href="#1-标准实验设定">1. 标准实验设定</a></li><li class="toc-h3"><a href="#2-问题一端到端推理加速与-w4a16-带宽瓶颈">2. 问题一：端到端推理加速与 W4A16 带宽瓶颈</a></li><li class="toc-h3"><a href="#3-问题二至五精度耗时极低比特与小模型全维度验证">3. 问题二至五：精度、耗时、极低比特与小模型全维度验证</a></li><li class="toc-h2"><a href="#五生产级源码逐行拆解gptq-for-llama-与-autogptq">五、生产级源码逐行拆解：GPTQ-for-LLaMa 与 AutoGPTQ</a></li><li class="toc-h3"><a href="#1-初始化与层权重统一重排init">1. 初始化与层权重统一重排（__init__）</a></li><li class="toc-h3"><a href="#2-在线流式海森矩阵累积addbatch">2. 在线流式海森矩阵累积（add_batch）</a></li><li class="toc-h3"><a href="#3-对角阻尼与三步-cholesky-逆矩阵重构">3. 对角阻尼与三步 Cholesky 逆矩阵重构</a></li><li class="toc-h3"><a href="#4-惰性分块量化主循环与分组-激活排序控制">4. 惰性分块量化主循环与分组 / 激活排序控制</a></li><li class="toc-h3"><a href="#5-autogptq-端到端一键量化脚本">5. AutoGPTQ 端到端一键量化脚本</a></li><li class="toc-h2"><a href="#六gptq-的根本局限方法定位与下讲衔接">六、GPTQ 的根本局限、方法定位与下讲衔接</a></li><li class="toc-h3"><a href="#1-两大核心局限">1. 两大核心局限</a></li><li class="toc-h3"><a href="#2-量化范式系统定位速查">2. 量化范式系统定位速查</a></li><li class="toc-h3"><a href="#3-下讲预习文献对应-lecture-18-参数高效微调-peft">3. 下讲预习文献（对应 Lecture 18 · 参数高效微调 PEFT）</a></li><li class="toc-h2"><a href="#七全讲核心总结与工程自测">七、全讲核心总结与工程自测</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

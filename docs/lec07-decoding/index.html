@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 07：自回归生成与投机解码（Decoding &amp; Speculative） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="采样策略、Beam Search、KV Cache 与投机解码无损验证算法" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec07-decoding/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/" class="active"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L07 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 07：自回归生成与投机解码（Decoding &amp; Speculative）</h1>
+        <p class="chapter-subtitle">采样策略、Beam Search、KV Cache 与投机解码无损验证算法</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec07-decoding/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程导览与前置回顾">一、课程导览与前置回顾</h2>
+<h3 id="slide-01-大语言模型解码">Slide 01 · 大语言模型解码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-01.jpg" alt="Slide 01：大语言模型解码" loading="lazy" /><figcaption>Slide 01：大语言模型解码</figcaption></figure>
+<p><strong>大语言模型解码</strong>（LLM Decoding）</p>
+<ul>
+<li>主讲人：Lei Li（李磊）</li>
+<li>所属机构：卡内基梅隆大学计算机科学学院（Carnegie Mellon University, School of Computer Science）语言技术研究所（Language Technologies Institute, LTI）</li>
+<li>课程标识：LLM Systems（大语言模型系统，CMU 11-868）</li>
+</ul>
+<hr>
+<h3 id="slide-02-上节回顾分词系统">Slide 02 · 上节回顾：分词系统</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-02.jpg" alt="Slide 02：上节回顾 分词系统" loading="lazy" /><figcaption>Slide 02：上节回顾 分词系统</figcaption></figure>
+<p>回顾上一讲 <a href="../lec06-tokenization/">Lecture 06（分词与词嵌入）</a> 的五项核心主题（Recap about Tokenization）：</p>
+<ul>
+<li><strong>子词分词：字节对编码（Subword tokenization: Byte-Pair-Encoding, BPE）</strong>
+<ul>
+<li>通过迭代合并出现频次最高的相邻词元对（iteratively merging most frequent pairs of tokens）构建词表。</li>
+</ul>
+</li>
+<li><strong>信息论最优词表（Information-theoretic vocabulary, VOLT）</strong>
+<ul>
+<li>通过求解带熵约束的最优传输问题（solving entropy constrained optimal transport problem）寻找最优词表规模与切分方案。</li>
+</ul>
+</li>
+<li><strong>基于正则表达式的预分词（Pre-tokenization through regex）</strong></li>
+<li><strong>数值与数字处理（Number treatment）</strong></li>
+<li><strong>词表共享对多语言性能的影响（Vocab sharing impact multilingual performance）</strong>
+<ul>
+<li>如何解决处于停滞象限（stagnant quadrant）的语言的性能瓶颈。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-03-本讲议程总览">Slide 03 · 本讲议程总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-03.jpg" alt="Slide 03：本讲议程总览" loading="lazy" /><figcaption>Slide 03：本讲议程总览</figcaption></figure>
+<p>本讲内容按四个核心模块递进展开（Outline）：</p>
+<ul>
+<li><strong>序列解码概览</strong>（Sequence Decoding overview）</li>
+<li><strong>束搜索算法</strong>（Beam search algorithm）</li>
+<li><strong>加速生成：投机解码</strong>（Accelerating Generation: Speculative Decoding）</li>
+<li><strong>进阶优化：EAGLE 投机解码</strong>（Further Improvement: EAGLE speculative decoding）</li>
+</ul>
+<hr>
+<h2 id="二序列解码概览与采样方法">二、序列解码概览与采样方法</h2>
+<h3 id="slide-04-序列解码问题定义">Slide 04 · 序列解码问题定义</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-04.jpg" alt="Slide 04：序列解码问题定义" loading="lazy" /><figcaption>Slide 04：序列解码问题定义</figcaption></figure>
+<p>序列解码（Sequence Decoding）的核心优化目标是在给定输入 $x$ 时，寻找条件概率最大的输出序列 $y$：</p>
+<p>\[\operatorname*{argmax}_{y} P(y \mid x) = f_{\theta}(x, y)\]</p>
+<ul>
+<li><strong>朴素解法</strong>：对所有可能序列执行穷举搜索（exhaustive search over all sequences）
+<ul>
+<li>计算代价极其高昂，时间复杂度为 $O(V^N)$（其中 $V$ 为词表大小，$N$ 为输出序列长度）。</li>
+</ul>
+</li>
+<li><strong>贪心（最大化）解码</strong>（Greedy / max decoding）</li>
+<li><strong>随机采样</strong>（Sampling）</li>
+<li><strong>束搜索</strong>（Beam search）
+<ul>
+<li>本质上是一种<strong>近似动态规划</strong>（approximate dynamic programming）算法。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-05-自回归-transformer-解码器与贪心解码流程">Slide 05 · 自回归 Transformer 解码器与贪心解码流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-05.jpg" alt="Slide 05：自回归 Transformer 解码器与贪心解码流程" loading="lazy" /><figcaption>Slide 05：自回归 Transformer 解码器与贪心解码流程</figcaption></figure>
+<p>本页以完整结构图展示基于 Transformer 解码器的自回归贪心生成闭环：</p>
+<ol>
+<li><strong>输入前缀</strong>：底端输入提示序列 <code>Input: A long time ago in a galaxy</code>。</li>
+<li><strong>解码器主体前向传播（虚线框内自底向上）</strong>：
+<ul>
+<li><code>Token Embedding + Pos Embedding</code>：词元嵌入与位置编码相加。</li>
+<li>多层堆叠的解码器模块（图中示意两层）：每层包含带残差连接的 <code>Multihead Attention (masked)</code>（因果掩码多头注意力）与带残差连接的 <code>Feed Forward Network</code>（前馈网络）。</li>
+<li><code>Linear</code>：线性投影层，将最终隐藏状态映射至词表维度，输出未归一化得分 <code>logits</code>（图中绘出多列彩色特征向量）。</li>
+<li><code>Softmax</code>：将当前最新位置对应的 <code>logits</code> 归一化为词表上的概率分布（<code>Token Probabilities</code> 柱状图）。</li>
+</ul>
+</li>
+<li><strong>贪心解码决策（Greedy Decoding）</strong>：
+<ul>
+<li>从概率分布中直接选取概率最高的下一个词元（choose next token with highest prob.）。</li>
+</ul>
+</li>
+<li><strong>终止条件判断（<code>[EOS]?</code> 菱形框）</strong>：
+<ul>
+<li>若生成词元为结束符 <code>[EOS]</code>（<code>yes</code> 分支）：终止循环并输出完整序列（<code>output</code>）。</li>
+<li>若尚未到达 <code>[EOS]</code>（<code>no</code> 分支）：将新生成的词元拼接到输入序列末尾，反馈回解码器底端继续下一步生成。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-06-最大化解码贪心解码">Slide 06 · 最大化解码（贪心解码）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-06.jpg" alt="Slide 06：最大化解码 贪心解码" loading="lazy" /><figcaption>Slide 06：最大化解码 贪心解码</figcaption></figure>
+<p><strong>最大化解码</strong>（Max Decoding）的逐词决策规则：</p>
+<ul>
+<li>在每一个生成步，直接选取使当前条件概率最大的下一个词元：</li>
+</ul>
+<p>\[\max p(x_t \mid x_{1 \dots t-1})\]</p>
+<ul>
+<li>由于 Softmax 变换严格单调递增，最大化概率<strong>等价于直接最大化 logits</strong>，推理阶段无需执行 Softmax 归一化计算（equivalent to maximizing logits, no need to normalize）。</li>
+</ul>
+<hr>
+<h3 id="slide-07-随机采样与温度缩放">Slide 07 · 随机采样与温度缩放</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-07.jpg" alt="Slide 07：随机采样与温度缩放" loading="lazy" /><figcaption>Slide 07：随机采样与温度缩放</figcaption></figure>
+<p><strong>随机采样</strong>（Sampling）以按分布抽样替代确定性求极值：</p>
+<ul>
+<li>不再求解 $\operatorname*{argmax}_{y} P(y \mid x) = f_{\theta}(x, y)$。</li>
+<li>改为直接从条件分布 $P(Y \mid X)$ 中采样生成译文或续写序列 $Y$：
+<ul>
+<li><strong>基础采样</strong>：每一步直接从当前步概率分布中抽样：</li>
+</ul>
+</li>
+</ul>
+<p>\[P(y_t \mid x, y_{0:t-1}) = \operatorname{Softmax}(h)\]</p>
+<ul>
+<li><strong>温度采样（Temperature sampling）</strong>：引入温度超参数 $T$ 缩放 logits 以调控分布平滑度：</li>
+</ul>
+<p>\[P(y_t \mid x, y_{0:t-1}) = \operatorname{Softmax}(h / T)\]</p>
+<ul>
+<li><strong>核心工程问题（Q）</strong>：如何高效地从离散概率分布中生成随机样本（how to generate samples from a discrete distribution）？</li>
+</ul>
+<hr>
+<h3 id="slide-08-离散概率分布采样算法与复杂度">Slide 08 · 离散概率分布采样算法与复杂度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-08.jpg" alt="Slide 08：离散概率分布采样算法与复杂度" loading="lazy" /><figcaption>Slide 08：离散概率分布采样算法与复杂度</figcaption></figure>
+<p><strong>离散采样</strong>（Discrete Sampling）问题：给定 $k$ 个类别及其概率 $p_1, p_2, \dots, p_k$，从中独立采样 $n$ 个值 $x$。</p>
+<p>三种经典采样算法的时间复杂度对比：</p>
+<ul>
+<li><strong>直接采样</strong>（Direct sampling）：$O(nk)$，每次采样线性扫描累积概率。</li>
+<li><strong>二分查找采样</strong>（Binary Search）：$O(k + n \log k)$，先以 $O(k)$ 构造前缀累积分布函数（CDF），每次采样用 $O(\log k)$ 二分查找定位。</li>
+<li><strong>别名采样</strong>（Alias sampling）：$O(k \log k + n)$，经预处理构建别名表后，单次采样仅需 $O(1)$ 常数时间。</li>
+</ul>
+<p>PyTorch 中的标准调用方式：</p>
+<pre><code class="hljs language-python">probs = torch.softmax(logits, dim=-<span class="hljs-number">1</span>)
+next_token = torch.multinomial(probs, num_samples=<span class="hljs-number">1</span>)
+</code></pre>
+<hr>
+<h3 id="slide-09-基于-gumbel-max-技巧的快速采样">Slide 09 · 基于 Gumbel-Max 技巧的快速采样</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-09.jpg" alt="Slide 09：基于 Gumbel-Max 技巧的快速采样" loading="lazy" /><figcaption>Slide 09：基于 Gumbel-Max 技巧的快速采样</figcaption></figure>
+<p><strong>Gumbel-Max 快速采样技巧</strong>（Fast Sampling with Gumbel Max Trick）：</p>
+<ul>
+<li>从分类分布 $\operatorname{Categorical}(\operatorname{Softmax}(h))$ 中采样，在数学上严格等价于以下三步操作：</li>
+</ul>
+<p>\[z \sim \operatorname{Uniform}(0, 1)\]</p>
+<p>\[x = h - \log(-\log z)\]</p>
+<p>\[\operatorname*{argmax} x\]</p>
+<ul>
+<li><strong>理论依据（Theory）</strong>：加入噪声后的变量 $x$ 服从 Gumbel 分布，且其最大值索引 $\operatorname*{argmax} x$ 精确服从参数为归一化指数概率的分类分布：</li>
+</ul>
+<p>\[\operatorname*{argmax} x \sim \operatorname{Categorical}\!\left(\frac{\exp h_i}{\sum_{j=1}^{k} \exp h_j}\right)\]</p>
+<blockquote>
+<p>注：原页幻灯片底部公式分母排版误漏了指数符号，写作 $\frac{\exp h_i}{\sum_{j=1}^{k} h_j}$；严格数学形式应为 $\frac{\exp h_i}{\sum_{j=1}^{k} \exp h_j}$。</p>
+</blockquote>
+<p><strong>页脚参考文献</strong>：</p>
+<ul>
+<li>Tim Vieira 博客：<a href="https://timvieira.github.io/blog/post/2014/08/01/gumbel-max-trick-and-weighted-reservoir-sampling/">https://timvieira.github.io/blog/post/2014/08/01/gumbel-max-trick-and-weighted-reservoir-sampling/</a></li>
+<li>Kool et al., <em>Stochastic Beams and Where to Find Them: The Gumbel-Top-k Trick for Sampling Sequences Without Replacement</em>, ICML 2019.</li>
+</ul>
+<hr>
+<h3 id="slide-10-gumbelsampler-代码实现">Slide 10 · GumbelSampler 代码实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-10.jpg" alt="Slide 10：GumbelSampler 代码实现" loading="lazy" /><figcaption>Slide 10：GumbelSampler 代码实现</figcaption></figure>
+<p>利用 Gumbel-Max 技巧跳过显式 Softmax 归一化的 PyTorch 采样器示例：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">GumbelSampler</span>:
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, batch_size, vocab_size, device</span>):
+        <span class="hljs-variable language_">self</span>.batch_size = batch_size
+        <span class="hljs-variable language_">self</span>.vocab_size = vocab_size  <span class="hljs-comment"># Pre-compute noise</span>
+        <span class="hljs-variable language_">self</span>.noise = <span class="hljs-variable language_">self</span>._prepare_gumbel_noise(device)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_prepare_gumbel_noise</span>(<span class="hljs-params">self, device</span>):
+        <span class="hljs-comment"># Generate noise tensor once</span>
+        uniform_noise = torch.rand(<span class="hljs-variable language_">self</span>.batch_size, <span class="hljs-variable language_">self</span>.vocab_size, device=device)
+        <span class="hljs-keyword">return</span> -torch.log(-torch.log(uniform_noise))
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">sample</span>(<span class="hljs-params">self, logits</span>):
+        <span class="hljs-comment"># Direct sampling without softmax</span>
+        <span class="hljs-keyword">return</span> torch.argmax(logits + <span class="hljs-variable language_">self</span>.noise, dim=-<span class="hljs-number">1</span>)
+</code></pre>
+<p>代码逻辑要点：</p>
+<ul>
+<li><code>_prepare_gumbel_noise</code> 在目标设备（<code>device</code>）上生成形状为 <code>(batch_size, vocab_size)</code> 的均匀随机张量，并变换为标准 Gumbel 噪声 $-\log(-\log U)$。</li>
+<li><code>sample</code> 直接将 <code>logits</code> 与 Gumbel 噪声相加后在词表维度（<code>dim=-1</code>）取 <code>torch.argmax</code>，无需计算全局 Softmax 归一化常数。</li>
+</ul>
+<hr>
+<h3 id="slide-11-提升采样生成质量的核心策略">Slide 11 · 提升采样生成质量的核心策略</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-11.jpg" alt="Slide 11：提升采样生成质量的核心策略" loading="lazy" /><figcaption>Slide 11：提升采样生成质量的核心策略</figcaption></figure>
+<p>为了抑制长尾低概率词元带来的语义漂移与胡言乱语，工程上常用三种截断与调节手段（Improving Quality in Sampling）：</p>
+<ul>
+<li><strong>Top-k 采样</strong>（Top-k sampling）
+<ul>
+<li>仅保留概率最高的 $k$ 个候选词元并在其中采样，直接丢弃其余长尾词元（discard the remaining）。</li>
+</ul>
+</li>
+<li><strong>Top-p 采样 / 核采样</strong>（Top-p sampling）
+<ul>
+<li>按概率从高到低累计，选取累计概率刚超过超参数阈值 $p$ 的最小词元集合作为采样候选池（selects top tokens whose cumulative probability exceeds a hyperparameter $p$）。</li>
+</ul>
+</li>
+<li><strong>调节温度参数 $T$</strong>（Controlling temperature $T$）
+<ul>
+<li>$T < 1$ 使分布更尖锐、输出更保守确定；$T > 1$ 使分布更平坦、输出更具多样性。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="三束搜索算法beam-search">三、束搜索算法（Beam Search）</h2>
+<h3 id="slide-12-本讲议程二束搜索算法">Slide 12 · 本讲议程（二）：束搜索算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-12.jpg" alt="Slide 12：本讲议程 束搜索算法" loading="lazy" /><figcaption>Slide 12：本讲议程 束搜索算法</figcaption></figure>
+<p>红色箭头指向本讲第二部分：</p>
+<ul>
+<li>序列解码概览（Sequence Decoding overview）</li>
+<li>$\Rightarrow$ <strong>束搜索算法</strong>（Beam search algorithm）</li>
+<li>加速生成：投机解码（Accelerating Generation: Speculative Decoding）</li>
+<li>进阶优化：EAGLE 投机解码（Further Improvement: EAGLE speculative decoding）</li>
+</ul>
+<hr>
+<h3 id="slide-13-束搜索算法核心流程">Slide 13 · 束搜索算法核心流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-13.jpg" alt="Slide 13：束搜索算法核心流程" loading="lazy" /><figcaption>Slide 13：束搜索算法核心流程</figcaption></figure>
+<p><strong>束搜索</strong>（Beam Search）旨在寻找序列最优解码问题 $\operatorname*{argmax}_{y} P(y \mid x) = f_{\theta}(x, y)$ 的高质量近似解，执行步骤如下：</p>
+<ol>
+<li>从空的候选集合 $S$ 开始初始化（start with empty candidate set $S$）。</li>
+<li>在每一步解码中，仅保留得分最高的 $k$ 条部分序列（at each step, keep $k$ best partial sequences）。</li>
+<li>对这 $k$ 条部分序列各执行一次前向生成展开（expand them with one more forward generation）。</li>
+<li>汇总所有新生成的部分序列候选，从中筛选出全局前 $k$ 优（top-$k$）结果更新集合 $S$（collect new partial results and keep top-$k \to S$）。</li>
+</ol>
+<hr>
+<h3 id="slide-14-束搜索逐步展开示例k-2">Slide 14 · 束搜索逐步展开示例（k = 2）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-14.jpg" alt="Slide 14：束搜索逐步展开示例" loading="lazy" /><figcaption>Slide 14：束搜索逐步展开示例</figcaption></figure>
+<p>本页以束宽 $k = 2$ 的完整展开图演示三步解码过程（输入起始符 <code>&lt;BOS&gt;</code>）：</p>
+<ol>
+<li><strong>第 1 步（<code>decoder input: &lt;BOS&gt;</code>）</strong>：
+<ul>
+<li>经网络前向计算（<code>forward by network</code>）得到词表候选概率：<code>I</code>（0.4）、<code>We</code>（0.3）、<code>He</code>（0.1）、<code>She</code>（0.1）、<code>They</code>（0.01）。</li>
+<li>执行 <code>top-k</code> 筛选（$k = 2$），保留两条序列：<code>I</code>（0.4）与 <code>We</code>（0.3）。</li>
+</ul>
+</li>
+<li><strong>第 2 步（分别展开 <code>I</code> 与 <code>We</code>）</strong>：
+<ul>
+<li>分支 <code>I</code>（0.4）经网络前向预测：<code>like</code>（0.4）、<code>love</code>（0.4）、<code>am</code>（0.1）、<code>hate</code>（0.01）、<code>want</code>（0.01）$\to$ 局部前 2 条累积概率为 <code>I like</code>（$0.4 \times 0.4 = 0.16$）、<code>I love</code>（$0.4 \times 0.4 = 0.16$）。</li>
+<li>分支 <code>We</code>（0.3）经网络前向预测：<code>like</code>（0.4）、<code>do</code>（0.3）、<code>are</code>（0.2）、<code>can</code>（0.01）、<code>say</code>（0.01）$\to$ 局部前 2 条累积概率为 <code>We like</code>（$0.3 \times 0.4 = 0.12$）、<code>We do</code>（$0.3 \times 0.3 = 0.09$）。</li>
+<li>汇总入全局 <code>top-k</code> 比较框，淘汰 <code>We like</code> 与 <code>We do</code>，保留 <code>I like</code>（0.16）与 <code>I love</code>（0.16）。</li>
+</ul>
+</li>
+<li><strong>第 3 步（分别展开 <code>I like</code> 与 <code>I love</code>）</strong>：
+<ul>
+<li>分支 <code>I like</code>（0.16）经网络前向预测：<code>singing</code>（0.6）、<code>song</code>（0.2）、<code>shouting</code>（0.01）、<code>going</code>（0.01）、<code>dancing</code>（0.01）$\to$ 局部前 2 条累积概率为 <code>I like singing</code>（$0.16 \times 0.6 = 0.096$）、<code>I like song</code>（$0.16 \times 0.2 = 0.032$）。</li>
+<li>分支 <code>I love</code>（0.16）经网络前向预测：<code>singing</code>（0.5）、<code>dancing</code>（0.3）、<code>you</code>（0.11）、<code>going</code>（0.01）、<code>it</code>（0.01）$\to$ 局部前 2 条累积概率为 <code>I love singing</code>（$0.16 \times 0.5 = 0.08$）、<code>I love dancing</code>（$0.16 \times 0.3 = 0.048$）。</li>
+<li>送入最终 <code>top-k</code> 筛选框，在 4 条候选中得分最高的 2 条序列为 <code>I like singing</code>（0.096）与 <code>I love singing</code>（0.08）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-15-束搜索伪代码实现">Slide 15 · 束搜索伪代码实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-15.jpg" alt="Slide 15：束搜索伪代码实现" loading="lazy" /><figcaption>Slide 15：束搜索伪代码实现</figcaption></figure>
+<p>使用最小堆优先队列（<code>PriorityQueue</code>，固定容量为束宽 $k$）维护对数概率累积得分的束搜索伪代码：</p>
+<pre><code class="hljs language-python">best_scores = []
+add {[<span class="hljs-number">0</span>], <span class="hljs-number">0.0</span>} to best_scores  <span class="hljs-comment"># 0 is for beginning of sentence token</span>
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-number">1</span> to max_length:
+    new_seqs = PriorityQueue()
+    <span class="hljs-keyword">for</span> (candidate, s) <span class="hljs-keyword">in</span> best_scores:
+        <span class="hljs-keyword">if</span> candidate[-<span class="hljs-number">1</span>] <span class="hljs-keyword">is</span> EOS:
+            prob = <span class="hljs-built_in">all</span> -inf
+            prob[EOS] = <span class="hljs-number">0</span>
+        <span class="hljs-keyword">else</span>:
+            prob = using model to take candidate <span class="hljs-keyword">and</span> compute <span class="hljs-built_in">next</span> token probabilities (logp)
+        pick top k scores <span class="hljs-keyword">from</span> prob, <span class="hljs-keyword">and</span> their index
+        <span class="hljs-keyword">for</span> each score, index <span class="hljs-keyword">in</span> the top-k of prob:
+            new_candidate = candidate.append(index)
+            new_score = s + score
+            <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> new_seqs.full():
+                add (new_candidate, new_score) to new_seqs
+            <span class="hljs-keyword">else</span>:
+                <span class="hljs-keyword">if</span> new_seqs.queue[<span class="hljs-number">0</span>][<span class="hljs-number">1</span>] &lt; new_score:
+                    new_seqs.get()  <span class="hljs-comment"># pop the one with lowest score</span>
+                    add (new_candidate, new_score) to new_seqs
+</code></pre>
+<p>实现细节说明：</p>
+<ul>
+<li>采用对数概率（<code>logp</code>）累加（<code>s + score</code>）替代概率连乘，避免长序列下溢问题。</li>
+<li>若候选序列已以 <code>EOS</code> 结尾，则将其余词元对数概率置为 $-\infty$、仅将 <code>prob[EOS]</code> 置为 <code>0</code>，从而在后续步中保持其累积总分不变。</li>
+<li>当优先队列已满且新候选得分高于堆顶最低分 <code>new_seqs.queue[0][1]</code> 时，弹出最低分项并压入新候选；每步结束后用 <code>new_seqs</code> 更新 <code>best_scores</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-16-束搜索剪枝策略">Slide 16 · 束搜索剪枝策略</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-16.jpg" alt="Slide 16：束搜索剪枝策略" loading="lazy" /><figcaption>Slide 16：束搜索剪枝策略</figcaption></figure>
+<p><strong>束搜索剪枝</strong>（Pruning for Beam Search）通过在展开过程中提前丢弃明显劣质的候选分支，进一步降低搜索计算量：</p>
+<ul>
+<li><strong>相对阈值剪枝</strong>（Relative threshold pruning）
+<ul>
+<li>剔除得分远低于当前最优候选的分支（prune candidates with too low score from the top one）。</li>
+<li>给定相对剪枝阈值 $rp$ 与当前活跃候选列表 $C$，若候选 $\text{cand} \in C$ 满足下式则予以丢弃：</li>
+</ul>
+</li>
+</ul>
+<p>\[\operatorname{score}(\text{cand}) \le rp \times \max_{c \in C}\{\operatorname{score}(c)\}\]</p>
+<ul>
+<li><strong>绝对阈值剪枝</strong>（Absolute threshold pruning）
+<ul>
+<li>当候选得分与当前最高分之差达到或超过绝对阈值 $ap$ 时予以丢弃：</li>
+</ul>
+</li>
+</ul>
+<p>\[\operatorname{score}(\text{cand}) \le \max_{c \in C}\{\operatorname{score}(c)\} - ap\]</p>
+<ul>
+<li><strong>局部相对阈值剪枝</strong>（Relative local threshold pruning）</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Freitag &amp; Al-Onaizan, <em>Beam Search Strategies for Neural Machine Translation</em>, 2017.</p>
+<hr>
+<h3 id="slide-17-结合随机采样与束搜索">Slide 17 · 结合随机采样与束搜索</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-17.jpg" alt="Slide 17：结合随机采样与束搜索" loading="lazy" /><figcaption>Slide 17：结合随机采样与束搜索</figcaption></figure>
+<p><strong>采样与束搜索混合策略</strong>（Combine Sample and Beam Search）：</p>
+<ul>
+<li>对序列最开始的若干个词元采用<strong>随机采样</strong>（Sample the first tokens）。</li>
+<li>随后对后续词元切换为<strong>束搜索</strong>继续生成（continue beam search for the later）。</li>
+<li><strong>动机（why?）</strong>：
+<ul>
+<li>显著提升生成序列的<strong>多样性</strong>（to improve sequence diversity），避免纯束搜索陷入千篇一律的高频前缀模板，同时保留后半段生成的全局连贯性与高质量。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-18-束搜索代码示例">Slide 18 · 束搜索代码示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-18.jpg" alt="Slide 18：束搜索代码示例" loading="lazy" /><figcaption>Slide 18：束搜索代码示例</figcaption></figure>
+<p>本节配套的束搜索实战代码 Notebook（Beam Search Code example）：</p>
+<ul>
+<li><a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/decoding/decoding.ipynb">https://github.com/llmsystem/llmsys_code_examples/blob/main/decoding/decoding.ipynb</a></li>
+</ul>
+<hr>
+<h2 id="四加速生成投机解码speculative-decoding">四、加速生成：投机解码（Speculative Decoding）</h2>
+<h3 id="slide-19-本讲议程三投机解码">Slide 19 · 本讲议程（三）：投机解码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-19.jpg" alt="Slide 19：本讲议程 投机解码" loading="lazy" /><figcaption>Slide 19：本讲议程 投机解码</figcaption></figure>
+<p>红色箭头指向本讲第三部分：</p>
+<ul>
+<li>序列解码概览（Sequence Decoding overview）</li>
+<li>束搜索算法（Beam search algorithm）</li>
+<li>$\Rightarrow$ <strong>加速生成：投机解码</strong>（Accelerating Generation: Speculative Decoding）</li>
+<li>进阶优化：EAGLE 投机解码（Further Improvement: EAGLE speculative decoding）</li>
+</ul>
+<hr>
+<h3 id="slide-20-大语言模型自回归解码的性能瓶颈">Slide 20 · 大语言模型自回归解码的性能瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-20.jpg" alt="Slide 20：大语言模型自回归解码的性能瓶颈" loading="lazy" /><figcaption>Slide 20：大语言模型自回归解码的性能瓶颈</figcaption></figure>
+<p><strong>大语言模型自回归解码速度极慢</strong>（LLM Autoregressive Decoding is slow）：</p>
+<ul>
+<li>必须以<strong>严格串行</strong>（sequential）方式一次仅生成一个词元，而单个词元的生成延迟可达数百毫秒（100s of milliseconds）。</li>
+</ul>
+<p>下方流程图展示了标准自回归串行依赖链：</p>
+<ol>
+<li>输入 <code>Once upon</code> 经 LLM 前向传播，生成单个词元 <code>a</code>；</li>
+<li>将 <code>a</code> 拼接至前缀得到 <code>Once upon a</code>，再次完整运行 LLM 前向传播，生成 <code>time</code>；</li>
+<li>将 <code>time</code> 拼接至前缀得到 <code>Once upon a time</code>，第三次运行 LLM，生成 <code>there</code>，并依此逐步串行推进。</li>
+</ol>
+<p><strong>页脚来源</strong>：<a href="https://medium.com/ai-science/speculative-decoding-make-llm-inference-faster-c004501af120">https://medium.com/ai-science/speculative-decoding-make-llm-inference-faster-c004501af120</a></p>
+<hr>
+<h3 id="slide-21-投机解码技术演进全景">Slide 21 · 投机解码技术演进全景</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-21.jpg" alt="Slide 21：投机解码技术演进全景" loading="lazy" /><figcaption>Slide 21：投机解码技术演进全景</figcaption></figure>
+<p><strong>基于投机解码加速生成</strong>（Accelerating with Speculative Decoding）：</p>
+<ul>
+<li>广泛应用于降低大语言模型推理延迟（Commonly used to reduce latency in LLMs inference applications）。</li>
+</ul>
+<p>下方时间轴完整梳理了 2018 至 2023 年投机解码代表性工作的发展脉络：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">时间节点</th>
+<th style="text-align:left">代表方法与研究机构</th>
+<th style="text-align:left">核心贡献</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>2018</strong></td>
+<td style="text-align:left"><strong>Blockwise Decoding</strong>（Google / UC Berkeley）</td>
+<td style="text-align:left">首次提出基于专用草稿头（specialized drafting heads）的「起草-验证（draft-then-verify）」范式</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2021</strong></td>
+<td style="text-align:left"><strong>Aggressive Decoding</strong>（Microsoft / Tsinghua）</td>
+<td style="text-align:left">面向机器翻译的激进并行草稿验证解码</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2022.03</strong></td>
+<td style="text-align:left"><strong>Speculative Decoding</strong>（Microsoft / Tsinghua）</td>
+<td style="text-align:left">提出「Speculative Decoding」概念，采用独立非自回归语言模型（Non-Auto LM）作为起草器</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2022.11</strong></td>
+<td style="text-align:left"><strong>Speculative Decoding</strong>（Google）</td>
+<td style="text-align:left">使用现成小模型（off-the-shelf small LMs）起草，并支持核采样（nucleus sampling）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023.02</strong></td>
+<td style="text-align:left"><strong>Speculative Sampling</strong>（DeepMind）</td>
+<td style="text-align:left">同期工作，将投机范式引入大语言模型推理并支持核采样</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>~2023.04</strong></td>
+<td style="text-align:left"><strong>BiLD</strong>（UC Berkeley）、<strong>LLMA</strong>（Microsoft）</td>
+<td style="text-align:left">大小模型协同回退与基于参考文本检索匹配的投机加速</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023.05</strong></td>
+<td style="text-align:left"><strong>Assistant Generation</strong>（Hugging Face）、<strong>SpecInfer</strong>、<strong>Parallel Decoding</strong></td>
+<td style="text-align:left">开源生态集成、基于树状验证的多草稿并行推理</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023.08</strong></td>
+<td style="text-align:left"><strong>PPD</strong>、<strong>StagedSpec</strong>（Stanford）、<strong>SpecTr</strong>（Google）</td>
+<td style="text-align:left">分阶段多级投机与最优传输多候选验证</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023.09</strong></td>
+<td style="text-align:left"><strong>LLMCad</strong>、<strong>Draft &amp; Verify</strong>、<strong>Medusa</strong>（Princeton / UIUC）</td>
+<td style="text-align:left">端侧协同解码、自投机跳过层验证与多头并行预测</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-22-投机解码动画步骤1初始前缀送入草稿模型">Slide 22 · 投机解码动画步骤（1）：初始前缀送入草稿模型</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-22.jpg" alt="Slide 22：投机解码动画步骤 1 初始前缀送入草稿模型" loading="lazy" /><figcaption>Slide 22：投机解码动画步骤 1 初始前缀送入草稿模型</figcaption></figure>
+<p><strong>投机解码</strong>（Speculative Decoding）核心思想：</p>
+<ul>
+<li>使用一个轻量级小模型（<strong>草稿模型，draft model</strong>）连续生成 $N$ 个「草稿词元（drafty tokens）」，再调用大参数量模型（<strong>目标模型，target model</strong>）对其进行一次性验证。</li>
+<li>数学表示：由草稿模型自回归采样出长度为 $k$ 的草稿序列：</li>
+</ul>
+<p>\[y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)\]</p>
+<p><strong>右侧动画图解（第 1 帧）</strong>：界面上方为大尺寸 <code>Target model (big)</code>，下方为小尺寸 <code>Draft model (small)</code>，右侧标注当前处于 <code>Autoregressive generation</code>（自回归生成）阶段；首个绿色已确认前缀词元（prompt token）通过向上箭头输入草稿模型。</p>
+<p><strong>页脚参考文献</strong>：Leviathan et al., <em>Fast Inference from Transformers via Speculative Decoding</em>, ICML 2023.</p>
+<hr>
+<h3 id="slide-23-投机解码动画步骤2生成第-1-个草稿词元">Slide 23 · 投机解码动画步骤（2）：生成第 1 个草稿词元</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-23.jpg" alt="Slide 23：投机解码动画步骤 2 生成第 1 个草稿词元" loading="lazy" /><figcaption>Slide 23：投机解码动画步骤 2 生成第 1 个草稿词元</figcaption></figure>
+<p>延续上一页核心定义：使用小草稿模型生成 $N$ 个草稿词元，再由大目标模型验证；草稿分布写作 $y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 2 帧）</strong>：绿色初始词元经过小尺寸 <code>Draft model (small)</code> 前向推理后，在其上方输出第 1 个橙色草稿词元 $y_1$。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-24-投机解码动画步骤3第-1-个草稿词元回馈为输入">Slide 24 · 投机解码动画步骤（3）：第 1 个草稿词元回馈为输入</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-24.jpg" alt="Slide 24：投机解码动画步骤 3 第 1 个草稿词元回馈为输入" loading="lazy" /><figcaption>Slide 24：投机解码动画步骤 3 第 1 个草稿词元回馈为输入</figcaption></figure>
+<p>延续核心定义：$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 3 帧）</strong>：草稿模型处于自回归生成循环中——第 1 个橙色草稿词元通过斜向灰色虚线箭头回传至草稿模型输入端，拼接在绿色前缀词元之后，作为下一步的输入。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-25-投机解码动画步骤4生成并回馈第-2-个草稿词元">Slide 25 · 投机解码动画步骤（4）：生成并回馈第 2 个草稿词元</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-25.jpg" alt="Slide 25：投机解码动画步骤 4 生成并回馈第 2 个草稿词元" loading="lazy" /><figcaption>Slide 25：投机解码动画步骤 4 生成并回馈第 2 个草稿词元</figcaption></figure>
+<p>延续核心定义：$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 4 帧）</strong>：<code>Draft model (small)</code> 基于第 1 个草稿词元前向推理出第 2 个橙色草稿词元 $y_2$，并通过虚线箭头将其再次回馈至草稿模型输入端，准备生成第 3 个草稿词元。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-26-投机解码动画步骤5生成并回馈第-3-个草稿词元">Slide 26 · 投机解码动画步骤（5）：生成并回馈第 3 个草稿词元</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-26.jpg" alt="Slide 26：投机解码动画步骤 5 生成并回馈第 3 个草稿词元" loading="lazy" /><figcaption>Slide 26：投机解码动画步骤 5 生成并回馈第 3 个草稿词元</figcaption></figure>
+<p>延续核心定义：$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 5 帧）</strong>：草稿模型继续串行自回归推演，生成第 3 个橙色草稿词元 $y_3$，同样经由虚线箭头回传至底端输入序列作为第 4 个输入槽位。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-27-投机解码动画步骤6生成并回馈第-4-个草稿词元">Slide 27 · 投机解码动画步骤（6）：生成并回馈第 4 个草稿词元</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-27.jpg" alt="Slide 27：投机解码动画步骤 6 生成并回馈第 4 个草稿词元" loading="lazy" /><figcaption>Slide 27：投机解码动画步骤 6 生成并回馈第 4 个草稿词元</figcaption></figure>
+<p>延续核心定义：使用小草稿模型生成 $N$ 个草稿词元，再由大目标模型验证；$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 6 帧）</strong>：草稿模型输出第 4 个橙色草稿词元 $y_4$，并经由虚线箭头反馈到底端输入序列末尾，作为第 5 个输入位置。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-28-投机解码动画步骤7生成第-5-个草稿词元">Slide 28 · 投机解码动画步骤（7）：生成第 5 个草稿词元</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-28.jpg" alt="Slide 28：投机解码动画步骤 7 生成第 5 个草稿词元" loading="lazy" /><figcaption>Slide 28：投机解码动画步骤 7 生成第 5 个草稿词元</figcaption></figure>
+<p>延续核心定义：$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 7 帧）</strong>：草稿模型完成第 5 步自回归推理，输出第 5 个橙色草稿词元 $y_5$。至此，草稿模型已快速生成整段候选草稿序列（图中共 5 个橙色草稿词元）。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-29-投机解码动画步骤8汇总-n-个草稿词元">Slide 29 · 投机解码动画步骤（8）：汇总 N 个草稿词元</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-29.jpg" alt="Slide 29：投机解码动画步骤 8 汇总 N 个草稿词元" loading="lazy" /><figcaption>Slide 29：投机解码动画步骤 8 汇总 N 个草稿词元</figcaption></figure>
+<p>延续核心定义：$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 8 帧）</strong>：草稿阶段结束，图中在 5 个橙色候选词元上方标出 <strong><code>N &quot;drafty&quot; tokens</code></strong>（$N$ 个草稿词元），准备将整批候选词元一次性送入上方的 <code>Target model (big)</code> 进行验证。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-30-投机解码动画步骤9目标模型并行验证">Slide 30 · 投机解码动画步骤（9）：目标模型并行验证</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-30.jpg" alt="Slide 30：投机解码动画步骤 9 目标模型并行验证" loading="lazy" /><figcaption>Slide 30：投机解码动画步骤 9 目标模型并行验证</figcaption></figure>
+<p>延续核心定义：$y_{1:k} = (y_1, y_2, \dots, y_k) \sim f_{\text{draft}}(\cdot \mid x)$。</p>
+<p><strong>右侧动画图解（第 9 帧）</strong>：上方标出 <strong><code>Parallel validation of tokens (fast)</code></strong>（词元的并行验证，速度极快）。图中 5 个橙色草稿词元通过 5 条并行向上的箭头，在<strong>单次前向传播</strong>内同时输入大尺寸 <code>Target model (big)</code> 接受并行打分与校验。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2024.findings-acl.456.pdf">https://aclanthology.org/2024.findings-acl.456.pdf</a></p>
+<hr>
+<h3 id="slide-31-草稿词元的验证与接受准则">Slide 31 · 草稿词元的验证与接受准则</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-31.jpg" alt="Slide 31：草稿词元的验证与接受准则" loading="lazy" /><figcaption>Slide 31：草稿词元的验证与接受准则</figcaption></figure>
+<p>本页给出投机解码中验证草稿词元有效性的判定规则（教学简化版 Top-K 准则）：</p>
+<ul>
+<li>若某个草稿词元落在目标大语言模型（target LLM）的 <strong>top-k</strong> 预测结果之中，则视该词元为有效。</li>
+<li>目标模型在其自身条件概率分布 $f_{\text{target}}(\cdot \mid x, y_{1:i-1})$ 下，计算每一个草稿词元的条件概率。</li>
+<li><strong>接受条件</strong>：当且仅当满足下式时接受该草稿词元 $y_i$：</li>
+</ul>
+<p>\[y_i \in \operatorname{TopK}\!\left(f_{\text{target}}(\cdot \mid x, y_{1:i-1})\right)\]</p>
+<p><strong>页脚参考文献</strong>：Leviathan et al., <em>Fast Inference from Transformers via Speculative Decoding</em>, ICML 2023.</p>
+<hr>
+<h3 id="slide-32-投机解码验证示例全部接受">Slide 32 · 投机解码验证示例：全部接受</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-32.jpg" alt="Slide 32：投机解码验证示例 全部接受" loading="lazy" /><figcaption>Slide 32：投机解码验证示例 全部接受</figcaption></figure>
+<ul>
+<li>目标模型仅在候选词元位于其 top-k 预测集合内时予以接受（Target model accepts each token only if it lies in the top-k predictions）：</li>
+</ul>
+<p>\[\text{Accept if } y_i \in \operatorname{TopK}\!\left(f_{\text{target}}(\cdot \mid x, y_{1:i-1})\right)\]</p>
+<p><strong>右侧动画图解</strong>：5 个橙色草稿词元并行通过 <code>Target model (big)</code> 后，顶部输出的 5 个词元全部显示为<strong>绿色</strong>，表示全部 $N = 5$ 个草稿词元均通过验证并被接受，相当于用大模型的 1 次前向计算获得了 5 个有效词元。</p>
+<p><strong>页脚参考文献</strong>：Leviathan et al., <em>Fast Inference from Transformers via Speculative Decoding</em>, ICML 2023.</p>
+<hr>
+<h3 id="slide-33-投机解码验证示例中途拒绝与后续作废">Slide 33 · 投机解码验证示例：中途拒绝与后续作废</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-33.jpg" alt="Slide 33：投机解码验证示例 中途拒绝与后续作废" loading="lazy" /><figcaption>Slide 33：投机解码验证示例 中途拒绝与后续作废</figcaption></figure>
+<ul>
+<li>若某个草稿词元被拒绝，目标模型将从最后一个被接受的词元处开始，改为自行生成（If a drafty token is rejected, the target model will start generating on its own starting from the last accepted token）。</li>
+</ul>
+<p><strong>右侧动画图解</strong>：并行验证 5 个橙色草稿词元后，目标模型顶部输出显示：</p>
+<ul>
+<li>第 1、2 个词元为<strong>绿色</strong>（验证通过并接受）；</li>
+<li>第 3 个词元为<strong>红色</strong>（验证未通过，被拒绝）；</li>
+<li>由于第 3 个草稿词元出错，基于错误前缀预测出的第 4、5 个草稿词元随之失效，图中以两个红色 <code>×</code> 标记将其作废丢弃。</li>
+</ul>
+<p><strong>页脚参考文献</strong>：Leviathan et al., <em>Fast Inference from Transformers via Speculative Decoding</em>, ICML 2023.</p>
+<hr>
+<h3 id="slide-34-投机解码验证示例拒绝后的目标模型纠正与续写">Slide 34 · 投机解码验证示例：拒绝后的目标模型纠正与续写</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-34.jpg" alt="Slide 34：投机解码验证示例 拒绝后的目标模型纠正与续写" loading="lazy" /><figcaption>Slide 34：投机解码验证示例 拒绝后的目标模型纠正与续写</figcaption></figure>
+<ul>
+<li>若某个草稿词元被拒绝，目标模型将从最后一个有效词元处开始自行生成（If a drafty token is rejected, the target model will start generating on its own starting from the last good token）。</li>
+</ul>
+<p><strong>右侧动画图解</strong>：前 2 个草稿词元被接受后，第 3 个位置由 <code>Target model (big)</code> 自身输出的正确绿色词元替代；随后该正确词元通过斜向虚线箭头回传至目标模型输入端，由目标模型自回归依次续写出第 4、5 个绿色有效词元（或在下一轮重新启动草稿模型起草）。</p>
+<p><strong>页脚参考文献</strong>：Leviathan et al., <em>Fast Inference from Transformers via Speculative Decoding</em>, ICML 2023.</p>
+<hr>
+<h3 id="slide-35-投机解码为何能实现加速">Slide 35 · 投机解码为何能实现加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-35.jpg" alt="Slide 35：投机解码为何能实现加速" loading="lazy" /><figcaption>Slide 35：投机解码为何能实现加速</figcaption></figure>
+<p><strong>投机解码为什么更快？</strong>（Why is Speculative Decoding faster?）</p>
+<ul>
+<li>相较于逐词串行解码，投机解码之所以能够获得显著加速，核心原因在于：<strong>验证一批词元的速度远快于从头逐个生成它们</strong>（it is faster to validate tokens than to generate them from scratch）。</li>
+</ul>
+<hr>
+<h3 id="slide-36-对比基准串行生成-n-个词元需要-n-次前向传播">Slide 36 · 对比基准：串行生成 N 个词元需要 N 次前向传播</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-36.jpg" alt="Slide 36：对比基准 串行生成 N 个词元需要 N 次前向传播" loading="lazy" /><figcaption>Slide 36：对比基准 串行生成 N 个词元需要 N 次前向传播</figcaption></figure>
+<p><strong>为什么更快？（对比常规自回归解码）</strong>：</p>
+<ul>
+<li>在常规自回归模式下，要生成 $N$ 个词元，必须串行执行 <strong>$N$ 次完整的大模型前向传播</strong>（To generate $N$ tokens, you need to run $N$ forward passes in an autoregressive way）。</li>
+<li>下方示意图再次展示 <code>Once upon</code> $\to$ <code>a</code> $\to$ <code>Once upon a</code> $\to$ <code>time</code> $\to$ <code>Once upon a time</code> $\to$ <code>there</code> 的串行依赖链：每步仅处理单个新词元，受限于显存带宽（memory-bandwidth bound），GPU 矩阵计算单元利用率极低。</li>
+</ul>
+<p><strong>页脚来源</strong>：<a href="https://medium.com/ai-science/speculative-decoding-make-llm-inference-faster-c004501af120">https://medium.com/ai-science/speculative-decoding-make-llm-inference-faster-c004501af120</a></p>
+<hr>
+<h3 id="slide-37-因果注意力机制实现单次前向并行验证">Slide 37 · 因果注意力机制实现单次前向并行验证</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-37.jpg" alt="Slide 37：因果注意力机制实现单次前向并行验证" loading="lazy" /><figcaption>Slide 37：因果注意力机制实现单次前向并行验证</figcaption></figure>
+<p><strong>为什么更快？（因果注意力的并行验证优势）</strong>：</p>
+<ul>
+<li>在投机解码的验证阶段，目标模型需要计算的是每个候选词元在给定全部前置词元条件下的似然概率（likelihood of a token given the previous ones）。</li>
+<li>借助 Transformer 解码器内置的<strong>因果掩码多头注意力</strong>（causal attention / <code>Masked Multi-Head Attention</code>），模型在<strong>单次前向传播</strong>（a single forward pass）中即可同时并行算出全部 $N$ 个草稿词元的条件概率分布，充分利用 GPU 并行算力且只需加载一次模型权重。</li>
+</ul>
+<p><strong>右侧结构图</strong>：经典 Transformer 解码器堆栈结构——<code>Outputs (shifted right)</code> $\to$ <code>Output Embedding</code> + <code>Positional Encoding</code> $\to$ $N\times$（<code>Masked Multi-Head Attention</code> + <code>Add &amp; Norm</code> $\to$ <code>Multi-Head Attention</code> + <code>Add &amp; Norm</code> $\to$ <code>Feed Forward</code> + <code>Add &amp; Norm</code>）$\to$ <code>Linear</code> $\to$ <code>Softmax</code> $\to$ <code>Output Probabilities</code>。</p>
+<hr>
+<h3 id="slide-38-投机解码的生成质量与性能保证">Slide 38 · 投机解码的生成质量与性能保证</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-38.jpg" alt="Slide 38：投机解码的生成质量与性能保证" loading="lazy" /><figcaption>Slide 38：投机解码的生成质量与性能保证</figcaption></figure>
+<p><strong>投机解码性能分析</strong>（Speculative Decoding Performance）：</p>
+<ul>
+<li>通过对每个草稿词元执行 TopK 验证，可以确保最终生成的序列不会明显偏离目标模型的原始分布与生成结果（cannot deviate too much from the target model's result）。</li>
+<li>目标模型与草稿模型之间的任何词元分布失配（mismatch in token distribution），都会在验证拒绝时通过<strong>目标模型亲自生成剩余词元</strong>的方式得到及时纠正。</li>
+</ul>
+<hr>
+<h3 id="slide-39-实验评测投机解码保持甚至提升文本生成质量">Slide 39 · 实验评测：投机解码保持甚至提升文本生成质量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-39.jpg" alt="Slide 39：实验评测 投机解码保持甚至提升文本生成质量" loading="lazy" /><figcaption>Slide 39：实验评测 投机解码保持甚至提升文本生成质量</figcaption></figure>
+<p><strong>投机解码生成高质量文本</strong>（Speculative Decoding generates good text）</p>
+<p>本页引用 EMNLP 2023 Findings 论文在四组机器翻译基准（<code>EN→DE</code>、<code>DE→EN</code>、<code>EN→RO</code>、<code>RO→EN</code>）上对比不同解码方法的<strong>加速比</strong>（Speed）与<strong>翻译质量</strong>（BLEU）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与解码配置</th>
+<th style="text-align:center">EN→DE Speed</th>
+<th style="text-align:center">EN→DE BLEU</th>
+<th style="text-align:center">DE→EN Speed</th>
+<th style="text-align:center">DE→EN BLEU</th>
+<th style="text-align:center">EN→RO Speed</th>
+<th style="text-align:center">EN→RO BLEU</th>
+<th style="text-align:center">RO→EN Speed</th>
+<th style="text-align:center">RO→EN BLEU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Transformer-base ($b=5$)</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">28.89</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">32.53</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">34.96</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">34.86</td>
+</tr>
+<tr>
+<td style="text-align:left">Transformer-base ($b=1$)</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">28.73</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">32.18</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">34.83</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">34.65</td>
+</tr>
+<tr>
+<td style="text-align:left">Blockwise Decoding ($k=10$)</td>
+<td style="text-align:center">1.9×</td>
+<td style="text-align:center">28.73</td>
+<td style="text-align:center">2.0×</td>
+<td style="text-align:center">32.18</td>
+<td style="text-align:center">1.4×</td>
+<td style="text-align:center">34.83</td>
+<td style="text-align:center">1.4×</td>
+<td style="text-align:center">34.65</td>
+</tr>
+<tr>
+<td style="text-align:left">Blockwise Decoding ($k=25$)</td>
+<td style="text-align:center">1.6×</td>
+<td style="text-align:center">28.73</td>
+<td style="text-align:center">1.7×</td>
+<td style="text-align:center">32.18</td>
+<td style="text-align:center">1.2×</td>
+<td style="text-align:center">34.83</td>
+<td style="text-align:center">1.2×</td>
+<td style="text-align:center">34.65</td>
+</tr>
+<tr>
+<td style="text-align:left">SpecDec ($k=10$)</td>
+<td style="text-align:center">4.2×</td>
+<td style="text-align:center">28.90</td>
+<td style="text-align:center">4.6×</td>
+<td style="text-align:center"><strong>32.61</strong></td>
+<td style="text-align:center">3.9×</td>
+<td style="text-align:center">35.29</td>
+<td style="text-align:center">4.1×</td>
+<td style="text-align:center">34.88</td>
+</tr>
+<tr>
+<td style="text-align:left">SpecDec ($k=25$)</td>
+<td style="text-align:center"><strong>5.1×</strong></td>
+<td style="text-align:center"><strong>28.93</strong></td>
+<td style="text-align:center"><strong>5.5×</strong></td>
+<td style="text-align:center">32.55</td>
+<td style="text-align:center"><strong>4.6×</strong></td>
+<td style="text-align:center"><strong>35.45</strong></td>
+<td style="text-align:center"><strong>4.8×</strong></td>
+<td style="text-align:center"><strong>35.03</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">12+2 Transformer-base ($b=5$)</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center"><strong>29.13</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">32.45</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">34.93</td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">34.80</td>
+</tr>
+<tr>
+<td style="text-align:left">12+2 Transformer-base ($b=1$)</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">28.99</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">32.08</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">34.79</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">34.55</td>
+</tr>
+<tr>
+<td style="text-align:left">Blockwise Decoding ($k=10$)</td>
+<td style="text-align:center">1.6×</td>
+<td style="text-align:center">28.99</td>
+<td style="text-align:center">1.7×</td>
+<td style="text-align:center">32.08</td>
+<td style="text-align:center">1.2×</td>
+<td style="text-align:center">34.79</td>
+<td style="text-align:center">1.2×</td>
+<td style="text-align:center">34.55</td>
+</tr>
+<tr>
+<td style="text-align:left">Blockwise Decoding ($k=25$)</td>
+<td style="text-align:center">1.4×</td>
+<td style="text-align:center">28.99</td>
+<td style="text-align:center">1.5×</td>
+<td style="text-align:center">32.08</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">34.79</td>
+<td style="text-align:center">1.1×</td>
+<td style="text-align:center">34.55</td>
+</tr>
+<tr>
+<td style="text-align:left">SpecDec ($k=10$)</td>
+<td style="text-align:center">2.7×</td>
+<td style="text-align:center">29.08</td>
+<td style="text-align:center">3.0×</td>
+<td style="text-align:center">32.40</td>
+<td style="text-align:center">2.3×</td>
+<td style="text-align:center"><strong>35.12</strong></td>
+<td style="text-align:center">2.4×</td>
+<td style="text-align:center">34.85</td>
+</tr>
+<tr>
+<td style="text-align:left">SpecDec ($k=25$)</td>
+<td style="text-align:center"><strong>3.0×</strong></td>
+<td style="text-align:center"><strong>29.13</strong></td>
+<td style="text-align:center"><strong>3.3×</strong></td>
+<td style="text-align:center"><strong>32.48</strong></td>
+<td style="text-align:center"><strong>2.5×</strong></td>
+<td style="text-align:center">35.07</td>
+<td style="text-align:center"><strong>2.6×</strong></td>
+<td style="text-align:center"><strong>34.91</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>核心结论：在标准 Transformer-base 上，<code>SpecDec (k=25)</code> 实现 <strong>4.6× 至 5.5×</strong> 推理加速，且 BLEU 得分与甚至优于束宽 $b=5$ 的自回归基线；在深编码器浅解码器（12+2）架构下仍稳定取得 <strong>2.5× 至 3.3×</strong> 加速且 BLEU 几乎无损。</p>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2023.findings-emnlp.257.pdf">https://aclanthology.org/2023.findings-emnlp.257.pdf</a></p>
+<hr>
+<h3 id="slide-40-实验评测延迟-吞吐量帕累托曲线优势">Slide 40 · 实验评测：延迟-吞吐量帕累托曲线优势</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-40.jpg" alt="Slide 40：实验评测 延迟-吞吐量帕累托曲线优势" loading="lazy" /><figcaption>Slide 40：实验评测 延迟-吞吐量帕累托曲线优势</figcaption></figure>
+<p><strong>投机解码显著更快</strong>（Speculative Decoding is faster）</p>
+<p><strong>图 5（Figure 5）</strong>：在 WMT14 EN→DE 数据集上，常规自回归解码（<code>AR</code>，蓝线）与投机解码（<code>SpecDec</code>，橙线）随批大小（batch size）变化的「单批延迟（Latency per batch, ms）— 吞吐量（Throughput, samples/s）」对比曲线：</p>
+<ul>
+<li><strong>常规自回归（AR，蓝线）</strong>：批大小依次取 1、4、8、16、32、64 时，单批延迟从约 220 ms 陡增至约 710 ms，而最大吞吐量在 batch=64 时仅约 90 samples/s。</li>
+<li><strong>投机解码（SpecDec，橙线）</strong>：批大小取 1、4、8、16、32 时，单批延迟始终平缓维持在约 45 ms 至 135 ms 之间，而吞吐量在 batch=32 时飙升至约 <strong>240 samples/s</strong>，在所有批大小下均实现更低延迟与数倍吞吐量提升。</li>
+</ul>
+<p><strong>页脚来源</strong>：<a href="https://aclanthology.org/2023.findings-emnlp.257.pdf">https://aclanthology.org/2023.findings-emnlp.257.pdf</a></p>
+<hr>
+<h3 id="slide-41-如何选择草稿长度-n">Slide 41 · 如何选择草稿长度 N</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-41.jpg" alt="Slide 41：如何选择草稿长度 N" loading="lazy" /><figcaption>Slide 41：如何选择草稿长度 N</figcaption></figure>
+<p><strong>如何选择草稿词元数量 $N$？</strong>（How to choose $N$?）</p>
+<ul>
+<li>$N$ 的选择本质上是一场<strong>系统级权衡</strong>（tradeoff）：</li>
+<li><strong>大 $N$ 的优势（Pros of a big $N$）</strong>：
+<ul>
+<li>理论上每次目标模型验证可一次确认更多词元，从而获得更高的潜在加速比（can theoretically achieve more speed up）。</li>
+</ul>
+</li>
+<li><strong>大 $N$ 的劣势（Cons of a big $N$）</strong>：
+<ul>
+<li>草稿序列越长，中途出现词元被拒绝的概率越高（higher chances of getting a rejected token）；</li>
+<li>一旦发生拒绝，浪费的前期起草计算代价更大（higher cost of a rejection）；</li>
+<li>需要在词表维度上对更多位置同时计算 Softmax，可能引发显存瓶颈（potential memory bottlenecks）；</li>
+<li>对聊天机器人（chat bots）等实时交互应用，单轮起草与验证周期拉长会导致更长的流式输出停顿（longer stall times）。</li>
+</ul>
+</li>
+<li><strong>工程常用经验值</strong>：实践中最流行的选择为 <strong>$N = 4$</strong> 或 <strong>$N = 8$</strong>（Popular choices are $N = 4, 8$）。</li>
+</ul>
+<hr>
+<h3 id="slide-42-草稿模型与目标模型的对齐考量">Slide 42 · 草稿模型与目标模型的对齐考量</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-42.jpg" alt="Slide 42：草稿模型与目标模型的对齐考量" loading="lazy" /><figcaption>Slide 42：草稿模型与目标模型的对齐考量</figcaption></figure>
+<p><strong>模型对齐考量</strong>（Alignment considerations）：</p>
+<ul>
+<li>当草稿模型生成词元的拒绝率（rejection rate）较低时，称该草稿模型与目标模型<strong>良好对齐</strong>（well aligned）。</li>
+<li><strong>良好对齐是性能成败的关键</strong>：因为一旦发生拒绝，原本的投机加速收益就会被回退与重算开销抵消（the speedup is canceled when a rejection happens）。</li>
+<li><strong>工程最佳实践</strong>：通常选取<strong>同一模型家族</strong>（same family）中不同参数量级的模型构成「草稿-目标」配对（例如同系列的 7B 与 70B 模型，共享词表与相似训练分布），往往能取得优异的接受率与加速效果。</li>
+</ul>
+<hr>
+<h2 id="五进阶优化eagle-投机解码">五、进阶优化：EAGLE 投机解码</h2>
+<h3 id="slide-43-本讲议程四eagle-投机解码">Slide 43 · 本讲议程（四）：EAGLE 投机解码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-43.jpg" alt="Slide 43：本讲议程 EAGLE 投机解码" loading="lazy" /><figcaption>Slide 43：本讲议程 EAGLE 投机解码</figcaption></figure>
+<p>红色箭头指向本讲第四部分：</p>
+<ul>
+<li>序列解码概览（Sequence Decoding overview）</li>
+<li>束搜索算法（Beam search algorithm）</li>
+<li>加速生成：投机解码（Accelerating Generation: Speculative Decoding）</li>
+<li>$\Rightarrow$ <strong>进阶优化：EAGLE 投机解码</strong>（Further Improvement: EAGLE speculative decoding）</li>
+</ul>
+<hr>
+<h3 id="slide-44-改进投机解码从词元级预测转向特征级预测">Slide 44 · 改进投机解码：从词元级预测转向特征级预测</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-44.jpg" alt="Slide 44：改进投机解码 从词元级预测转向特征级预测" loading="lazy" /><figcaption>Slide 44：改进投机解码 从词元级预测转向特征级预测</figcaption></figure>
+<p><strong>改进投机解码</strong>（Improving Speculative Decoding）：</p>
+<ul>
+<li><strong>传统投机解码（Vanilla speculative decoding）</strong>：采用一个独立的小语言模型作为草稿模型，直接在离散词表空间预测下一个词元（predicts the next token）。</li>
+<li><strong>核心洞察（Observation）</strong>：相较于直接预测离散的下一个词元，预测大语言模型<strong>最终层的连续特征向量</strong>（final layer feature，即进入 LM Head 之前的隐藏状态）规律性更强、<strong>更容易预测</strong>（simpler to predict than next token）。</li>
+<li><strong>EAGLE 的核心方案</strong>：使用极轻量的预测模型，直接自回归预测目标 LLM 下一步的最终层特征（directly predicts the next LLM final layer feature with a small model）。</li>
+</ul>
+<p><strong>右侧结构图解</strong>：输入序列 <code>How</code>、<code>can</code>、<code>I</code> 经 <code>Embedding</code> 生成词元嵌入 $e_{\text{How}}, e_{\text{can}}, e_{\text{I}}$（下方红框标出），经过 <code>Transformer</code> 主干得到最终层特征 $f_{\text{How}}, f_{\text{can}}, f_{\text{I}}$（上方红框标出），再送入 <code>LM Head</code> 与 <code>Sampling</code> 输出下一词元 <code>can</code>、<code>I</code>、<code>help</code>。EAGLE 正是在两个红框所标识的连续表征层面展开特征外推。</p>
+<hr>
+<h3 id="slide-45-eagle-整体架构与树状草稿生成">Slide 45 · EAGLE 整体架构与树状草稿生成</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-45.jpg" alt="Slide 45：EAGLE 整体架构与树状草稿生成" loading="lazy" /><figcaption>Slide 45：EAGLE 整体架构与树状草稿生成</figcaption></figure>
+<p><strong>EAGLE 整体架构概览</strong>（EAGLE Overview）由左、中、右三部分联动构成：</p>
+<ol>
+<li><strong>左侧（原始目标 LLM 前向计算）</strong>：
+<ul>
+<li>给定前缀 <code>How</code>、<code>can</code>，依次通过 <code>Embedding</code> 得到 $e_{\text{How}}, e_{\text{can}}$，经过完整 <code>Transformer</code> 主干输出最终层特征 $f_{\text{How}}, f_{\text{can}}$，再经 <code>LM Head</code> 与 <code>Sampling</code> 预测出 <code>can</code> 与 <code>I</code>。</li>
+</ul>
+</li>
+<li><strong>中间（EAGLE 轻量级草稿头，单层 Transformer）</strong>：
+<ul>
+<li><strong>完全复用目标 LLM 冻结的 <code>Embedding</code> 层与 <code>LM Head</code> 层</strong>，中间仅部署一个极轻量的 <strong><code>Single Transformer Layer</code></strong>（黄色模块）。</li>
+<li><strong>错位拼接输入（前一步特征 + 当前步词嵌入）</strong>：将目标模型提取的上下文特征与右移一位的词嵌入配对输入单层 Transformer——即 $(f_{\text{How}}, e_{\text{can}})$ 与 $(f_{\text{can}}, e_{\text{I}})$，预测出下一步最终层特征 $f_{\text{I}}$；将其送入复用 <code>LM Head</code> 与 <code>Sampling</code> 得到分支候选词元 <code>make</code> / <code>help</code>。</li>
+<li><strong>树状并行扩展</strong>：将预测特征 $f_{\text{I}}$ 分别与候选词嵌入 $e_{\text{make}}$ 和 $e_{\text{help}}$ 拼接，再次送入单层 Transformer，并行预测出后续特征 $f_{\text{make}}$ 与 $f_{\text{help}}$，经 <code>LM Head</code> 与 <code>Sampling</code> 分别采样出子分支 <code>a</code> / <code>our</code> 与 <code>with</code> / <code>you</code>（图中红框标示草稿头新生成的特征与词元）。</li>
+</ul>
+</li>
+<li><strong>右侧（生成的草稿词元树）</strong>：
+<ul>
+<li>以已确认前缀 <code>How can</code> $\to$ <code>I</code> 为主干，向下分叉出虚线框候选树：<code>make</code> 节点下挂 <code>a</code> 与 <code>our</code>，<code>help</code> 节点下挂 <code>with</code> 与 <code>you</code>，共构成一棵可一次性送入目标模型验证的多分支候选树。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-46-为何需要同时输入词嵌入与最终层特征">Slide 46 · 为何需要同时输入词嵌入与最终层特征</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-46.jpg" alt="Slide 46：为何需要同时输入词嵌入与最终层特征" loading="lazy" /><figcaption>Slide 46：为何需要同时输入词嵌入与最终层特征</figcaption></figure>
+<p><strong>EAGLE 设计关键：词嵌入 + 最终层特征</strong>（EAGLE: Word Embedding + Final Layer Feature）</p>
+<ul>
+<li><strong>随机采样结果会剧烈改变后续的最终层特征</strong>（The sampled token affects the final layer feature a lot）：如果草稿模型仅依赖历史隐藏特征 $f_1, \dots, f_i$ 而不知道上一步实际采样落定了哪个离散词元，特征外推就会面临严重的不确定性与歧义。</li>
+<li><strong>反例示意</strong>：「<code>begin</code>」不可能出现在「<code>I am</code>」之后（<code>&quot;begin&quot; cannot appear after &quot;I am&quot;</code>）。</li>
+</ul>
+<p><strong>下方转移图解</strong>：</p>
+<ul>
+<li>在前缀 <code>I</code> 之后，模型可能采样出 <code>am</code> 或 <code>always</code>；</li>
+<li>若采样出 <code>am</code>，合理后续为 <code>excited</code> 或 <code>ready</code>，指向 <code>begin</code> 的路径被红色虚线与红叉 <code>×</code> 禁止；</li>
+<li>若采样出 <code>always</code>，合理后续则为 <code>begin</code> 或 <code>look</code>。</li>
+<li>因此，EAGLE 必须将<strong>右移一位的词元嵌入</strong>与<strong>最终层特征</strong>拼接输入，以显式消除采样随机性带来的分支歧义。</li>
+</ul>
+<hr>
+<h3 id="slide-47-基于树状注意力的扁平化高效实现">Slide 47 · 基于树状注意力的扁平化高效实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-47.jpg" alt="Slide 47：基于树状注意力的扁平化高效实现" loading="lazy" /><figcaption>Slide 47：基于树状注意力的扁平化高效实现</figcaption></figure>
+<p><strong>基于树状注意力的高效实现</strong>（Efficient Implementation with Tree Attention）：</p>
+<ul>
+<li>将整棵草稿词元树的所有节点<strong>展平为一维输入序列</strong>，并配合构造<strong>树状注意力掩码</strong>（tree shaped attention mask），使目标大语言模型在<strong>单次前向传播</strong>内即可同时并行验证整棵候选树的所有分支路径（Drafted tokens are flattened on input with tree shaped attention mask）。</li>
+</ul>
+<p><strong>左侧草稿树</strong>：<code>How can</code> $\to$ <code>I</code> $\to$ <code>{make -&gt; {a, our}, help -&gt; {with, you}}</code>。</p>
+<p><strong>右侧 9×9 树状注意力掩码矩阵</strong>（展平序列为 <code>[How, can, I, make, help, a, our, with, you]</code>，<code>1</code> 表示允许关注，空白表示屏蔽）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Query \ Key</th>
+<th style="text-align:center">How</th>
+<th style="text-align:center">can</th>
+<th style="text-align:center">I</th>
+<th style="text-align:center">make</th>
+<th style="text-align:center">help</th>
+<th style="text-align:center">a</th>
+<th style="text-align:center">our</th>
+<th style="text-align:center">with</th>
+<th style="text-align:center">you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>How</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>can</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>I</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>make</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>help</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>a</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>our</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>with</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>you</strong></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center"></td>
+<td style="text-align:center">1</td>
+</tr>
+</tbody>
+</table></div>
+<p>矩阵规则清晰体现树祖先可见性：例如 <code>help</code> 仅关注公共祖先 <code>How, can, I</code> 与自身，不关注兄弟节点 <code>make</code>；叶节点 <code>with</code> 与 <code>you</code> 仅关注路径 <code>How, can, I, help</code> 与自身，彻底隔离无关分支干扰。</p>
+<hr>
+<h3 id="slide-48-eagle-训练目标一特征回归损失">Slide 48 · EAGLE 训练目标（一）：特征回归损失</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-48.jpg" alt="Slide 48：EAGLE 训练目标 特征回归损失" loading="lazy" /><figcaption>Slide 48：EAGLE 训练目标 特征回归损失</figcaption></figure>
+<p><strong>EAGLE 训练方法</strong>（EAGLE Training）：</p>
+<ul>
+<li>采用自回归训练范式，同时结合针对最终层特征的<strong>平滑 L1 回归损失</strong>（smooth L1 loss on final layer feature）与针对词元概率分布的<strong>交叉熵分类损失</strong>（cross entropy loss on token distribution）。</li>
+<li>总损失函数定义为两项加权之和：</li>
+</ul>
+<p>\[L = L_{\text{reg}} + w_{\text{cls}} L_{\text{cls}}\]</p>
+<ul>
+<li>其中特征回归损失 $L_{\text{reg}}$ 约束草稿模型预测特征逼近目标 LLM 真实的最终层特征 $f_{i+1}$：</li>
+</ul>
+<p>\[L_{\text{reg}} = \operatorname{Smooth\ L1}\!\left(f_{i+1},\ \operatorname{Draft\_Model}(T_{2:i+1}, F_{1:i})\right)\]</p>
+<ul>
+<li>符号定义：$T_{2:i+1}$ 为右移一位的词元嵌入序列，$F_{1:i} = (f_1, \dots, f_i)$ 为目标 LLM 的历史最终层特征序列。</li>
+</ul>
+<hr>
+<h3 id="slide-49-eagle-训练目标二词元分布交叉熵损失">Slide 49 · EAGLE 训练目标（二）：词元分布交叉熵损失</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-49.jpg" alt="Slide 49：EAGLE 训练目标 词元分布交叉熵损失" loading="lazy" /><figcaption>Slide 49：EAGLE 训练目标 词元分布交叉熵损失</figcaption></figure>
+<p>继续完善 EAGLE 联合训练目标 $L = L_{\text{reg}} + w_{\text{cls}} L_{\text{cls}}$ 中的分类损失项 $L_{\text{cls}}$：</p>
+<ul>
+<li>将目标 LLM 真实最终层特征 $f_{i+1}$ 输入冻结的 <code>LM_head</code> 并经 Softmax 得到真实下一词元分布：</li>
+</ul>
+<p>\[p_{i+2} = \operatorname{Softmax}\!\left(\operatorname{LM\_head}(f_{i+1})\right)\]</p>
+<ul>
+<li>将草稿模型预测出的最终层特征 $\hat{f}_{i+1}$ 输入同一个冻结的 <code>LM_head</code> 并经 Softmax 得到预测词元分布：</li>
+</ul>
+<p>\[\hat{p}_{i+2} = \operatorname{Softmax}\!\left(\operatorname{LM\_head}(\hat{f}_{i+1})\right)\]</p>
+<ul>
+<li>通过两者的交叉熵损失直接对齐输出词元分布（知识蒸馏式分布匹配）：</li>
+</ul>
+<p>\[L_{\text{cls}} = \operatorname{Cross\_Entropy}\!\left(p_{i+2},\ \hat{p}_{i+2}\right)\]</p>
+<hr>
+<h3 id="slide-50-mt-bench-评测eagle-实现近-3-倍无损加速">Slide 50 · MT-Bench 评测：EAGLE 实现近 3 倍无损加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-50.jpg" alt="Slide 50：MT-Bench 评测 EAGLE 实现近 3 倍无损加速" loading="lazy" /><figcaption>Slide 50：MT-Bench 评测 EAGLE 实现近 3 倍无损加速</figcaption></figure>
+<p><strong>在 MT-Bench 上实现大幅提速</strong>（Much Faster Decoding on MT-Bench）</p>
+<p>柱状图对比了六种解码方案（<code>EAGLE</code>、<code>Medusa</code>、<code>Lookahead</code>、<code>Speculative sampling</code>、<code>DistillSpec</code>、<code>Vanilla</code>）在六个主流开源大模型上的相对加速比（Speedup，以标准自回归 <code>Vanilla = 1.00x</code> 为基准）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">目标模型</th>
+<th style="text-align:center">EAGLE</th>
+<th style="text-align:center">Medusa</th>
+<th style="text-align:center">Lookahead</th>
+<th style="text-align:center">Speculative sampling</th>
+<th style="text-align:center">DistillSpec</th>
+<th style="text-align:center">Vanilla</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Vicuna 7B</strong></td>
+<td style="text-align:center"><strong>2.90×</strong></td>
+<td style="text-align:center">1.97×</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">N/A</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Vicuna 13B</strong></td>
+<td style="text-align:center"><strong>3.07×</strong></td>
+<td style="text-align:center">1.92×</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">N/A</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Vicuna 33B</strong></td>
+<td style="text-align:center"><strong>2.95×</strong></td>
+<td style="text-align:center">1.94×</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.12×</td>
+<td style="text-align:center">1.27×</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLaMA2-Chat 7B</strong></td>
+<td style="text-align:center"><strong>2.78×</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.64×</td>
+<td style="text-align:center">N/A</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLaMA2-Chat 13B</strong></td>
+<td style="text-align:center"><strong>3.03×</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.51×</td>
+<td style="text-align:center">N/A</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LLaMA2-Chat 70B</strong></td>
+<td style="text-align:center"><strong>3.01×</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.45×</td>
+<td style="text-align:center">1.88×</td>
+<td style="text-align:center">2.13×</td>
+<td style="text-align:center">1.00×</td>
+</tr>
+</tbody>
+</table></div>
+<p>评测亮点：在全部六个从 7B 到 70B 的模型上，EAGLE 均取得 <strong>2.78× 至 3.07×</strong> 的推理加速，全面大幅领先 Medusa、Lookahead、传统 Speculative sampling 以及 DistillSpec；尤其在 7B/13B 缺乏现成更小同系列草稿模型（传统投机采样标为 <code>N/A</code>）的场景下，EAGLE 依然稳定达到约 <strong>3×</strong> 加速。</p>
+<hr>
+<h3 id="slide-51-eagle-后续演进eagle-2-与-eagle-3">Slide 51 · EAGLE 后续演进：EAGLE-2 与 EAGLE-3</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-51.jpg" alt="Slide 51：EAGLE 后续演进 EAGLE-2 与 EAGLE-3" loading="lazy" /><figcaption>Slide 51：EAGLE 后续演进 EAGLE-2 与 EAGLE-3</figcaption></figure>
+<p><strong>EAGLE 的进一步演进</strong>（Further Improvement on EAGLE）：</p>
+<ul>
+<li><strong>EAGLE-2</strong>：在草稿树构建与验证过程中动态剪枝低置信度的候选词元（prunes the tokens in tree with low confidence），提升草稿树有效命中率。</li>
+<li><strong>EAGLE-3</strong>：将该方法进一步扩展至更大规模的训练数据（scales the method to larger training data），并持续提升长距离草稿预测能力。</li>
+<li>欢迎查阅相关原论文深入学习（Feel free to check the papers!）。</li>
+</ul>
+<hr>
+<h2 id="六课程总结代码演示与课堂测验">六、课程总结、代码演示与课堂测验</h2>
+<h3 id="slide-52-本讲核心要点总结">Slide 52 · 本讲核心要点总结</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-52.jpg" alt="Slide 52：本讲核心要点总结" loading="lazy" /><figcaption>Slide 52：本讲核心要点总结</figcaption></figure>
+<p><strong>总结</strong>（Summary）：</p>
+<ul>
+<li><strong>束搜索解码</strong>（Beam Search decoding）：通过近似动态规划维护由 $k$ 条部分序列组成的搜索束（a beam of partial sequences）。</li>
+<li><strong>投机解码</strong>（Speculative decoding）：显著加快大语言模型的解码生成阶段
+<ul>
+<li>核心思想：使用轻量草稿模型（draft model）快速生成候选词元，再调用目标模型（target model）对其进行验证。</li>
+<li>加速根源：单次前向并行验证一批词元的速度远快于串行逐个生成词元（validating tokens is faster than generating them）。</li>
+</ul>
+</li>
+<li><strong>EAGLE</strong>：复用原始语言模型的词嵌入层（embedding）与输出头（LM head），仅用单个轻量级 Transformer 层预测目标模型最终层特征以完成草稿预测
+<ul>
+<li>工程上借助<strong>树状注意力掩码</strong>（tree attention mask）实现多分支草稿的高效并行验证。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-53-投机解码与-eagle-实战演示代码">Slide 53 · 投机解码与 EAGLE 实战演示代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-53.jpg" alt="Slide 53：投机解码与 EAGLE 实战演示代码" loading="lazy" /><figcaption>Slide 53：投机解码与 EAGLE 实战演示代码</figcaption></figure>
+<p>本讲配套的投机解码与 EAGLE 演示代码链接（Demo）：</p>
+<ul>
+<li>投机解码演示 Notebook：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/speculative_decoding/Speculative_decoding_demo.ipynb">https://github.com/llmsystem/llmsys_code_examples/blob/main/speculative_decoding/Speculative_decoding_demo.ipynb</a></li>
+<li>EAGLE 推理演示脚本：<a href="https://github.com/llmsystem/llmsys_code_examples/blob/main/speculative_decoding/EAGLE/demo.py">https://github.com/llmsystem/llmsys_code_examples/blob/main/speculative_decoding/EAGLE/demo.py</a></li>
+</ul>
+<hr>
+<h3 id="slide-54-课堂测验">Slide 54 · 课堂测验</h3>
+<figure class="book-figure"><img src="../assets/slides/lec07-decoding/slide-54.jpg" alt="Slide 54：课堂测验" loading="lazy" /><figcaption>Slide 54：课堂测验</figcaption></figure>
+<p><strong>Quiz（课堂测验）</strong>：本页为课程结束后的随堂测验提示页，用于巩固本讲关于贪心解码与采样（含 Gumbel-Max 技巧）、束搜索与剪枝策略、投机解码并行验证机制以及 EAGLE 特征级预测与树状注意力掩码的掌握情况。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec06-tokenization/"><span class="pager-dir">← 上一节 (L06)</span><span class="pager-title">L06 · 分词与词嵌入</span></a>
+        <a class="pager-card next" href="../lec08-transformer-acc/"><span class="pager-dir">下一节 (L08) →</span><span class="pager-title">L08 · Transformer GPU 加速</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程导览与前置回顾">一、课程导览与前置回顾</a></li><li class="toc-h3"><a href="#slide-01-大语言模型解码">Slide 01 · 大语言模型解码</a></li><li class="toc-h3"><a href="#slide-02-上节回顾分词系统">Slide 02 · 上节回顾：分词系统</a></li><li class="toc-h3"><a href="#slide-03-本讲议程总览">Slide 03 · 本讲议程总览</a></li><li class="toc-h2"><a href="#二序列解码概览与采样方法">二、序列解码概览与采样方法</a></li><li class="toc-h3"><a href="#slide-04-序列解码问题定义">Slide 04 · 序列解码问题定义</a></li><li class="toc-h3"><a href="#slide-05-自回归-transformer-解码器与贪心解码流程">Slide 05 · 自回归 Transformer 解码器与贪心解码流程</a></li><li class="toc-h3"><a href="#slide-06-最大化解码贪心解码">Slide 06 · 最大化解码（贪心解码）</a></li><li class="toc-h3"><a href="#slide-07-随机采样与温度缩放">Slide 07 · 随机采样与温度缩放</a></li><li class="toc-h3"><a href="#slide-08-离散概率分布采样算法与复杂度">Slide 08 · 离散概率分布采样算法与复杂度</a></li><li class="toc-h3"><a href="#slide-09-基于-gumbel-max-技巧的快速采样">Slide 09 · 基于 Gumbel-Max 技巧的快速采样</a></li><li class="toc-h3"><a href="#slide-10-gumbelsampler-代码实现">Slide 10 · GumbelSampler 代码实现</a></li><li class="toc-h3"><a href="#slide-11-提升采样生成质量的核心策略">Slide 11 · 提升采样生成质量的核心策略</a></li><li class="toc-h2"><a href="#三束搜索算法beam-search">三、束搜索算法（Beam Search）</a></li><li class="toc-h3"><a href="#slide-12-本讲议程二束搜索算法">Slide 12 · 本讲议程（二）：束搜索算法</a></li><li class="toc-h3"><a href="#slide-13-束搜索算法核心流程">Slide 13 · 束搜索算法核心流程</a></li><li class="toc-h3"><a href="#slide-14-束搜索逐步展开示例k-2">Slide 14 · 束搜索逐步展开示例（k = 2）</a></li><li class="toc-h3"><a href="#slide-15-束搜索伪代码实现">Slide 15 · 束搜索伪代码实现</a></li><li class="toc-h3"><a href="#slide-16-束搜索剪枝策略">Slide 16 · 束搜索剪枝策略</a></li><li class="toc-h3"><a href="#slide-17-结合随机采样与束搜索">Slide 17 · 结合随机采样与束搜索</a></li><li class="toc-h3"><a href="#slide-18-束搜索代码示例">Slide 18 · 束搜索代码示例</a></li><li class="toc-h2"><a href="#四加速生成投机解码speculative-decoding">四、加速生成：投机解码（Speculative Decoding）</a></li><li class="toc-h3"><a href="#slide-19-本讲议程三投机解码">Slide 19 · 本讲议程（三）：投机解码</a></li><li class="toc-h3"><a href="#slide-20-大语言模型自回归解码的性能瓶颈">Slide 20 · 大语言模型自回归解码的性能瓶颈</a></li><li class="toc-h3"><a href="#slide-21-投机解码技术演进全景">Slide 21 · 投机解码技术演进全景</a></li><li class="toc-h3"><a href="#slide-22-投机解码动画步骤1初始前缀送入草稿模型">Slide 22 · 投机解码动画步骤（1）：初始前缀送入草稿模型</a></li><li class="toc-h3"><a href="#slide-23-投机解码动画步骤2生成第-1-个草稿词元">Slide 23 · 投机解码动画步骤（2）：生成第 1 个草稿词元</a></li><li class="toc-h3"><a href="#slide-24-投机解码动画步骤3第-1-个草稿词元回馈为输入">Slide 24 · 投机解码动画步骤（3）：第 1 个草稿词元回馈为输入</a></li><li class="toc-h3"><a href="#slide-25-投机解码动画步骤4生成并回馈第-2-个草稿词元">Slide 25 · 投机解码动画步骤（4）：生成并回馈第 2 个草稿词元</a></li><li class="toc-h3"><a href="#slide-26-投机解码动画步骤5生成并回馈第-3-个草稿词元">Slide 26 · 投机解码动画步骤（5）：生成并回馈第 3 个草稿词元</a></li><li class="toc-h3"><a href="#slide-27-投机解码动画步骤6生成并回馈第-4-个草稿词元">Slide 27 · 投机解码动画步骤（6）：生成并回馈第 4 个草稿词元</a></li><li class="toc-h3"><a href="#slide-28-投机解码动画步骤7生成第-5-个草稿词元">Slide 28 · 投机解码动画步骤（7）：生成第 5 个草稿词元</a></li><li class="toc-h3"><a href="#slide-29-投机解码动画步骤8汇总-n-个草稿词元">Slide 29 · 投机解码动画步骤（8）：汇总 N 个草稿词元</a></li><li class="toc-h3"><a href="#slide-30-投机解码动画步骤9目标模型并行验证">Slide 30 · 投机解码动画步骤（9）：目标模型并行验证</a></li><li class="toc-h3"><a href="#slide-31-草稿词元的验证与接受准则">Slide 31 · 草稿词元的验证与接受准则</a></li><li class="toc-h3"><a href="#slide-32-投机解码验证示例全部接受">Slide 32 · 投机解码验证示例：全部接受</a></li><li class="toc-h3"><a href="#slide-33-投机解码验证示例中途拒绝与后续作废">Slide 33 · 投机解码验证示例：中途拒绝与后续作废</a></li><li class="toc-h3"><a href="#slide-34-投机解码验证示例拒绝后的目标模型纠正与续写">Slide 34 · 投机解码验证示例：拒绝后的目标模型纠正与续写</a></li><li class="toc-h3"><a href="#slide-35-投机解码为何能实现加速">Slide 35 · 投机解码为何能实现加速</a></li><li class="toc-h3"><a href="#slide-36-对比基准串行生成-n-个词元需要-n-次前向传播">Slide 36 · 对比基准：串行生成 N 个词元需要 N 次前向传播</a></li><li class="toc-h3"><a href="#slide-37-因果注意力机制实现单次前向并行验证">Slide 37 · 因果注意力机制实现单次前向并行验证</a></li><li class="toc-h3"><a href="#slide-38-投机解码的生成质量与性能保证">Slide 38 · 投机解码的生成质量与性能保证</a></li><li class="toc-h3"><a href="#slide-39-实验评测投机解码保持甚至提升文本生成质量">Slide 39 · 实验评测：投机解码保持甚至提升文本生成质量</a></li><li class="toc-h3"><a href="#slide-40-实验评测延迟-吞吐量帕累托曲线优势">Slide 40 · 实验评测：延迟-吞吐量帕累托曲线优势</a></li><li class="toc-h3"><a href="#slide-41-如何选择草稿长度-n">Slide 41 · 如何选择草稿长度 N</a></li><li class="toc-h3"><a href="#slide-42-草稿模型与目标模型的对齐考量">Slide 42 · 草稿模型与目标模型的对齐考量</a></li><li class="toc-h2"><a href="#五进阶优化eagle-投机解码">五、进阶优化：EAGLE 投机解码</a></li><li class="toc-h3"><a href="#slide-43-本讲议程四eagle-投机解码">Slide 43 · 本讲议程（四）：EAGLE 投机解码</a></li><li class="toc-h3"><a href="#slide-44-改进投机解码从词元级预测转向特征级预测">Slide 44 · 改进投机解码：从词元级预测转向特征级预测</a></li><li class="toc-h3"><a href="#slide-45-eagle-整体架构与树状草稿生成">Slide 45 · EAGLE 整体架构与树状草稿生成</a></li><li class="toc-h3"><a href="#slide-46-为何需要同时输入词嵌入与最终层特征">Slide 46 · 为何需要同时输入词嵌入与最终层特征</a></li><li class="toc-h3"><a href="#slide-47-基于树状注意力的扁平化高效实现">Slide 47 · 基于树状注意力的扁平化高效实现</a></li><li class="toc-h3"><a href="#slide-48-eagle-训练目标一特征回归损失">Slide 48 · EAGLE 训练目标（一）：特征回归损失</a></li><li class="toc-h3"><a href="#slide-49-eagle-训练目标二词元分布交叉熵损失">Slide 49 · EAGLE 训练目标（二）：词元分布交叉熵损失</a></li><li class="toc-h3"><a href="#slide-50-mt-bench-评测eagle-实现近-3-倍无损加速">Slide 50 · MT-Bench 评测：EAGLE 实现近 3 倍无损加速</a></li><li class="toc-h3"><a href="#slide-51-eagle-后续演进eagle-2-与-eagle-3">Slide 51 · EAGLE 后续演进：EAGLE-2 与 EAGLE-3</a></li><li class="toc-h2"><a href="#六课程总结代码演示与课堂测验">六、课程总结、代码演示与课堂测验</a></li><li class="toc-h3"><a href="#slide-52-本讲核心要点总结">Slide 52 · 本讲核心要点总结</a></li><li class="toc-h3"><a href="#slide-53-投机解码与-eagle-实战演示代码">Slide 53 · 投机解码与 EAGLE 实战演示代码</a></li><li class="toc-h3"><a href="#slide-54-课堂测验">Slide 54 · 课堂测验</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Assignment 3：基于 MiniTorch 构建 Transformer 与解码 · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="多头注意力、LayerNorm、前馈网络、GPT 解码器与语言模型训练" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/hw3-transformer/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/" class="active"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">HW3 · 讲义精译版</div>
+        <h1 class="chapter-title">Assignment 3：基于 MiniTorch 构建 Transformer 与解码</h1>
+        <p class="chapter-subtitle">多头注意力、LayerNorm、前馈网络、GPT 解码器与语言模型训练</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/hw3-transformer/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本作业在 MiniTorch 框架中继续扩展核心神经网络模块，目标是从零实现一个仅解码器（Decoder-only）的 Transformer 架构（GPT-2），并在 IWSLT14 德英（German-English）机器翻译任务上完成模型训练与性能评测。</p>
+<blockquote>
+<p><strong>时间预警</strong>：问题 4 的完整训练流程可能需要至少 <strong>10 小时</strong>，请务必提前预留充足的计算与调试时间。</p>
+<p>配套理论基础详见 <a href="../lec05-llm-architecture/">Lecture 05：大语言模型架构与预训练</a>、<a href="../lec06-tokenization/">Lecture 06：分词与嵌入系统</a> 与 <a href="../lec07-decoding/">Lecture 07：自回归生成与投机解码</a>；前置算子与自动微分框架依赖详见 <a href="../hw1-cuda/">Assignment 1：CUDA 编程</a> 与 <a href="../hw2-minitorch/">Assignment 2：MiniTorch 框架</a>。</p>
+</blockquote>
+<h3 id="题目与分值总览">题目与分值总览</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">题目模块</th>
+<th style="text-align:center">分值</th>
+<th style="text-align:left">目标文件</th>
+<th style="text-align:left">代码填充标记</th>
+<th style="text-align:left">核心任务与验证命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">问题 1：张量算子函数</td>
+<td style="text-align:center">20 分</td>
+<td style="text-align:left"><code>minitorch/nn.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_1</code> – <code>END ASSIGN3_1</code></td>
+<td style="text-align:left">实现 <code>logsumexp</code>、<code>softmax_loss</code>；<code>pytest -k &quot;test_logsumexp_student&quot;</code> 等</td>
+</tr>
+<tr>
+<td style="text-align:left">问题 2：基础网络模块</td>
+<td style="text-align:center">20 分</td>
+<td style="text-align:left"><code>minitorch/modules_basic.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_2</code> – <code>END ASSIGN3_2</code></td>
+<td style="text-align:left">实现 <code>Linear</code>、<code>Dropout</code>、<code>LayerNorm1d</code>、<code>Embedding</code></td>
+</tr>
+<tr>
+<td style="text-align:left">问题 3：Decoder-only Transformer 模型</td>
+<td style="text-align:center">40 分</td>
+<td style="text-align:left"><code>minitorch/transformer.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_3</code> – <code>END ASSIGN3_3</code></td>
+<td style="text-align:left">实现 <code>MultiHeadAttention</code>、<code>TransformerLayer</code>、<code>DecoderLM</code></td>
+</tr>
+<tr>
+<td style="text-align:left">问题 4：机器翻译流水线</td>
+<td style="text-align:center">20 分</td>
+<td style="text-align:left"><code>project/run_machine_translation.py</code></td>
+<td style="text-align:left"><code>BEGIN ASSIGN3_4</code> – <code>END ASSIGN3_4</code></td>
+<td style="text-align:left">实现 <code>generate</code> 并在 IWSLT14（De-En）训练至 BLEU 约 $20 \pm 2$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计</strong></td>
+<td style="text-align:center"><strong>100 分</strong></td>
+<td style="text-align:left"></td>
+<td style="text-align:left"></td>
+<td style="text-align:left">私有 MiniTorch 单元测试 + IWSLT 机器翻译评估结果</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="作业环境配置homework-setup">作业环境配置（Homework Setup）</h2>
+<p>本作业的初始代码仓库位于 <a href="https://github.com/llmsystem/llmsys_hw3.git">llmsystem/llmsys_hw3</a>（<code>llmsys_hw3</code>）。</p>
+<h3 id="代码配置步骤setting-up-your-code">代码配置步骤（Setting up Your Code）</h3>
+<h4>步骤 1：安装依赖（Step 1: Install Requirements）</h4>
+<p>请确保本地或计算节点已安装 <strong>Python 3.12+</strong>，并依次运行以下命令克隆仓库、加载 CUDA 模块、配置虚拟环境并安装全部依赖：</p>
+<pre><code class="hljs language-bash">git <span class="hljs-built_in">clone</span> https://github.com/llmsystem/llmsys_hw3.git
+<span class="hljs-built_in">cd</span> llmsys_hw3
+
+<span class="hljs-comment"># load the CUDA module</span>
+module load cuda/12.4.0
+
+<span class="hljs-comment"># create a virtual environment and activate it</span>
+uv venv --python=3.12
+<span class="hljs-built_in">source</span> .venv/bin/activate
+
+<span class="hljs-comment"># install the requirements</span>
+uv pip install -r requirements.extra.txt
+uv pip install -r requirements.txt
+
+<span class="hljs-comment"># install miniTorch in editable mode</span>
+uv pip install -e .
+</code></pre>
+<h4>步骤 2：从 Assignment 1 与 Assignment 2 复制文件（Step 2: Copy Files from Assignment 1 &amp; 2）</h4>
+<p>将此前作业中已完成的文件复制到本仓库的指定路径：</p>
+<ul>
+<li><code>llmsys_hw2/minitorch/autodiff.py</code> → <code>minitorch/autodiff.py</code></li>
+<li><code>llmsys_hw2/project/run_sentiment.py</code> → <code>project/run_sentiment_linear.py</code></li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：情感分类脚本在目标路径中的文件名后缀略有不同，增加了 <code>&quot;_linear&quot;</code> 后缀。</p>
+</blockquote>
+<h4>步骤 3：从 Assignment 1 复制核函数实现（Step 3: Copy Functions from Assignment 1）</h4>
+<p>从 <code>llmsys_hw1/src/combine.cu</code> 中<strong>仅提取并迁移</strong>以下四个核函数的实现到本仓库的 <code>src/combine.cu</code> 中，切勿直接覆盖整个文件：</p>
+<ul>
+<li><code>MatrixMultiplyKernel</code></li>
+<li><code>mapKernel</code></li>
+<li><code>zipKernel</code></li>
+<li><code>reduceKernel</code></li>
+</ul>
+<p><strong>为何仅复制函数体而非整文件覆盖</strong>：相较于 Assignment 2，本作业对 <code>combine.cu</code> 与 <code>cuda_kernel_ops.py</code> 进行了以下底层改动：</p>
+<ol>
+<li>GPU 显存的分配、释放以及内存拷贝操作（包括主机到设备 Host-to-Device 与设备到主机 Device-to-Host 传输）已从 <code>cuda_kernel_ops.py</code> 迁移至 <code>combine.cu</code>。</li>
+<li><code>Tensor._tensor._storage</code> 的底层数据类型已从 <code>numpy.float64</code> 更改为 <code>numpy.float32</code>。</li>
+</ol>
+<h4>步骤 5：编译 CUDA 核函数（Step 5: Compile CUDA Kernels）</h4>
+<blockquote>
+<p><strong>编号说明</strong>：官方作业文档此处章节编号由 Step 3 直接跳至 Step 5，以下沿用原文档编号。</p>
+</blockquote>
+<p>运行编译脚本以构建 CUDA 核函数共享库：</p>
+<pre><code class="hljs language-bash">bash compile_cuda.sh
+</code></pre>
+<h2 id="实现-decoder-only-transformer-模型implementing-a-decoder-only-transf">实现 Decoder-only Transformer 模型（Implementing a Decoder-only Transformer Model）</h2>
+<p>你将在 <code>minitorch/transformer.py</code>（原文档此处偶见笔误 <code>minitorch/transformer.py.py</code>）中实现一个 Decoder-only Transformer 模型。在此之前，你需要先在 <code>minitorch/modules_basic.py</code> 中实现一系列基础神经网络模块，实现方式与 Assignment 2 中的 <code>Linear</code> 模块类似。</p>
+<p>本作业复现论文 <em>Language Models are Unsupervised Multitask Learners</em> 中所描述的 <strong>GPT-2</strong> 架构。动手编码前，请仔细阅读下述各题的实现细节要求。</p>
+<h2 id="问题-1实现张量算子函数20-分">问题 1：实现张量算子函数（20 分）</h2>
+<p>你需要在 <code>minitorch/nn.py</code> 中实现以下两个函数（代码区域以 <code>BEGIN ASSIGN3_1</code> 与 <code>END ASSIGN3_1</code> 标注）：</p>
+<ul>
+<li><code>logsumexp</code></li>
+<li><code>softmax_loss</code></li>
+</ul>
+<p>Softmax 损失（Softmax + Cross-Entropy，交叉熵损失）的数学公式如下：</p>
+<p>\[\ell(z, y) = \log\left(\sum_{i=1}^k \exp(z_i)\right) - z_y\]</p>
+<p>更多推导与数值稳定性细节请参阅课程讲义幻灯片。</p>
+<h3 id="softmax-损失函数softmax-loss-function">Softmax 损失函数（Softmax Loss Function）</h3>
+<p><code>softmax_loss</code> 函数的输入参数包括：</p>
+<ul>
+<li><code>logits</code>：形状为 <code>(minibatch, C)</code> 的张量，其中每一行代表一个样本在经过 Softmax 之前的原始对数几率（Raw Logits）。</li>
+<li><code>target</code>：形状为 <code>(minibatch,)</code> 的张量，其中每个元素对应一个样本的真实类别索引。</li>
+</ul>
+<p>你应当组合使用 <code>logsumexp</code>、<code>one_hot</code> 以及其他张量算子来高效计算该损失（官方参考实现仅需 3 行代码）。</p>
+<blockquote>
+<p><strong>注意</strong>：该函数无需额外设置 <code>reduction=None</code>，应直接返回未做批次归约的逐样本损失，最终输出张量的形状必须为 <code>(minibatch,)</code>。</p>
+</blockquote>
+<h3 id="验证实现check-implementation">验证实现（Check implementation）</h3>
+<p>正确实现上述函数后，你应当能够通过标记为 <code>logsumexp</code> 与 <code>softmax_loss</code> 的单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;test_logsumexp_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_softmax_loss_student&quot;</span>
+</code></pre>
+<h2 id="问题-2实现基础模块20-分">问题 2：实现基础模块（20 分）</h2>
+<p>你需要在 <code>minitorch/modules_basic.py</code> 中实现以下四个模块（代码区域以 <code>BEGIN ASSIGN3_2</code> 与 <code>END ASSIGN3_2</code> 标注）：</p>
+<ul>
+<li><code>Linear</code>：可复用你在 Assignment 2 中的实现，但需要稍作适配以支持新增的 <code>backend</code> 参数。</li>
+<li><code>Dropout</code>：对输入张量施加 Dropout 正则化。
+<ul>
+<li><strong>注意</strong>：当 <code>self.training</code> 标志为 <code>False</code> 时，不得将输入张量中的任何元素置零。为了与自动评测系统（Autograder）的随机数种子保持一致，请务必使用 <code>np.random.binomial</code> 生成掩码（Mask）。</li>
+</ul>
+</li>
+<li><code>LayerNorm1d</code>：对二维张量执行层归一化（Layer Normalization）。</li>
+<li><code>Embedding</code>：将固定词表大小的独热（One-hot）词向量索引映射为稠密词嵌入向量（Embeddings）。</li>
+</ul>
+<h3 id="验证实现check-implementation-2">验证实现（Check implementation）</h3>
+<p>正确实现上述模块后，你应当能够通过标记为 <code>linear</code>、<code>dropout</code>、<code>layernorm</code> 与 <code>embedding</code> 的单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;test_linear_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_dropout_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_layernorm_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_embedding_student&quot;</span>
+</code></pre>
+<h2 id="问题-3实现-decoder-only-transformer-语言模型40-分">问题 3：实现 Decoder-only Transformer 语言模型（40 分）</h2>
+<p>最后，你将在 <code>minitorch/transformer.py</code> 中结合前述算子与模块，利用以下四个组件完成 GPT-2 架构的实现（代码区域以 <code>BEGIN ASSIGN3_3</code> 与 <code>END ASSIGN3_3</code> 标注）：</p>
+<ul>
+<li><code>MultiHeadAttention</code>：实现带因果掩码的多头自注意力（Masked Multi-Head Attention）。</li>
+<li><code>FeedForward</code>：实现前馈神经网络（Feed-Forward Network）运算。<strong>【框架已为你预先实现】</strong></li>
+<li><code>TransformerLayer</code>：实现采用 Pre-LN 架构的单层 Transformer。</li>
+<li><code>DecoderLM</code>：整合词嵌入、位置编码与多层 Transformer，构成完整的解码器语言模型。</li>
+</ul>
+<h3 id="multiheadattention">MultiHeadAttention</h3>
+<p>GPT-2 采用多头注意力机制（Multi-Head Attention），即从输入 $X$ 线性投影得到的每个 $K, Q, V$ 张量都会被拆分为 $h$ 个注意力头（Heads）。自注意力运算在每个批次（Batch）和每个注意力头上并行执行，随后将输出结果重塑（Reshape）回目标维度，并最终通过输出投影层（Output Projection Layer）。</p>
+<h4>在 <code>project_to_query_key_value</code> 中将 $X$ 投影为 $Q, K^T, V$</h4>
+<p>在 <code>project_to_query_key_value</code> 函数中，通过将输入张量 $X \in \mathbb{R}^{B \times S \times D}$ 进行线性投影生成 $K, Q, V$ 矩阵，其中 $B$ 表示批大小（Batch Size），$S$ 表示序列长度（Sequence Length），$D$ 表示隐藏层维度（Hidden Dimension）。形式化地，设 $h$ 为注意力头数，$D$ 为输入维度，$D_h$ 为每个注意力头的维度，满足 $D = h \times D_h$：</p>
+<ol>
+<li>将 $X \in \mathbb{R}^{B \times S \times D}$ 投影得到 $Q, K, V \in \mathbb{R}^{B \times S \times D}$（提示：实际上也可以通过单个线性层完成投影，再将输出切分为三份）。</li>
+<li>将 $Q \in \mathbb{R}^{B \times S \times (h \times D_h)}$ 展开（Unravel / Reshape）为 $Q \in \mathbb{R}^{B \times S \times h \times D_h}$。</li>
+<li>将 $Q \in \mathbb{R}^{B \times S \times h \times D_h}$ 维度重排（Permute）为 $Q \in \mathbb{R}^{B \times h \times S \times D_h}$。</li>
+</ol>
+<blockquote>
+<p><strong>注意</strong>：对矩阵 $V$ 执行相同的展开与维度重排操作；对于矩阵 $K$，请特别注意额外对其最后两个维度进行转置，以得到 $K^T \in \mathbb{R}^{B \times h \times D_h \times S}$。</p>
+</blockquote>
+<h4>计算自注意力（Computing Self-Attention）</h4>
+<p>设 $Q_i, K_i, V_i$ 分别表示第 $i$ 个注意力头的查询（Queries）、键（Keys）和值（Values）。你需要使用框架已为你实现的批量矩阵乘法（Batched Matrix Multiplication），跨每个批次和每个注意力头计算：</p>
+<p>\[\text{softmax}\left(\dfrac{Q_i K_i^T}{\sqrt{D_h}} + M\right) V_i\]</p>
+<p>其中 $M$ 为因果掩码（Causal Mask），用于阻止 Transformer 关注序列中未来位置的 Token——这对自回归语言模型（Auto-regressive Language Model）至关重要。</p>
+<p>在返回最终结果之前，设 $A \in \mathbb{R}^{B \times h \times S \times D_h}$ 表示自注意力计算的输出张量，你需要依次执行以下变换：</p>
+<ol>
+<li>将 $A$ 维度重排（Permute）为 $A \in \mathbb{R}^{B \times S \times h \times D_h}$。</li>
+<li>将 $A$ 重塑（Reshape）为 $A \in \mathbb{R}^{B \times S \times D}$。</li>
+<li>最后，将自注意力输出送入输出投影层（Out Projection Layer）。</li>
+</ol>
+<h3 id="feedforward">FeedForward</h3>
+<p>课程框架已为你实现 <code>FeedForward</code> 模块。该模块由两个线性层以及夹在中间的激活函数构成，你可以直接阅读源码实现作为参考。</p>
+<h3 id="transformerlayer">TransformerLayer</h3>
+<p>将 <code>MultiHeadAttention</code> 与 <code>FeedForward</code> 模块组合为单个 Transformer 层。GPT-2 采用的是 <strong>Pre-LN 架构</strong>（Pre-Layer Normalization，前置层归一化）。请严格遵循如下 Pre-LN 变体结构实现（对应论文 <em>On Layer Normalization in the Transformer Architecture</em> 中的架构对比图）：</p>
+<ul>
+<li><strong>(a) Post-LN Transformer 层</strong>（传统原始 Transformer，本作业不采用）：
+\[x' = \text{LayerNorm}\big(x + \text{MultiHeadAttention}(x)\big), \qquad y = \text{LayerNorm}\big(x' + \text{FeedForward}(x')\big)\]</li>
+<li><strong>(b) Pre-LN Transformer 层</strong>（GPT-2 采用，本作业须实现此变体）：
+\[x' = x + \text{MultiHeadAttention}\big(\text{LayerNorm}(x)\big), \qquad y = x' + \text{FeedForward}\big(\text{LayerNorm}(x')\big)\]</li>
+</ul>
+<p>关于 Post-LN 与 Pre-LN 的梯度动力学差异与更多细节，请参阅论文 <em>On Layer Normalization in the Transformer Architecture</em>。</p>
+<h3 id="decoderlm">DecoderLM</h3>
+<p>整合上述所有组件，构建完整的解码器语言模型（原作业网页附有 Transformer Decoder 架构示意图）。给定形状为 $(\text{batch size}, \text{sequence length})$ 的输入张量 $X$，前向传播依次执行以下五个步骤：</p>
+<ol>
+<li>获取输入 $X$ 对应的词嵌入（Token Embeddings）与位置嵌入（Positional Embeddings）。</li>
+<li>将两种嵌入逐元素相加（参见 <em>Jurafsky and Martin, Chapter 10.1.3</em>），并送入一个 Dropout 层。</li>
+<li>将得到的形状为 $(\text{batch size}, \text{sequence length}, \text{embedding dimension})$ 的张量依次送入所有 Transformer 层（<code>TransformerLayer</code>）。</li>
+<li>对最后一层 Transformer 的输出应用一个最终的 <code>LayerNorm</code>。</li>
+<li>使用最终的线性层（Linear Layer）将隐藏层维度映射至词表大小（Vocabulary Size），以便后续执行推理生成或损失计算。</li>
+</ol>
+<h3 id="验证实现check-implementation-3">验证实现（Check implementation）</h3>
+<p>正确实现上述组件后，你应当能够通过标记为 <code>multihead</code>、<code>transformerlayer</code> 与 <code>decoderlm</code> 的单元测试：</p>
+<pre><code class="hljs language-bash">python -m pytest -l -v -k <span class="hljs-string">&quot;test_multihead_attention_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_transformer_layer_1_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_transformer_layer_2_student&quot;</span>
+python -m pytest -l -v -k <span class="hljs-string">&quot;test_decoder_lm_student&quot;</span>
+</code></pre>
+<h2 id="问题-4机器翻译流水线20-分">问题 4：机器翻译流水线（20 分）</h2>
+<p>在 IWSLT（德语到英语，De-En）数据集上实现机器翻译的训练与推理流水线。你需要在 <code>project/run_machine_translation.py</code> 中实现以下函数（代码区域以 <code>BEGIN ASSIGN3_4</code> 与 <code>END ASSIGN3_4</code> 标注）：</p>
+<h3 id="1-generate">1. <code>generate</code></h3>
+<p>基于贪心解码（Argmax Decoding），使用模型为给定的源语言序列生成对应的目标语言序列。注意：该函数逐条（one-by-one）处理样本，而非以批量（Batched）方式执行生成。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">generate</span>(<span class="hljs-params">model, examples, src_key, tgt_key, tokenizer, model_max_length, backend, desc</span>):
+    ...
+</code></pre>
+<h4>参数（Parameters）</h4>
+<ul>
+<li><code>model</code>：用于序列生成的语言模型。</li>
+<li><code>examples</code>：包含源语言序列的数据集样本集合。</li>
+<li><code>src_key</code>：用于在样本字典中读取源语言文本的键名。</li>
+<li><code>tgt_key</code>：用于在样本字典中读取目标语言文本的键名。</li>
+<li><code>tokenizer</code>：用于对文本进行编码与解码的分词器。</li>
+<li><code>model_max_length</code>：模型所支持的最大序列长度。</li>
+<li><code>backend</code>：MiniTorch 张量所使用的计算后端。</li>
+<li><code>desc</code>：生成过程的描述文本（用于进度条显示）。</li>
+</ul>
+<h4>返回值（Returns）</h4>
+<ul>
+<li>一个文本字符串列表，每一项对应生成出的目标语言序列。</li>
+</ul>
+<h4>说明（Note）</h4>
+<p>建议仔细阅读同一文件中的 <code>collate_batch</code> 与 <code>loss_fn</code> 函数，以完整理解该训练流水线中的数据预处理、批次整理与损失计算步骤。</p>
+<h3 id="性能测试test-performance">性能测试（Test Performance）</h3>
+<p>补全所有待实现代码块后，运行以下命令启动训练与评估：</p>
+<pre><code class="hljs language-bash">python project/run_machine_translation.py
+</code></pre>
+<p>模型翻译输出与 BLEU 分数将自动保存在 <code>./workdir_vocab10000_lr0.02_embd256</code> 目录中。正常情况下，第 1 个 Epoch 的 BLEU 分数应在 <strong>7</strong> 左右，训练 10 个 Epoch 后应达到 <strong>20</strong> 左右。在 PSC 集群的 V100 GPU 上，每个 Epoch 约耗时 <strong>1 小时</strong>。</p>
+<p>你可以自由调整以下超参数以获得更优性能：</p>
+<ul>
+<li>学习率（Learning rate）</li>
+<li>词表大小（Vocabulary size）</li>
+<li>词嵌入维度（Embedding dimension）</li>
+<li>Transformer 层数（Number of transformer layers）</li>
+<li>注意力头数（Number of heads）</li>
+<li>Dropout 比率（Dropout rate）</li>
+</ul>
+<blockquote>
+<p><strong>注意</strong>：默认超参数配置<strong>并不保证</strong>一定能获得良好效果（例如可能出现 <code>nan</code> 梯度爆炸/数值溢出），你可能需要根据实际训练表现自行调优超参数。</p>
+</blockquote>
+<h3 id="参考性能reference-performance">参考性能（Reference Performance）</h3>
+<p>官方参考运行结果（原作业页面附有训练日志与指标截图）：使用合理配置在 IWSLT14（De-En）上训练 10 个 Epoch 后，验证/评估 BLEU 分数可稳定收敛至 <strong>20 左右</strong>（首轮 Epoch 约 7，PSC V100 单卡每 Epoch 耗时约 1 小时）。</p>
+<h2 id="提交要求与评分标准submission">提交要求与评分标准（Submission）</h2>
+<p>请将整个 <code>llmsys_hw3</code> 目录打包为 <code>.zip</code> 压缩文件并提交至 Canvas。压缩包内须包含以下全部内容：</p>
+<ol>
+<li><strong>完整代码库</strong>（The full codebase）。</li>
+<li><strong>训练结果目录</strong>，格式类似 <code>workdir_vocab10000_lr0.02_embd256</code>（若你调整过超参数，目录名称可能会略有不同）。只需提交<strong>表现最优的那一个</strong>结果目录即可。</li>
+<li><strong>训练进度截图</strong>：无需截取完整训练日志，只需包含最后几行训练输出以及你的 Shell 提示符（例如 <code>[&lt;access-id&gt;@&lt;hostname&gt; llmsys_hw3] $</code>）。如果你使用 <code>sbatch</code> 提交后台训练任务，则可直接提交 Slurm 输出日志文件（例如 <code>slurm-*.out</code>）作为替代。</li>
+</ol>
+<p><strong>评分标准</strong>：提交的代码将被自动编译，并依据以下两部分进行评分：</p>
+<ol>
+<li>针对 MiniTorch 框架实现的私有测试用例（Private Test Cases）；</li>
+<li>在 IWSLT 数据集上的机器翻译评估结果（Eval Results）。</li>
+</ol>
+<p>通过全部测试用例且 BLEU 分数达到 $20 \pm 2$ 即可获得满分。</p>
+<blockquote>
+<p><strong>节省提交空间提示</strong>：打包提交前，你可以删除 <code>tests/data/</code> 目录下的文件以减小压缩包体积。</p>
+</blockquote>
+<h2 id="常见问题faq">常见问题（FAQ）</h2>
+<h3 id="q1运行-pytorch-时出现-aborted-core-dumpednvcc-与-nvidia-驱动不兼容">Q1：运行 PyTorch 时出现 <code>Aborted (core dumped)</code>（<code>nvcc</code> 与 NVIDIA 驱动不兼容）</h3>
+<p>如果在运行 PyTorch 时遇到 <code>&quot;Aborted (core dumped)&quot;</code> 错误，通常是因为 <code>nvcc</code> 版本与 PyTorch 所使用的 NVIDIA 驱动版本不兼容。该问题常见于以下两种情况：</p>
+<ul>
+<li><code>nvcc</code>（CUDA 编译器）版本高于当前 NVIDIA 驱动所支持的最高 CUDA 版本；</li>
+<li>当前安装的 PyTorch 预编译版本所针对的 CUDA 版本与系统已安装的 CUDA 版本不匹配。</li>
+</ul>
+<p>要解决该问题，需将 CUDA 降级至当前 NVIDIA 驱动支持的最高版本，并安装与之匹配的 PyTorch 版本。</p>
+<h4>解决方案：降级 CUDA 以避免 Core Dump 错误</h4>
+<p>可行方案之一是切换至 <strong>CUDA 12.1</strong>（具备完善的 PyTorch 兼容构建包）：</p>
+<ol>
+<li><strong>卸载所有现有 PyTorch 版本</strong></li>
+</ol>
+<pre><code class="hljs language-bash">pip uninstall torch torchvision torchaudio -y
+</code></pre>
+<ol start="2">
+<li><strong>加载 CUDA 12.1 模块</strong></li>
+</ol>
+<p>由于系统中已预装 CUDA 12.1，运行以下命令切换环境模块：</p>
+<pre><code class="hljs language-bash">module purge
+module load cuda-12.1
+</code></pre>
+<p>验证当前 CUDA 编译器与驱动版本：</p>
+<pre><code class="hljs language-bash">nvcc --version
+nvidia-smi
+</code></pre>
+<ol start="3">
+<li><strong>安装对应 CUDA 12.1 的 PyTorch</strong></li>
+</ol>
+<pre><code class="hljs language-bash">pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+</code></pre>
+<ol start="4">
+<li><strong>验证安装结果</strong></li>
+</ol>
+<p>运行以下 Python 脚本检查 CUDA 是否正常可用：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PyTorch Version:&quot;</span>, torch.__version__)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;CUDA Available:&quot;</span>, torch.cuda.is_available())
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;CUDA Version:&quot;</span>, torch.version.cuda)
+</code></pre>
+<p>如果 <code>torch.cuda.is_available()</code> 返回 <code>False</code>，请重新检查 CUDA 模块加载与安装配置。</p>
+<h3 id="q2oserror-errno-122-disk-quota-exceeded">Q2：<code>OSError: [Errno 122] Disk quota exceeded</code></h3>
+<p>登录 PSC 集群后，终端显示的资源面板（Resource Panel）会列出集群为你分配的计算与磁盘配额（由全体选课学生共享存储池）。</p>
+<p>例如，你的 Ocean 存储默认目录路径为 <code>/ocean/projects/cis260009p/&lt;access-id&gt;/</code>。你可以通过以下命令将 Ocean 存储目录软链接到自己的主目录下：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">ln</span> -s /ocean/projects/cis260009p/&lt;access-id&gt;/ ~/workspace
+</code></pre>
+<p>该命令会创建一个名为 <code>workspace</code> 的符号链接（Symbolic Link）指向你的 Ocean 存储目录。此后存放在 <code>~/workspace</code> 中的所有文件都将实际写入 Ocean 存储空间，避免触发主目录磁盘配额上限。</p>
+<h3 id="q3问题-3-中前向传播测试通过但梯度断言失败">Q3：问题 3 中前向传播测试通过，但梯度断言失败</h3>
+<p>如果你顺利通过了 <code>test_decoder_lm_student</code> 测试，但在 <code>test_multihead_attention_student</code>、<code>test_transformer_layer_1_student</code> 与 <code>test_transformer_layer_2_student</code> 中未能通过梯度断言（Gradient Assertions），很可能是 <code>autodiff.py</code> 中的梯度累加计算方法存在问题。</p>
+<p>请仔细检查 <code>autodiff.py</code> 中的 <code>backpropagate</code> 函数：在用 <code>p_deriv</code> 更新 <code>deriv_dict</code> 时，可能需要显式地向 <code>deriv_dict</code> 中累加 <code>0.0</code>（以正确处理初始化或张量原地/拷贝语义问题）。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../hw2-minitorch/"><span class="pager-dir">← 上一节 (HW2)</span><span class="pager-title">HW2 · MiniTorch 框架</span></a>
+        <a class="pager-card next" href="../hw4-transformer-cuda/"><span class="pager-dir">下一节 (HW4) →</span><span class="pager-title">HW4 · Transformer 融合核</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#题目与分值总览">题目与分值总览</a></li><li class="toc-h2"><a href="#作业环境配置homework-setup">作业环境配置（Homework Setup）</a></li><li class="toc-h3"><a href="#代码配置步骤setting-up-your-code">代码配置步骤（Setting up Your Code）</a></li><li class="toc-h2"><a href="#实现-decoder-only-transformer-模型implementing-a-decoder-only-transf">实现 Decoder-only Transformer 模型（Implementing a Decoder-only Transformer Model）</a></li><li class="toc-h2"><a href="#问题-1实现张量算子函数20-分">问题 1：实现张量算子函数（20 分）</a></li><li class="toc-h3"><a href="#softmax-损失函数softmax-loss-function">Softmax 损失函数（Softmax Loss Function）</a></li><li class="toc-h3"><a href="#验证实现check-implementation">验证实现（Check implementation）</a></li><li class="toc-h2"><a href="#问题-2实现基础模块20-分">问题 2：实现基础模块（20 分）</a></li><li class="toc-h3"><a href="#验证实现check-implementation-2">验证实现（Check implementation）</a></li><li class="toc-h2"><a href="#问题-3实现-decoder-only-transformer-语言模型40-分">问题 3：实现 Decoder-only Transformer 语言模型（40 分）</a></li><li class="toc-h3"><a href="#multiheadattention">MultiHeadAttention</a></li><li class="toc-h3"><a href="#feedforward">FeedForward</a></li><li class="toc-h3"><a href="#transformerlayer">TransformerLayer</a></li><li class="toc-h3"><a href="#decoderlm">DecoderLM</a></li><li class="toc-h3"><a href="#验证实现check-implementation-3">验证实现（Check implementation）</a></li><li class="toc-h2"><a href="#问题-4机器翻译流水线20-分">问题 4：机器翻译流水线（20 分）</a></li><li class="toc-h3"><a href="#1-generate">1. generate</a></li><li class="toc-h3"><a href="#性能测试test-performance">性能测试（Test Performance）</a></li><li class="toc-h3"><a href="#参考性能reference-performance">参考性能（Reference Performance）</a></li><li class="toc-h2"><a href="#提交要求与评分标准submission">提交要求与评分标准（Submission）</a></li><li class="toc-h2"><a href="#常见问题faq">常见问题（FAQ）</a></li><li class="toc-h3"><a href="#q1运行-pytorch-时出现-aborted-core-dumpednvcc-与-nvidia-驱动不兼容">Q1：运行 PyTorch 时出现 Aborted (core dumped)（nvcc 与 NVIDIA 驱动不兼容）</a></li><li class="toc-h3"><a href="#q2oserror-errno-122-disk-quota-exceeded">Q2：OSError: [Errno 122] Disk quota exceeded</a></li><li class="toc-h3"><a href="#q3问题-3-中前向传播测试通过但梯度断言失败">Q3：问题 3 中前向传播测试通过，但梯度断言失败</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 17：模型量化进阶（Model Quantization II · GPTQ） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="二阶海森矩阵误差补偿、OBQ/GPTQ 逐块量化与权重量化推理加速" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec17-quantization2/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/" class="active"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L17 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 17：模型量化进阶（Model Quantization II · GPTQ）</h1>
+        <p class="chapter-subtitle">二阶海森矩阵误差补偿、OBQ/GPTQ 逐块量化与权重量化推理加速</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec17-quantization2/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="一课程封面与基础量化方法回顾">一、课程封面与基础量化方法回顾</h2>
+<h3 id="slide-01-大语言模型量化gptq课程封面">Slide 01 · 大语言模型量化——GPTQ（课程封面）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-01.jpg" alt="Slide 01：LLM Quantization - GPTQ 课程封面" loading="lazy" /><figcaption>Slide 01：LLM Quantization - GPTQ 课程封面</figcaption></figure>
+<ul>
+<li><strong>课程主题</strong>：LLM Quantization - GPTQ（大语言模型量化：GPTQ）</li>
+<li><strong>主讲人</strong>：Lei Li（李磊）</li>
+<li><strong>开课院系</strong>：卡内基梅隆大学计算机科学学院语言技术研究所（Language Technologies Institute, School of Computer Science, Carnegie Mellon University）</li>
+<li><strong>课程系列</strong>：LLM Systems（大语言模型系统）</li>
+<li><strong>致谢</strong>（Ack）：Kath Choi、Aashiq Muhamed、Zhen Wu、Hongyi Jin、Wayne Wang</li>
+</ul>
+<hr>
+<h3 id="slide-02-基础量化方法回顾">Slide 02 · 基础量化方法回顾</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-02.jpg" alt="Slide 02：基础量化方法回顾" loading="lazy" /><figcaption>Slide 02：基础量化方法回顾</figcaption></figure>
+<p><strong>基础量化方法回顾</strong>（Recap of Basic Quantization Methods）：</p>
+<ul>
+<li><strong>计算机中的低比特数值表示</strong>（low-bit number representation in computer）
+<ul>
+<li><strong>BF16</strong>：16 位半精度浮点数（16-bit half precision floating point numbers），动态范围与 FP32 一致，更适合机器学习任务（better for ML tasks）。</li>
+<li><strong>INT8</strong>：8 位定点数 / 整数表示（<code>int8</code>）。</li>
+</ul>
+</li>
+<li><strong>数值的直接量化</strong>（Direct quantization of numbers）
+<ul>
+<li><strong>Absmax 量化</strong>（absmax）：依据张量元素绝对值的最大值进行线性缩放（linearly scale according to max abs value）。</li>
+<li><strong>Zero-point 量化</strong>（zero-point）：确定零点偏移量（zero-point）与缩放因子（scale）进行仿射映射（finding zero-point and scale）。</li>
+</ul>
+</li>
+<li><strong>面向神经网络权重的逐层量化方法</strong>（Layer-wise quantization approaches for NN weights）
+<ul>
+<li><strong>AdaQuant</strong></li>
+<li><strong>知识蒸馏量化</strong>（KD）：<strong>ZeroQuant</strong></li>
+<li><strong>LLM.int8()</strong>：针对常规通道采用 8-bit 量化、针对离群特征（outliers）保留 16-bit 精度的混合量化策略（mixed strategy for 8-bit quantization and 16-bit for outliers）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-03-将数值量化为-int8">Slide 03 · 将数值量化为 Int8</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-03.jpg" alt="Slide 03：Absmax 与 Zero-point 两种 Int8 量化公式及数值映射示意图" loading="lazy" /><figcaption>Slide 03：Absmax 与 Zero-point 两种 Int8 量化公式及数值映射示意图</figcaption></figure>
+<p><strong>将数值量化为 Int8</strong>（Quantize a Number to Int8），本页并列对比两种基础线性量化方法的公式与映射示意图：</p>
+<ul>
+<li><strong>Absmax 量化</strong>（对称量化，左列）：</li>
+</ul>
+<p>\[
+\mathbf{X}_{\text{quant}} = \operatorname{round}\!\left(\frac{127}{\max |\mathbf{X}|} \cdot \mathbf{X}\right)
+\]</p>
+<p>\[
+\mathbf{X}_{\text{dequant}} = \frac{\max |\mathbf{X}|}{127} \cdot \mathbf{X}_{\text{quant}}
+\]</p>
+<ul>
+<li><strong>Zero-point 量化</strong>（非对称仿射量化，右列）：</li>
+</ul>
+<p>\[
+\text{scale} = \frac{255}{\max(\mathbf{X}) - \min(\mathbf{X})}
+\]</p>
+<p>\[
+\text{zeropoint} = -\operatorname{round}\!\big(\text{scale} \cdot \min(\mathbf{X})\big) - 128
+\]</p>
+<p>\[
+\mathbf{X}_{\text{quant}} = \operatorname{round}\!\big(\text{scale} \cdot \mathbf{X} + \text{zeropoint}\big)
+\]</p>
+<p>\[
+\mathbf{X}_{\text{dequant}} = \frac{\mathbf{X}_{\text{quant}} - \text{zeropoint}}{\text{scale}}
+\]</p>
+<ul>
+<li><strong>下方数值映射示意图解析</strong>（以输入区间 <code>[-3.0, 3.2]</code> 中的三个代表值 <code>-3.0</code>、<code>0.1</code>、<code>3.2</code> 为例）：
+<ul>
+<li><strong>左图（Absmax 量化）</strong>：以最大绝对值 $\max |\mathbf{X}| = 3.2$ 为基准，将 <code>[-3.2, 3.2]</code> 对称映射到 <code>[-127, 127]</code>。输入值 <code>0.1</code> 经缩放 $\frac{127}{3.2} \times 0.1 \approx 3.97$ 后四舍五入映射为 <code>4</code>；端点 <code>-3.0</code> 与 <code>3.2</code> 位于映射后的对称区间内（原图蓝色边界箭头示意将输入分布范围线性拉伸至 <code>[-127, 127]</code>）。</li>
+<li><strong>右图（Zero-point 量化）</strong>：先按完整动态范围 $\text{scale} = \frac{255}{3.2 - (-3.0)} \approx 41.13$ 进行第一步缩放，输入 <code>-3.0</code>、<code>0.1</code>、<code>3.2</code> 分别映射到中间值 <code>-123</code>、<code>4</code>、<code>132</code>（原图右端中间值误标为 <code>-132</code>）；再通过第二步加上零点偏移 $\text{zeropoint} = -(-123) - 128 = -5$，将整个区间精确对齐到有符号 8 位整数完整范围 <code>[-128, 127]</code>，最终输出为 <code>-128</code>、<code>-1</code>、<code>127</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="二gptq-核心思想与算法流程">二、GPTQ 核心思想与算法流程</h2>
+<h3 id="slide-04-gptq-目标定位">Slide 04 · GPTQ 目标定位</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-04.jpg" alt="Slide 04：GPTQ 目标页" loading="lazy" /><figcaption>Slide 04：GPTQ 目标页</figcaption></figure>
+<p><strong>GPTQ</strong>：</p>
+<ul>
+<li><strong>核心目标</strong>（Goal）：面向超大规模语言模型（very large models）实现低比特量化，同时尽可能保持模型精度（while maintain accuracy）。</li>
+</ul>
+<hr>
+<h3 id="slide-05-gptq-的核心思想">Slide 05 · GPTQ 的核心思想</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-05.jpg" alt="Slide 05：GPTQ 核心思想与逐层重构目标公式" loading="lazy" /><figcaption>Slide 05：GPTQ 核心思想与逐层重构目标公式</figcaption></figure>
+<p><strong>GPTQ 的总体思路</strong>（Overall idea of GPTQ）：</p>
+<ul>
+<li><strong>重新审视权重矩阵的逐层量化问题</strong>（Revisit layer-wise quantization of weight matrices）：</li>
+</ul>
+<p>\[
+\arg\min_{\widehat{W}} \left\| W X - \widehat{W} X \right\|_2^2
+\]</p>
+<p>其中：</p>
+<ul>
+<li>
+<p>$X$：当前层的输入校准数据矩阵，形状为 $d \times \text{Len}$（input data to current layer）；</p>
+</li>
+<li>
+<p>$W$：当前层的投影权重矩阵（projection matrix）；</p>
+</li>
+<li>
+<p>$\widehat{W}$：量化后的权重矩阵。</p>
+</li>
+<li>
+<p><strong>两大核心思想</strong>（Key ideas）：</p>
+<ol>
+<li><strong>按列分块逐块量化</strong>（Quantizes one column-block of weights at a time）：每次处理权重矩阵中的一组列（一个列块）。</li>
+<li><strong>动态更新未量化权重以补偿误差</strong>（Updates all the not-yet-quantized weights, to <strong>compensate for the error</strong> incurred by quantizing a single weight）：每当对单个权重（或一列权重）执行量化后，立即按二阶误差公式调整其余尚未量化的权重，以抵消该量化步骤引入的输出重构误差。</li>
+</ol>
+</li>
+<li>
+<p><strong>页底参考文献脉络</strong>：</p>
+<ul>
+<li><em>GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</em>. Frantar et al. ICLR 2023.</li>
+<li><em>Optimal Brain Surgeon and General Network Pruning</em> (1993)</li>
+<li><em>Optimal Brain Compression: A framework for accurate post-training quantization and pruning</em> (2022)</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-06-gptq-算法总览">Slide 06 · GPTQ 算法总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-06.jpg" alt="Slide 06：GPTQ 算法步骤总览" loading="lazy" /><figcaption>Slide 06：GPTQ 算法步骤总览</figcaption></figure>
+<p><strong>GPTQ 算法总览</strong>（GPTQ algorithm: Overview）：</p>
+<ol>
+<li><strong>预计算海森逆矩阵的 Cholesky 分解</strong>（Pre-compute Cholesky decomposition of the Hessian inverse for input data $X$ of current Linear layer）：基于当前线性层的输入数据 $X$，预先构造海森矩阵并计算其逆矩阵的 Cholesky 分解因子。</li>
+<li><strong>按列分批迭代处理权重矩阵 $W$</strong>（Iteratively handle one batch of columns of weight matrix $W$）：
+<ol>
+<li>使用舍入方法对当前列权重执行量化（quantize the weights using a rounding method）；</li>
+<li>计算对应的量化舍入误差（calculates the rounding error）；</li>
+<li>依据该误差更新当前列块内剩余的未量化权重（updates the weights in the column block accordingly）；</li>
+<li>完成整个列块（batch）的处理后，汇总本块的误差矩阵，一次性更新权重矩阵中其余所有未量化权重（After processing the batch, it updates all remaining weights based on the block's errors）。</li>
+</ol>
+</li>
+</ol>
+<hr>
+<h3 id="slide-07-预计算海森逆矩阵与-cholesky-分解">Slide 07 · 预计算海森逆矩阵与 Cholesky 分解</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-07.jpg" alt="Slide 07：海森逆矩阵 Cholesky 预计算及其与权重矩阵分块的对应关系" loading="lazy" /><figcaption>Slide 07：海森逆矩阵 Cholesky 预计算及其与权重矩阵分块的对应关系</figcaption></figure>
+<p><strong>预计算海森逆矩阵并执行分解</strong>（Pre-compute Hessian Inverse and Decompose）：</p>
+<p>\[
+G = \operatorname{Cholesky}\!\left(\left(2 X \cdot X^T + \lambda I\right)^{-1}\right)^T
+\]</p>
+<ul>
+<li><strong>Cholesky 分解定义</strong>：给定任意对称正定矩阵 $A$（symmetric positive-definite matrix），可唯一分解为下三角矩阵 $L$ 与其转置的乘积：</li>
+</ul>
+<p>\[
+A = L \cdot L^T
+\]</p>
+<p>对 $(2 X \cdot X^T + \lambda I)^{-1}$ 执行 Cholesky 分解得到下三角矩阵后取转置，即得到上三角矩阵 $G$（其中 $\lambda I$ 为阻尼项，用于确保矩阵正定可逆）。</p>
+<ul>
+<li>
+<p><strong>真实大模型输入维度示例</strong>（右侧标注）：</p>
+<ul>
+<li>在 <strong>DeepSeek-V3</strong> 中，输入张量 $X$ 的三维形状为 $\text{batch\_size} \times 128\text{k}\ (\text{len}) \times 7168\ (\text{dim})$；</li>
+<li>将序列与批次维度展平并转置后，得到二维输入矩阵形状为 $7168 \times (\text{bs} \times 128\text{k})$，因此海森矩阵 $2XX^T$ 的维度仅为 $7168 \times 7168$（与 token 总数无关）。</li>
+</ul>
+</li>
+<li>
+<p><strong>图示解析</strong>（左侧双矩阵对照图）：</p>
+<ul>
+<li><strong>左矩阵</strong>：<strong>Inverse Layer Hessian (Cholesky Form)</strong>（海森逆矩阵的 Cholesky 上三角形式），在量化开始前<strong>一次性预先计算</strong>（computed initially）。左下角灰色区域为零，右上角蓝色阶梯区域存储上三角因子；黑色方框标出当前块对应的行区段，其中白色横条代表当前正在处理的列 $j$ 对应的那一行。</li>
+<li><strong>右矩阵</strong>：<strong>Weight Matrix / Block</strong>（权重矩阵及其分块），按块 $i$ 递归地逐列量化（block $i$ quantized recursively column-by-column）。</li>
+<li><strong>底部图例</strong>：浅橙色/深橙色代表<strong>已量化权重</strong>（quantized weights，分别表示先前已完成量化的块与当前块中已量化的列）；白色竖条代表当前正在量化的列；深蓝色/浅蓝色代表<strong>待更新的未量化权重</strong>（unquantized weights that are updated，分别表示当前块中剩余列与后续全部未量化列）。双向箭头表明左侧 Cholesky 矩阵的当前行与右侧权重矩阵当前块的逐列更新一一对应。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-08-分块量化与更新步骤-1量化当前列">Slide 08 · 分块量化与更新（步骤 1：量化当前列）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-08.jpg" alt="Slide 08：GPTQ 分块量化与更新步骤 1 示意图" loading="lazy" /><figcaption>Slide 08：GPTQ 分块量化与更新步骤 1 示意图</figcaption></figure>
+<p><strong>GPTQ：分块量化与更新</strong>（GPTQ: Block-wise Quantize and Update），以块大小 $B = 4$ 的权重矩阵 $W$ 为例（图中网格为 $8 \times 12$ 矩阵，分为左侧 4 列浅橙色<strong>已量化块</strong> <code>quantized block</code>、中间第 $i$ 列起的 4 列<strong>当前块</strong> <code>current block</code>，以及右侧 4 列蓝色<strong>剩余浮点块</strong> <code>remaining block (float)</code>；当前块内前 2 列为浅红已处理列，第 $j$ 列为白色<strong>当前列</strong> <code>current column</code>，其右侧 1 列为深红待更新列）：</p>
+<ol>
+<li><strong>量化当前列的权重</strong>（quantize the column's weights，例如量化至 <code>int8</code> 或 <code>int4</code>）：</li>
+</ol>
+<p>\[
+q_{:, j} = \operatorname{quant}\!\left(W_{:, j}\right)
+\]</p>
+<hr>
+<h3 id="slide-09-分块量化与更新步骤-2计算舍入误差">Slide 09 · 分块量化与更新（步骤 2：计算舍入误差）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-09.jpg" alt="Slide 09：GPTQ 分块量化与更新步骤 2 示意图" loading="lazy" /><figcaption>Slide 09：GPTQ 分块量化与更新步骤 2 示意图</figcaption></figure>
+<p><strong>GPTQ：分块量化与更新</strong>（接续 Slide 08，块大小 $B = 4$，当前处理块起始列为 $i$、当前列为 $j$）：</p>
+<ol>
+<li><strong>量化当前列的权重</strong>（例如使用 <code>int8</code> 或 <code>int4</code>）：</li>
+</ol>
+<p>\[
+q_{:, j} = \operatorname{quant}\!\left(W_{:, j}\right)
+\]</p>
+<ol start="2">
+<li><strong>计算经对角元归一化的舍入误差</strong>（calculates the rounding error）：</li>
+</ol>
+<p>\[
+E_{:, j-i} = \frac{W_{:, j} - Q_{:, j}}{G_{j, j}}
+\]</p>
+<p>其中 $G$ 即预计算的海森逆矩阵 Cholesky 上三角因子：</p>
+<p>\[
+G = \operatorname{Cholesky}\!\left(\left(2 X \cdot X^T + \lambda I\right)^{-1}\right)^T
+\]</p>
+<p>误差向量写入当前块误差缓存矩阵 $E$ 的第 $j - i$ 列（相对块内偏移）。</p>
+<hr>
+<h3 id="slide-10-分块量化与更新步骤-3更新当前块内剩余权重">Slide 10 · 分块量化与更新（步骤 3：更新当前块内剩余权重）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-10.jpg" alt="Slide 10：GPTQ 分块量化与更新步骤 3 示意图" loading="lazy" /><figcaption>Slide 10：GPTQ 分块量化与更新步骤 3 示意图</figcaption></figure>
+<p><strong>GPTQ：分块量化与更新</strong>（接续 Slide 09，块大小 $B = 4$）：</p>
+<ol>
+<li><strong>量化当前列的权重</strong>（例如使用 <code>int8</code> 或 <code>int4</code>）：</li>
+</ol>
+<p>\[
+q_{:, j} = \operatorname{quant}\!\left(W_{:, j}\right)
+\]</p>
+<ol start="2">
+<li><strong>计算舍入误差</strong>：</li>
+</ol>
+<p>\[
+E_{:, j-i} = \frac{W_{:, j} - Q_{:, j}}{G_{j, j}}
+\]</p>
+<ol start="3">
+<li><strong>更新当前列块内剩余的未量化权重</strong>（updates the remaining weights in the column block，图中当前列 $j$ 右侧、块边界 $i+B$ 以内的深红色列）：</li>
+</ol>
+<p>\[
+W_{:, j:(i+B)} = W_{:, j:(i+B)} - E_{:, j-i} \cdot G_{j, j:(i+B)}
+\]</p>
+<p>通过外积操作仅更新当前块内尚未量化的列，而暂不触碰右侧蓝色剩余块，为后续矩阵乘批量更新做好准备。</p>
+<hr>
+<h3 id="slide-11-分块量化与更新步骤-4对剩余全部权重执行懒更新">Slide 11 · 分块量化与更新（步骤 4：对剩余全部权重执行懒更新）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-11.jpg" alt="Slide 11：GPTQ 懒批量更新其余权重步骤 4 示意图" loading="lazy" /><figcaption>Slide 11：GPTQ 懒批量更新其余权重步骤 4 示意图</figcaption></figure>
+<p><strong>GPTQ：对其余权重执行懒更新</strong>（GPTQ: Lazy-update for rest weights，接续 Slide 10，块大小 $B = 4$）：</p>
+<ol>
+<li><strong>量化当前列的权重</strong>（例如使用 <code>int8</code> 或 <code>int4</code>）：</li>
+</ol>
+<p>\[
+q_{:, j} = \operatorname{quant}\!\left(W_{:, j}\right)
+\]</p>
+<ol start="2">
+<li><strong>计算舍入误差</strong>：</li>
+</ol>
+<p>\[
+E_{:, j-i} = \frac{W_{:, j} - Q_{:, j}}{G_{j, j}}
+\]</p>
+<ol start="3">
+<li><strong>更新当前列块内剩余的未量化权重</strong>：</li>
+</ol>
+<p>\[
+W_{:, j:(i+B)} = W_{:, j:(i+B)} - E_{:, j-i} \cdot G_{j, j:(i+B)}
+\]</p>
+<p><strong>完成当前整个列块的计算后</strong>（After compute the current block）：</p>
+<ol start="4">
+<li><strong>一次性更新所有剩余权重</strong>（update all remaining weights，对应图中右侧全部蓝色浮点列）：</li>
+</ol>
+<p>\[
+W_{:, (i+B):} = W_{:, (i+B):} - E \cdot G_{i:(i+B), (i+B):}
+\]</p>
+<p>该步将当前块累积的误差矩阵 $E$（形状 $d_{\text{row}} \times B$）与 $G$ 对应子块（形状 $B \times (d_{\text{col}} - i - B)$）执行一次高计算强度的矩阵乘法（GEMM），一次性将补偿应用到后续所有未量化列。</p>
+<hr>
+<h3 id="slide-12-gptq-完整算法伪代码">Slide 12 · GPTQ 完整算法伪代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-12.jpg" alt="Slide 12：GPTQ Algorithm 1 完整伪代码" loading="lazy" /><figcaption>Slide 12：GPTQ Algorithm 1 完整伪代码</figcaption></figure>
+<p><strong>GPTQ 算法</strong>（GPTQ Algorithm），下表与代码块完整还原原论文 <strong>Algorithm 1</strong>：给定海森逆矩阵 $\mathbf{H}^{-1} = (2\mathbf{X}\mathbf{X}^\top + \lambda \mathbf{I})^{-1}$ 与块大小 $B$，量化权重矩阵 $\mathbf{W}$。</p>
+<pre><code class="hljs language-text">Algorithm 1: Quantize W given inverse Hessian H^{-1} = (2 X X^T + \lambda I)^{-1} and blocksize B.
+------------------------------------------------------------------------------------------------
+Q &lt;- 0_{d_row x d_col}                                    // 量化后的输出权重矩阵 (quantized output)
+E &lt;- 0_{d_row x B}                                        // 当前块的量化误差缓存 (block quantization errors)
+H^{-1} &lt;- Cholesky(H^{-1})^T                              // 海森逆矩阵信息 (即前几页中的矩阵 G)
+for i = 0, B, 2B, ... do
+    for j = i, ..., i + B - 1 do
+        Q_{:, j} &lt;- quant(W_{:, j})                       // 量化第 j 列权重 (quantize column)
+        E_{:, j-i} &lt;- (W_{:, j} - Q_{:, j}) / [H^{-1}]_{jj}  // 计算归一化量化误差 (quantization error)
+        W_{:, j:(i+B)} &lt;- W_{:, j:(i+B)} - E_{:, j-i} * H^{-1}_{j, j:(i+B)}  // 更新当前块内权重 (update weights in block)
+    end for
+    W_{:, (i+B):} &lt;- W_{:, (i+B):} - E * H^{-1}_{i:(i+B), (i+B):}            // 懒批量更新所有剩余权重 (update all remaining weights)
+end for
+</code></pre>
+<blockquote>
+<p>图中红字批注：<code>H^{-1} &lt;- Cholesky(H^{-1})^T</code> 即对应前面 Slides 07–11 中记作 $G$ 的矩阵（<code>=G in previous slides</code>）。</p>
+</blockquote>
+<hr>
+<h2 id="三理论溯源从-obsobq-到-gptq-的加速演进">三、理论溯源：从 OBS、OBQ 到 GPTQ 的加速演进</h2>
+<h3 id="slide-13-为什么-gptq-能够奏效">Slide 13 · 为什么 GPTQ 能够奏效？</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-13.jpg" alt="Slide 13：GPTQ 有效的三大理论支柱" loading="lazy" /><figcaption>Slide 13：GPTQ 有效的三大理论支柱</figcaption></figure>
+<p><strong>为什么 GPTQ 有效？</strong>（Why GPTQ works?）：</p>
+<ul>
+<li><strong>单权重误差补偿源于 OBS</strong>：对权重矩阵 $W$ 中单个权重进行量化时的最优补偿问题，可借助<strong>最优脑外科医生方法</strong>（Optimal Brain Surgeon, OBS）求解；
+<ul>
+<li>$\rightarrow$ 推广到同一列的所有行同步处理，即可实现<strong>按列更新权重</strong>（We can update one column of weights）。</li>
+</ul>
+</li>
+<li><strong>海森逆矩阵的高效迭代更新源于 OBQ</strong>：在逐步消除已量化变量时，海森逆矩阵无需重复求逆，可利用<strong>最优脑量化方法</strong>（Optimal Brain Quantization, OBQ）进行高效的秩一更新（rank-1 update）；
+<ul>
+<li>$\rightarrow$ 进一步转化为<strong>使用 Cholesky 分解进行一次性预计算</strong>（Using Cholesky to pre-compute）。</li>
+</ul>
+</li>
+<li><strong>访存瓶颈通过懒批量更新化解</strong>：在计算出舍入误差后，对剩余权重的更新可以采用<strong>分批与延迟（懒更新）方式</strong>完成（Updating weights after calculating rounding errors can be done in batch and lazy-fashion），大幅提升 GPU 计算利用率。</li>
+</ul>
+<hr>
+<h3 id="slide-14-最优脑外科医生obs">Slide 14 · 最优脑外科医生（OBS）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-14.jpg" alt="Slide 14：Optimal Brain Surgeon 公式与复杂度瓶颈" loading="lazy" /><figcaption>Slide 14：Optimal Brain Surgeon 公式与复杂度瓶颈</figcaption></figure>
+<p><strong>最优脑外科医生</strong>（Optimal Brain Surgeon, OBS）：</p>
+<ul>
+<li>利用二阶泰勒展开近似（Taylor approximation），在权重矩阵 $W$ 中寻找移除（置零）后导致损失增幅最小的单个最优权重，同时求出其余权重用于补偿损失的最优更新量。</li>
+<li>带来最小损失增幅的待剪枝权重 $\omega_p$，以及其余权重对应的最优补偿更新量 $\delta_p$ 分别为：</li>
+</ul>
+<p>\[
+\omega_p = \arg\min_{\omega_p} \frac{\omega_p^2}{[H^{-1}]_{pp}}, \qquad \delta_p = -\frac{\omega_p}{[H^{-1}]_{pp}} \cdot H^{-1}_{:, p}
+\]</p>
+<ul>
+<li>在 Transformer 架构中，$\omega_p$ 可以是 LayerNorm、FFN 或 MHA 中的任意权重（In transformers, $\omega_p$ could potentially be LayerNorm/FFN/MHA weights）。</li>
+<li><strong>计算与存储瓶颈</strong>：
+<ul>
+<li>$H$ 是 $d \times d$ 维的海森矩阵，其中总参数量 $d = d_{\text{row}} \cdot d_{\text{col}}$，存储与计算代价极其高昂（expensive to store and compute with）。</li>
+<li>在 $O(d)$ 次剪枝迭代中，每一步都需要更新并对 $H$ 求逆，单步复杂度为 $\Theta(d^3)$，导致总运行时间高达 $O(d^4)$，效率过低而无法直接应用于大模型（Total runtime $O(d^4)$ is too inefficient）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-15-最优脑量化obq贪心迭代量化">Slide 15 · 最优脑量化（OBQ）：贪心迭代量化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-15.jpg" alt="Slide 15：Optimal Brain Quantization 贪心单权重量化公式与流程示意图" loading="lazy" /><figcaption>Slide 15：Optimal Brain Quantization 贪心单权重量化公式与流程示意图</figcaption></figure>
+<p><strong>最优脑量化</strong>（Optimal Brain Quantization, OBQ）：</p>
+<ul>
+<li>OBQ 在每一步中贪心地挑选最优的待量化权重 $W_q$，同时计算对其余所有尚未量化权重集合 $F$ 的补偿更新量 $\delta_F$（OBQ picks the greedy optimal weight $W_q$ to quantize next, along with the update $\delta_F$ to all remaining unquantized weights $F$）：</li>
+</ul>
+<p>\[
+w_q = \arg\min_{w_q} \frac{\big(\operatorname{quant}(w_q) - w_q\big)^2}{[H_F^{-1}]_{pp}}, \qquad \delta_F = -\frac{w_q - \operatorname{quant}(w_q)}{[H_F^{-1}]_{pp}} \cdot \left(H_F^{-1}\right)_{:, q}
+\]</p>
+<p>（图中红色箭头标注：$w_q$ 为<strong>全精度权重</strong> <code>full-precision</code>，$\delta_F$ 为对应的<strong>权重更新量</strong> <code>update</code>；公式分母中下标 $p$ 对应当前候选权重索引 $q$，原论文写作 $[H_F^{-1}]_{qq}$。）</p>
+<ul>
+<li><strong>迭代过程</strong>：重复上述贪心选择与补偿更新过程，直至所有权重全部量化完毕（quantizes weights iteratively until all weights are quantized）。</li>
+<li><strong>海森矩阵形式</strong>：对于逐层二次重构目标 $\|WX - \widehat{W}X\|_2^2$，其海森矩阵具有精确解析形式：</li>
+</ul>
+<p>\[
+H = 2 X X^T
+\]</p>
+<ul>
+<li><strong>右下角示意图解析</strong>（来自 OBC 论文的按行压缩流程）：
+<ul>
+<li>将稠密权重矩阵（<code>Dense Weight</code>）拆分为独立的行向量（<code>Weight Rows</code>），对每一行分别独立计算剪枝/量化轨迹（<code>Pruning Traces</code>）与对应的损失变化（<code>Loss Changes</code>），再汇总形成全局掩码（<code>Global Mask</code>）并得到压缩后的权重矩阵（<code>Pruned Weight</code>）。</li>
+<li>图示上下两条弧线分别展示了两种时空权衡模式：上方为<strong>更少计算</strong>（<code>Less compute: load stored trace elements</code>，直接加载缓存的轨迹元素），下方为<strong>更少显存</strong>（<code>Less memory: resolve not pruned weights</code>，按需重新求解未被移除的权重）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-16-最优脑量化obq按行分解与高效求逆">Slide 16 · 最优脑量化（OBQ）：按行分解与高效求逆</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-16.jpg" alt="Slide 16：OBQ 按行分解公式与高斯消元式秩一逆矩阵更新" loading="lazy" /><figcaption>Slide 16：OBQ 按行分解公式与高斯消元式秩一逆矩阵更新</figcaption></figure>
+<p><strong>最优脑量化</strong>（Optimal Brain Quantization）通过两项关键优化大幅降低 OBS 复杂度：</p>
+<ol>
+<li><strong>按行分解</strong>（Row wise decomposition）：OBQ 将 OBS 独立应用于权重矩阵的每一行：</li>
+</ol>
+<p>\[
+\sum_{i=1}^{d_{\text{row}}} \left\| W_{i,:} X - \widehat{W}_{i,:} X \right\|_2^2
+\]</p>
+<p>不同行之间不存在海森交叉项（No Hessian interaction between different rows），因此不必维护庞大的 $(d_{\text{row}} d_{\text{col}}) \times (d_{\text{row}} d_{\text{col}})$ 联合海森矩阵，只需为 $d_{\text{row}}$ 行中的每一行各自维护一个 $d_{\text{col}} \times d_{\text{col}}$ 的独立海森矩阵 $H$。</p>
+<ol start="2">
+<li><strong>高效求逆</strong>（Efficient inverse）：通过单步高斯消元式的秩一更新，在移除已量化权重 $q$ 对应的行与列时直接更新逆矩阵，而无需重新执行 $O(d_{\text{col}}^3)$ 的矩阵求逆：</li>
+</ol>
+<p>\[
+\mathbf{H}_{-q}^{-1} = \left( \mathbf{H}^{-1} - \frac{1}{[\mathbf{H}^{-1}]_{qq}} \mathbf{H}_{:, q}^{-1} \mathbf{H}_{q, :}^{-1} \right)_{-p}
+\]</p>
+<p>（注：式末下标 $-p$ 在原论文推导中表示删去刚完成量化的第 $q$ 行与第 $q$ 列。）该优化将整体时间复杂度降至 $O(d_{\text{row}} \cdot d_{\text{col}}^3)$，空间复杂度降至 $O(d_{\text{col}}^2)$。</p>
+<hr>
+<h3 id="slide-17-基于-obq-的高效按列更新">Slide 17 · 基于 OBQ 的高效按列更新</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-17.jpg" alt="Slide 17：固定统一量化顺序实现按列共享海森逆矩阵更新" loading="lazy" /><figcaption>Slide 17：固定统一量化顺序实现按列共享海森逆矩阵更新</figcaption></figure>
+<p><strong>利用 OBQ 实现高效的按列更新</strong>（Column Update using OBQ is efficient）：</p>
+<ul>
+<li><strong>所有行采用相同的量化顺序</strong>（Quantize all rows of <strong>weights in same order</strong>）：
+<ul>
+<li>$\rightarrow$ 转化为<strong>按列更新</strong>（column-wise update）。</li>
+</ul>
+</li>
+<li><strong>所有行共享同一个 $H_F^{-1}$</strong>：由于集合 $F$（尚未量化的列索引集合）在所有行中保持同步，而海森矩阵 $H_F = 2 X_F X_F^T$ 仅取决于该层的输入 $X_F$，对权重矩阵的所有行完全相同，因此 $F$ 与 $H_F^{-1}$ 在所有行之间始终一致（$F$ and $H_F^{-1}$ are always the same for all rows as $H_F$ depends only on the layer inputs $X_F$, which are the same for all rows）。</li>
+<li><strong>海森逆矩阵更新次数缩减 $d_{\text{row}}$ 倍</strong>：只需对 $H_F^{-1}$ 执行 $d_{\text{col}}$ 次更新（每列一次），而不必像 OBQ 那样执行 $d_{\text{row}} \cdot d_{\text{col}}$ 次更新（每个权重一次）。</li>
+<li><strong>复杂度飞跃</strong>：总运行时间从 $O(d_{\text{row}} \cdot d_{\text{col}}^3)$ 大幅降至：</li>
+</ul>
+<p>\[
+O\!\left(\max\!\left(d_{\text{row}} \cdot d_{\text{col}}^2,\ d_{\text{col}}^3\right)\right)
+\]</p>
+<ul>
+<li><strong>右侧图示</strong>：与 Slide 07 相同的 Cholesky 海森逆矩阵与权重矩阵分块对照图，说明所有行共享同一份初始预计算的上三角海森逆矩阵因子，从而按列推进整个块的量化与更新。</li>
+</ul>
+<hr>
+<h3 id="slide-18-obq-任意量化顺序的关键洞察">Slide 18 · OBQ 任意量化顺序的关键洞察</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-18.jpg" alt="Slide 18：为何可以放弃 OBQ 贪心顺序改用任意固定顺序" loading="lazy" /><figcaption>Slide 18：为何可以放弃 OBQ 贪心顺序改用任意固定顺序</figcaption></figure>
+<p><strong>关于 OBQ 任意更新顺序的洞察</strong>（Insight of Arbitrary Update Order for OBQ）：</p>
+<ul>
+<li>
+<p>原版 OBQ 依据每个权重对应的量化误差大小，按特定的贪心顺序依次量化权重（OBQ quantizes weights in a specific order defined by the corresponding errors）。</p>
+</li>
+<li>
+<p><strong>核心发现</strong>：在大规模模型中，严格按贪心误差顺序量化相比<strong>按任意固定顺序</strong>量化，带来的精度提升通常非常有限（Improvement over quantizing the weights in arbitrary order is generally small）。原因在于：</p>
+<ul>
+<li>虽然固定顺序会提前量化某些单点误差较大的权重，但这一劣势会被量化流程后期的权重所抵消（quantized weights with large individual error is balanced out by those weights towards the end of the process）；</li>
+<li>在贪心策略下，误差最大的权重会被拖到最后才量化，此时几乎没有剩余的未量化权重可供调整以补偿这些巨大的误差（few other unquantized weights can be adjusted for compensation）。</li>
+</ul>
+</li>
+<li>
+<p><strong>页底出处</strong>：<em>GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</em>. Frantar et al. ICLR 2023.</p>
+</li>
+</ul>
+<hr>
+<h3 id="slide-19-懒批量更新lazy-batch-updates">Slide 19 · 懒批量更新（Lazy Batch Updates）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-19.jpg" alt="Slide 19：懒批量更新动机、核心观察与矩阵乘法更新公式" loading="lazy" /><figcaption>Slide 19：懒批量更新动机、核心观察与矩阵乘法更新公式</figcaption></figure>
+<p><strong>懒批量更新</strong>（Lazy Batch Updates）：</p>
+<ul>
+<li><strong>朴素按列更新在实际硬件上并不快</strong>（Naïve column update is not fast in practice）：
+<ul>
+<li><strong>计算访存比过低</strong>（<strong>low compute-to-memory-access ratio</strong>）：每量化一列就要对庞大的剩余权重矩阵执行一次低算术强度的秩一更新（读写整个矩阵却只做少量乘加运算）；</li>
+<li>无法充分发挥 GPU 的算力（cannot highly utilize GPUs compute），性能严重受限于显存带宽。</li>
+</ul>
+</li>
+<li><strong>关键观察</strong>（Observation）：
+<ul>
+<li>对第 $i$ 列权重做出的舍入量化决策，<strong>仅受作用于该列本身的更新影响</strong>（Rounding decisions for col $i$ only affected by updates on this col）；</li>
+<li>在处理当前列时，对更靠后列的权重更新暂时无关紧要（Updates to later columns are irrelevant at this point in the process），完全可以推迟到当前块全部处理完毕后再统一应用。</li>
+</ul>
+</li>
+<li><strong>高效批量更新公式</strong>（Efficient update）：</li>
+</ul>
+<p>\[
+W_{:, (i+B):} = W_{:, (i+B):} - E \cdot G_{i:(i+B), (i+B):}
+\]</p>
+<ul>
+<li><strong>右侧图示解析</strong>：红色圆角方框圈出权重矩阵中当前正在处理的列块（block $i$），块内逐列实时更新以保证量化决策与逐列算法完全等价；块外右侧所有未量化列则暂缓更新，待该块结束后由上述矩阵-矩阵乘法（BLAS3 GEMM）一次性批量完成，大幅提升计算访存比与 GPU 利用率。</li>
+</ul>
+<hr>
+<h3 id="slide-20-cholesky-预计算与数值稳定性">Slide 20 · Cholesky 预计算与数值稳定性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-20.jpg" alt="Slide 20：Cholesky 预计算解决大模型尺度下海森逆矩阵数值不稳定问题" loading="lazy" /><figcaption>Slide 20：Cholesky 预计算解决大模型尺度下海森逆矩阵数值不稳定问题</figcaption></figure>
+<p><strong>Cholesky 预计算</strong>（Cholesky Pre-computation）：</p>
+<ul>
+<li><strong>大规模下的数值不稳定性问题</strong>：在 LLM 规模（数千至上万维矩阵）下，<strong>数值误差会演变为严重问题</strong>（<strong>Numerical inaccuracies, can become a major problem</strong> at the scale of LLMs）。</li>
+<li>经过数千次连续的秩一减法迭代更新后，舍入误差不断累积，可能导致 $H_F^{-1}$ 丧失正定性而变为<strong>不定矩阵</strong>（$H_F^{-1}$ can become indefinite），进而引发权重更新发散、量化彻底崩溃。</li>
+<li><strong>核心数学观察</strong>（Observation）：
+<ul>
+<li>当从剩余未量化集合 $F_q$ 中量化权重 $q$ 时，算法唯一需要从 $H_{F_q}^{-1}$ 中读取的信息，<strong>仅仅是第 $q$ 行从主对角元素开始的右半部分元素</strong>（Only information required from $H_{F_q}^{-1}$ when quantizing weight $q$ from unquantized $F_q$, are the elements in row $q$ starting with the diagonal）。</li>
+<li>这些行向量恰好在数学上等价于对原始 $H^{-1}$ 执行 Cholesky 分解所得到的上三角矩阵对应行（逐列高斯消元的过程与 Cholesky 分解完全一致）。</li>
+</ul>
+</li>
+<li><strong>工程实现</strong>：GPTQ 直接调用高度优化且数值稳定的 <strong>Cholesky 内核</strong>（<strong>Cholesky kernels</strong>），在量化开始前一次性预计算好来自 $H^{-1}$ 的全部所需信息，同时不会带来任何显著的额外显存开销（without any significant increase in memory consumption）。</li>
+<li><strong>右侧图示解析</strong>：红色方框圈出左侧 <code>Inverse Layer Hessian (Cholesky Form)</code> 上三角矩阵中与当前块对应的行区段，直观展示块内每一步只需读取对应行的对角元及其右侧元素。</li>
+</ul>
+<hr>
+<h2 id="四gptq-实验评估与性能分析">四、GPTQ 实验评估与性能分析</h2>
+<h3 id="slide-21-评估-gptq-有效性的五个核心问题">Slide 21 · 评估 GPTQ 有效性的五个核心问题</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-21.jpg" alt="Slide 21：GPTQ 实验评估的五个核心研究问题" loading="lazy" /><figcaption>Slide 21：GPTQ 实验评估的五个核心研究问题</figcaption></figure>
+<p><strong>检验 GPTQ 的有效性</strong>（Examine Effectiveness of GPTQ），后续实验围绕以下五个核心问题展开：</p>
+<ol>
+<li>与高精度但计算昂贵的量化方法相比，GPTQ 在小模型上的表现如何？（How is GPT-Q's perf on small models compared with accurate-but-expensive methods?）</li>
+<li>GPTQ 的量化耗时如何随模型规模扩展？（How does GPT-Q's quantization time scale with model size?）</li>
+<li>与最近邻舍入方法（Round-to-nearest, RTN）相比，GPTQ 在大语言模型上的表现如何？（How is GPT-Q's perf on large models compared with Round-to-nearest methods?）</li>
+<li>GPTQ 在实际应用中如何实现模型推理加速？（How does GPT-Q speed up model inference in practical applications?）</li>
+<li>GPTQ 在极端的 2-bit 量化场景下是否依然有效？（Does GPT-Q even work for extreme 2-bit quantization?）</li>
+</ol>
+<hr>
+<h3 id="slide-22-量化实验设置">Slide 22 · 量化实验设置</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-22.jpg" alt="Slide 22：GPTQ 量化实验设置说明" loading="lazy" /><figcaption>Slide 22：GPTQ 量化实验设置说明</figcaption></figure>
+<p><strong>量化实验设置</strong>（Quantization Experiment Setup）：</p>
+<ul>
+<li><strong>无任务偏向的校准数据</strong>：从通用语料库 <strong>C4</strong>（C-4 dataset）中随机采样校准数据，确保 GPTQ 保持任务无关性（not task-aware），不依赖下游评测集分布。</li>
+<li><strong>量化格式</strong>：采用标准的<strong>逐行均匀非对称量化</strong>（Standard uniform per-row asymmetric quantization），量化网格直接由每行权重的最小-最大值（min-max grid）确定。</li>
+<li><strong>逐块顺序校准</strong>：以每个 Transformer 块（包含 6 个线性层）为单位依次执行量化，当前块的校准输入 $X$ 直接取自<strong>上一个已量化 Transformer 块的输出</strong>（Quantize on each transformer block (6 layers), with input $X$ from last quantized block output），从而让后续层的误差补偿能够感知前序层累积的量化误差。</li>
+</ul>
+<hr>
+<h3 id="slide-23-实际应用中的模型推理加速效果">Slide 23 · 实际应用中的模型推理加速效果</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-23.jpg" alt="Slide 23：OPT-175B 在 A6000 与 A100 上的 FP16 与 GPTQ 3-bit 推理延迟及显存卡数对比表" loading="lazy" /><figcaption>Slide 23：OPT-175B 在 A6000 与 A100 上的 FP16 与 GPTQ 3-bit 推理延迟及显存卡数对比表</figcaption></figure>
+<p><strong>GPTQ 在实际应用中如何加速模型推理？</strong>（How does GPT-Q speed up model inference in practical applications?）</p>
+<p>在 <strong>OPT-175B</strong> 模型（原图写作 <code>OPT-175B mode</code>，采用流水线并行实测，Measured with pipeline parallelism）上的单 token 生成延迟与 GPU 数量对比：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">GPU 型号</th>
+<th style="text-align:left">FP16 延迟</th>
+<th style="text-align:left">GPTQ 3-bit 延迟</th>
+<th style="text-align:left">端到端加速比（Speedup）</th>
+<th style="text-align:left">所需 GPU 数量缩减（GPU reduction）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>A6000 – 48GB</strong></td>
+<td style="text-align:left">589 ms</td>
+<td style="text-align:left">130 ms</td>
+<td style="text-align:left"><strong>4.53×</strong></td>
+<td style="text-align:left"><strong>8 张 $\rightarrow$ 2 张</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>A100 – 80GB</strong></td>
+<td style="text-align:left">230 ms</td>
+<td style="text-align:left">71 ms</td>
+<td style="text-align:left"><strong>3.24×</strong></td>
+<td style="text-align:left"><strong>5 张 $\rightarrow$ 1 张</strong></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>加速机理分析</strong>：单批次推理（Single-batch inference）由于核心算子为矩阵-向量乘（GEMV），本质上属于<strong>显存带宽受限</strong>（memory-bound）型负载。尽管低比特权重在计算前需要即时反量化（dequantization）并消耗额外算力，但定制内核大幅减少了从显存读取权重的数据搬运量，并减少了跨卡通信需求，因此显著缩短了端到端推理时间（reduces e2e time）。</li>
+</ul>
+<hr>
+<h3 id="slide-24-大模型对比-rtnopt-系列-4-bit-量化困惑度">Slide 24 · 大模型对比 RTN：OPT 系列 4-bit 量化困惑度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-24.jpg" alt="Slide 24：OPT 全系列模型 4-bit 量化下 RTN、GPTQ 与未量化模型的困惑度曲线对比" loading="lazy" /><figcaption>Slide 24：OPT 全系列模型 4-bit 量化下 RTN、GPTQ 与未量化模型的困惑度曲线对比</figcaption></figure>
+<p><strong>与最近邻舍入方法（RTN）相比，GPTQ 在大模型上的表现如何？</strong>（4-bit 量化对比）</p>
+<p><strong>图表解析</strong>：标题为 <em>Perplexity with 4-bit quantization on OPT</em>（OPT 模型 4-bit 量化困惑度，纵轴 Perplexity 范围 <code>0</code>–<code>120</code>，越低越好；横轴为 9 个模型规模：<code>125M</code>、<code>350M</code>、<code>1.3B</code>、<code>2.7B</code>、<code>6.7B</code>、<code>13B</code>、<code>30B</code>、<code>66B</code>、<code>175B</code>），对比三条折线：</p>
+<ul>
+<li><strong>深蓝色折线（RTN-4bit）</strong>：在 <code>125M</code>（约 37）与 <code>1.3B</code>（骤升至约 48）处出现明显精度退化；在 <code>66B</code> 模型上发生灾难性崩溃，困惑度飙升至约 <strong>110</strong>（而未量化基线仅不到 10）。</li>
+<li><strong>橙色折线（GPTQ-4bit）</strong>：在全尺寸范围内几乎与未量化基线完全重合；仅在最小的 <code>125M</code>（约 31 vs 27）和 <code>350M</code> 处有极其轻微的差距，从 <code>1.3B</code> 到 <code>175B</code> 与绿色基线贴合度极高，在 <code>66B</code> 与 <code>175B</code> 上实现了接近无损的 4-bit 压缩。</li>
+<li><strong>绿色折线（Unquantized）</strong>：未量化 FP16 基线，困惑度随模型规模增大从约 27 平滑下降至 <code>175B</code> 的约 8.3。</li>
+</ul>
+<hr>
+<h3 id="slide-25-大模型对比-rtnopt-系列-3-bit-量化困惑度">Slide 25 · 大模型对比 RTN：OPT 系列 3-bit 量化困惑度</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-25.jpg" alt="Slide 25：OPT 全系列模型 3-bit 量化下 RTN、GPTQ 与未量化模型的困惑度曲线对比" loading="lazy" /><figcaption>Slide 25：OPT 全系列模型 3-bit 量化下 RTN、GPTQ 与未量化模型的困惑度曲线对比</figcaption></figure>
+<p><strong>与最近邻舍入方法（RTN）相比，GPTQ 在大模型上的表现如何？</strong>（3-bit 量化对比）</p>
+<p><strong>图表解析</strong>：标题为 <em>Perplexity with 3-bit quantization on OPT</em>（OPT 模型 3-bit 量化困惑度，纵轴 Perplexity 采用科学计数法，范围 <code>0.00E+00</code> 至 <code>1.80E+04</code>；横轴同样覆盖 <code>125M</code> 至 <code>175B</code> 的 9 个模型规模）：</p>
+<ul>
+<li><strong>深蓝色折线（RTN-3bit）</strong>：在 3-bit 下彻底失效，除 <code>350M</code> 外几乎所有规模的困惑度均发散至数千乃至上万——<code>125M</code> 约 <code>1.3E+03</code>，<code>1.3B</code> 飙升至约 <code>1.3E+04</code>，<code>2.7B</code> 达到峰值约 <code>1.6E+04</code>，<code>6.7B</code> 约 <code>5.8E+03</code>，<code>13B</code> 约 <code>3.4E+03</code>，<code>30B</code> 约 <code>1.6E+03</code>，<code>66B</code> 约 <code>6.1E+03</code>，<code>175B</code> 约 <code>7.3E+03</code>，模型输出完全失去语言能力。</li>
+<li><strong>橙色折线（GPTQ-3bit）与绿色折线（Unquantized）</strong>：在纵轴万级量程下几乎完全重合于底部水平线（困惑度均维持在个位数至数十量级），表明 GPTQ 即使压缩至 3-bit 仍能在超大规模模型上保持极高的语言建模精度。</li>
+</ul>
+<hr>
+<h3 id="slide-26-量化耗时随模型规模的扩展性">Slide 26 · 量化耗时随模型规模的扩展性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-26.jpg" alt="Slide 26：单张 A100 上 GPTQ 量化 OPT 与 BLOOM 的耗时随参数量线性增长曲线及 ZeroQuant-LKD 对比" loading="lazy" /><figcaption>Slide 26：单张 A100 上 GPTQ 量化 OPT 与 BLOOM 的耗时随参数量线性增长曲线及 ZeroQuant-LKD 对比</figcaption></figure>
+<p><strong>GPTQ 的量化耗时如何随模型规模扩展？</strong>（How does GPT-Q's quantization time scale with model size?）</p>
+<ul>
+<li><strong>测试条件</strong>（页底注释）：<code>* Measured on single A100</code>（全部数据均在单张 NVIDIA A100 GPU 上实测）。</li>
+<li><strong>左侧折线图（GPT-Q）</strong>：横轴为模型参数量 <code>Model size (B)</code>（<code>0</code> 至 <code>200B</code>），纵轴为量化耗时 <code>Quantization time (h)</code>（<code>0</code> 至 <code>4.5</code> 小时），展示两条近似完美的线性增长曲线：
+<ul>
+<li><strong>深蓝色折线（OPT 系列）</strong>：从数十亿参数不足 0.5 小时线性增长至 <strong>OPT-175B 约 4.2 小时</strong>（例如 30B 约 0.75 小时，66B 约 1.6 小时）。</li>
+<li><strong>橙色折线（BLOOM 系列）</strong>：同样呈线性扩展，<strong>BLOOM-176B 仅需约 3.8 小时</strong>即可在单卡 A100 上完成全模型量化。</li>
+</ul>
+</li>
+<li><strong>右侧基线对比（ZeroQuant-LKD）</strong>：
+<ul>
+<li>仅量化一个 <strong>1.3B 模型就需要 3 小时</strong>（<code>1.3B model - 3h</code>），耗时与 GPTQ 量化百倍规模（175B）的模型相当，凸显了 GPTQ 在百亿至千亿参数量级上的巨大效率优势。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-27-极端-2-bit-量化的表现">Slide 27 · 极端 2-bit 量化的表现</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-27.jpg" alt="Slide 27：OPT-175B 与 BLOOM 在 2-bit 分组量化（g128/g64/g32）与 FP16、3-bit 的困惑度柱状对比图" loading="lazy" /><figcaption>Slide 27：OPT-175B 与 BLOOM 在 2-bit 分组量化（g128/g64/g32）与 FP16、3-bit 的困惑度柱状对比图</figcaption></figure>
+<p><strong>GPTQ 在极端的 2-bit 量化下是否依然有效？</strong>（Does GPT-Q even work for extreme 2-bit quantization?）</p>
+<p><strong>图表解析</strong>：标题为 <em>Perplexity with 2-bit quantization</em>（纵轴 Perplexity 范围 <code>7</code> 至 <code>10</code>，越低越好），并列对比 <strong>OPT-175B</strong>（左组）与 <strong>BLOOM</strong>（右组，176B）在五种配置下的困惑度：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">配置（图例）</th>
+<th style="text-align:left">说明</th>
+<th style="text-align:left">OPT-175B 困惑度（约值）</th>
+<th style="text-align:left">BLOOM 困惑度（约值）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP16</strong>（深蓝）</td>
+<td style="text-align:left">未量化半精度基线</td>
+<td style="text-align:left">~8.34</td>
+<td style="text-align:left">~8.11</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>g128</strong>（橙色）</td>
+<td style="text-align:left">GPTQ 2-bit，分组大小 128</td>
+<td style="text-align:left">~9.58</td>
+<td style="text-align:left">~9.55</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>g64</strong>（深绿）</td>
+<td style="text-align:left">GPTQ 2-bit，分组大小 64</td>
+<td style="text-align:left">~9.18</td>
+<td style="text-align:left">~9.16</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>g32</strong>（浅蓝）</td>
+<td style="text-align:left">GPTQ 2-bit，分组大小 32</td>
+<td style="text-align:left">~8.94</td>
+<td style="text-align:left">~8.83</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3-bit</strong>（紫色）</td>
+<td style="text-align:left">GPTQ 3-bit（无分组）</td>
+<td style="text-align:left">~8.68</td>
+<td style="text-align:left">~8.64</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>核心结论</strong>：结合细粒度分组量化（如 <code>group_size = 128 / 64 / 32</code>）后，GPTQ 在极端 2-bit 精度下依然保持可用且合理的困惑度，且分组越细（<code>g128</code> $\rightarrow$ <code>g64</code> $\rightarrow$ <code>g32</code>），困惑度越接近 3-bit 与 FP16 基线。</li>
+</ul>
+<hr>
+<h3 id="slide-28-小模型上与高精度高开销方法的对比">Slide 28 · 小模型上与高精度高开销方法的对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-28.jpg" alt="Slide 28：ResNet-18 与 ResNet-50 在 4-bit 和 3-bit 下 GPTQ 与 AdaRound、AdaQuant、BRECQ、OBQ 的精度柱状对比图" loading="lazy" /><figcaption>Slide 28：ResNet-18 与 ResNet-50 在 4-bit 和 3-bit 下 GPTQ 与 AdaRound、AdaQuant、BRECQ、OBQ 的精度柱状对比图</figcaption></figure>
+<p><strong>与高精度但高开销的方法相比，GPTQ 在小模型上的表现如何？</strong>（How is GPT-Q's perf on small models compared with accurate-but-expensive methods?）</p>
+<p><strong>图表解析</strong>：标题为 <em>Small model perf</em>（纵轴为 ImageNet 分类 Top-1 准确率，范围 <code>0</code> 至 <code>80</code>，越高越好），横向对比四个基准设置：<code>RN18-4bit</code>、<code>RN18-3bit</code>、<code>RN50-4bit</code>、<code>RN50-3bit</code>（即 ResNet-18 与 ResNet-50 的 4-bit 与 3-bit 量化），每组包含六根柱子（从左至右依次为 <strong>AdaRound</strong> 深蓝、<strong>AdaQuant</strong> 橙色、<strong>BRECQ</strong> 深绿、<strong>OBQ</strong> 浅蓝、<strong>GPTQ</strong> 紫色、<strong>Unquantized</strong> 浅绿）：</p>
+<ul>
+<li><strong>4-bit 设置（RN18-4bit / RN50-4bit）</strong>：所有方法均非常接近未量化基线（ResNet-18 约 69.8%，ResNet-50 约 76.1%），GPTQ 与 AdaRound、BRECQ、OBQ 精度几乎持平，且略高于 AdaQuant。</li>
+<li><strong>3-bit 设置（RN18-3bit / RN50-3bit）</strong>：
+<ul>
+<li>图底部蓝色箭头特别指向 <strong>AdaQuant</strong> 并标注为<strong>此前最快的方法</strong>（<code>Fastest prior method</code>），但它在 3-bit 下精度出现明显滑坡（RN18-3bit 跌破 60%，RN50-3bit 跌至约 65%）。</li>
+<li>相比之下，<strong>GPTQ</strong> 在保持极高量化速度的同时，3-bit 准确率稳居 68%（RN18）与 75%（RN50）左右，显著超越 AdaQuant，并与耗时昂贵的 AdaRound、BRECQ、OBQ 处于同一精度梯队。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="五工程实现与-autogptq-工具链">五、工程实现与 AutoGPTQ 工具链</h2>
+<h3 id="slide-29-gptq-for-llama-开源代码仓库">Slide 29 · GPTQ for LLaMA 开源代码仓库</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-29.jpg" alt="Slide 29：GPTQ-for-LLaMa 开源实现链接" loading="lazy" /><figcaption>Slide 29：GPTQ-for-LLaMa 开源实现链接</figcaption></figure>
+<p><strong>GPTQ for LLaMA</strong> 开源参考实现：</p>
+<ul>
+<li>项目仓库地址：<a href="https://github.com/qwopqwop200/GPTQ-for-LLaMa/">https://github.com/qwopqwop200/GPTQ-for-LLaMa/</a></li>
+<li>GPTQ 核心算法源码路径：
+<ul>
+<li><a href="https://github.com/qwopqwop200/GPTQ-for-LLaMa/blob/triton/gptq.py">https://github.com/qwopqwop200/GPTQ-for-LLaMa/blob/triton/gptq.py</a></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-30-代码解析gptq-初始化">Slide 30 · 代码解析：GPTQ 初始化</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-30.jpg" alt="Slide 30：GPTQ 类初始化方法源码截图与要点说明" loading="lazy" /><figcaption>Slide 30：GPTQ 类初始化方法源码截图与要点说明</figcaption></figure>
+<p><strong>GPTQ：初始化</strong>（GPTQ: Initialization），左侧展示 <code>gptq.py</code> 中 <code>__init__</code> 方法的完整源码（红框高亮了两处关键操作）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, layer</span>):
+    <span class="hljs-variable language_">self</span>.layer = layer
+    <span class="hljs-variable language_">self</span>.dev = <span class="hljs-variable language_">self</span>.layer.weight.device
+    W = layer.weight.data.clone()
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, nn.Conv2d):
+        W = W.flatten(<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, transformers.Conv1D):
+        W = W.t()
+    <span class="hljs-variable language_">self</span>.rows = W.shape[<span class="hljs-number">0</span>]
+    <span class="hljs-variable language_">self</span>.columns = W.shape[<span class="hljs-number">1</span>]
+    <span class="hljs-variable language_">self</span>.H = torch.zeros((<span class="hljs-variable language_">self</span>.columns, <span class="hljs-variable language_">self</span>.columns), device=<span class="hljs-variable language_">self</span>.dev)
+    <span class="hljs-variable language_">self</span>.nsamples = <span class="hljs-number">0</span>
+</code></pre>
+<p>右侧核心要点：</p>
+<ul>
+<li><strong>对输入层的权重执行形状重塑</strong>（Reshape weights from the input layer，对应第一个红框）：
+<ul>
+<li>若为 <code>nn.Conv2d</code>，将卷积核从第 1 维起展平为二维矩阵（<code>W.flatten(1)</code>）；</li>
+<li>若为 Hugging Face 的 <code>transformers.Conv1D</code>（如 GPT-2 所用），对其权重执行转置（<code>W.t()</code>），统一规范为 <code>(out_features, in_features)</code> 即 <code>(rows, columns)</code> 布局。</li>
+</ul>
+</li>
+<li><strong>初始化海森矩阵</strong>（Initialize Hessian matrix，对应第二个红框）：在权重所在设备上分配全零张量 <code>self.H</code>，形状为 <code>(self.columns, self.columns)</code>，并将已累计样本数 <code>self.nsamples</code> 置零。</li>
+</ul>
+<hr>
+<h3 id="slide-31-代码解析海森矩阵增量更新">Slide 31 · 代码解析：海森矩阵增量更新</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-31.jpg" alt="Slide 31：add_batch 方法增量更新海森矩阵源码截图与要点说明" loading="lazy" /><figcaption>Slide 31：add_batch 方法增量更新海森矩阵源码截图与要点说明</figcaption></figure>
+<p><strong>GPTQ：海森矩阵更新</strong>（GPTQ: Hessian Matrix Update），左侧展示 <code>add_batch</code> 方法源码（红框高亮在线滑动平均缩放行）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">add_batch</span>(<span class="hljs-params">self, inp, out</span>):
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(inp.shape) == <span class="hljs-number">2</span>:
+        inp = inp.unsqueeze(<span class="hljs-number">0</span>)
+    tmp = inp.shape[<span class="hljs-number">0</span>]
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, nn.Linear) <span class="hljs-keyword">or</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, transformers.Conv1D):
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(inp.shape) == <span class="hljs-number">3</span>:
+            inp = inp.reshape((-<span class="hljs-number">1</span>, inp.shape[-<span class="hljs-number">1</span>]))
+        inp = inp.t()
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-variable language_">self</span>.layer, nn.Conv2d):
+        unfold = nn.Unfold(
+            <span class="hljs-variable language_">self</span>.layer.kernel_size,
+            dilation=<span class="hljs-variable language_">self</span>.layer.dilation,
+            padding=<span class="hljs-variable language_">self</span>.layer.padding,
+            stride=<span class="hljs-variable language_">self</span>.layer.stride
+        )
+        inp = unfold(inp)
+        inp = inp.permute([<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">2</span>])
+        inp = inp.flatten(<span class="hljs-number">1</span>)
+    <span class="hljs-variable language_">self</span>.H *= <span class="hljs-variable language_">self</span>.nsamples / (<span class="hljs-variable language_">self</span>.nsamples + tmp)
+    <span class="hljs-variable language_">self</span>.nsamples += tmp
+    <span class="hljs-comment"># inp = inp.float()</span>
+    inp = math.sqrt(<span class="hljs-number">2</span> / <span class="hljs-variable language_">self</span>.nsamples) * inp.<span class="hljs-built_in">float</span>()
+    <span class="hljs-comment"># self.H += 2 / self.nsamples * inp.matmul(inp.t())</span>
+    <span class="hljs-variable language_">self</span>.H += inp.matmul(inp.t())
+</code></pre>
+<p>右侧核心要点：</p>
+<ul>
+<li><strong>使用新批次的输入/输出对更新海森矩阵</strong>（Update Hessian matrix with information from a new batch of the input and output pairs）：
+<ul>
+<li>根据层类型（<code>nn.Linear</code>、<code>transformers.Conv1D</code> 或通过 <code>nn.Unfold</code> 展开的 <code>nn.Conv2d</code>）将输入特征统一整理为 <code>(in_features, num_tokens)</code> 矩阵；</li>
+<li>红框所示 <code>self.H *= self.nsamples / (self.nsamples + tmp)</code> 先对历史海森均值按新旧样本数比例重加权，再将新批次输入乘以 $\sqrt{2 / \text{nsamples}}$ 并累加外积 <code>inp.matmul(inp.t())</code>，从而以固定显存增量式计算出精确的平均海森矩阵 $H = \frac{2}{N} X X^T$，无需一次性在显存中缓存所有校准样本。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-32-代码解析懒批量更新分块遍历与分组参数">Slide 32 · 代码解析：懒批量更新（分块遍历与分组参数）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-32.jpg" alt="Slide 32：GPTQ 懒批量更新外层分块循环与分组量化参数更新源码截图" loading="lazy" /><figcaption>Slide 32：GPTQ 懒批量更新外层分块循环与分组量化参数更新源码截图</figcaption></figure>
+<p><strong>GPTQ：懒批量更新</strong>（GPTQ: Lazy Batch-Update，第 1 部分），左侧展示主循环前半段源码（红框高亮分组量化参数更新逻辑）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> i1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, <span class="hljs-variable language_">self</span>.columns, blocksize):
+    i2 = <span class="hljs-built_in">min</span>(i1 + blocksize, <span class="hljs-variable language_">self</span>.columns)
+    count = i2 - i1
+
+    W1 = W[:, i1:i2].clone()
+    Q1 = torch.zeros_like(W1)
+    Err1 = torch.zeros_like(W1)
+    Losses1 = torch.zeros_like(W1)
+    Hinv1 = Hinv[i1:i2, i1:i2]
+
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(count):
+        w = W1[:, i]
+        d = Hinv1[i, i]
+
+        <span class="hljs-keyword">if</span> groupsize != -<span class="hljs-number">1</span>:
+            <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> static_groups:
+                <span class="hljs-keyword">if</span> (i1 + i) % groupsize == <span class="hljs-number">0</span>:
+                    <span class="hljs-variable language_">self</span>.quantizer.find_params(W[:, (i1 + i):(i1 + i + groupsize)], weight=<span class="hljs-literal">True</span>)
+            <span class="hljs-keyword">else</span>:
+                idx = i1 + i
+                <span class="hljs-keyword">if</span> actorder:
+                    idx = perm[idx]
+                <span class="hljs-variable language_">self</span>.quantizer = groups[idx // groupsize]
+</code></pre>
+<p>右侧核心要点：</p>
+<ul>
+<li><strong>按块处理权重矩阵 $W$</strong>（Processes weight matrix $W$ in blocks）：外层循环以步长 <code>blocksize</code> 切分列区间 <code>[i1, i2)</code>，提取当前权重子块 <code>W1</code> 和海森逆子块 <code>Hinv1</code>，并初始化块内量化输出 <code>Q1</code>、误差缓存 <code>Err1</code> 与损失缓存 <code>Losses1</code>。</li>
+<li><strong>依据分组大小与静态分组配置按条件更新量化参数</strong>（Updates quantization parameters conditionally based on group size and static grouping settings，对应红框代码）：
+<ul>
+<li>当启用分组量化（<code>groupsize != -1</code>）且未启用静态分组（<code>not static_groups</code>）时，每当到达分组边界 <code>(i1 + i) % groupsize == 0</code>，实时基于当前更新后的权重切片调用 <code>find_params</code> 重新计算该组的缩放因子与零点；</li>
+<li>若启用 <code>static_groups</code>，则直接按列索引（启用 <code>actorder</code> 激活排序时经置换表 <code>perm[idx]</code> 映射）查表获取预先算好的量化器 <code>groups[idx // groupsize]</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-33-代码解析懒批量更新量化误差计算与权重补偿">Slide 33 · 代码解析：懒批量更新（量化误差计算与权重补偿）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-33.jpg" alt="Slide 33：GPTQ 懒批量更新内层量化误差计算、块内更新与块外批量更新源码截图" loading="lazy" /><figcaption>Slide 33：GPTQ 懒批量更新内层量化误差计算、块内更新与块外批量更新源码截图</figcaption></figure>
+<p><strong>GPTQ：懒批量更新</strong>（GPTQ: Lazy Batch-Update，第 2 部分，紧接 Slide 32 的循环体），左侧展示量化执行、块内实时更新及块外懒批量更新源码（两个红框分别高亮量化调用与块内权重更新）：</p>
+<pre><code class="hljs language-python">        q = quantize(
+            w.unsqueeze(<span class="hljs-number">1</span>), <span class="hljs-variable language_">self</span>.quantizer.scale, <span class="hljs-variable language_">self</span>.quantizer.zero, <span class="hljs-variable language_">self</span>.quantizer.maxq
+        ).flatten()
+        Q1[:, i] = q
+        Losses1[:, i] = (w - q) ** <span class="hljs-number">2</span> / d ** <span class="hljs-number">2</span>
+
+        err1 = (w - q) / d
+        W1[:, i:] -= err1.unsqueeze(<span class="hljs-number">1</span>).matmul(Hinv1[i, i:].unsqueeze(<span class="hljs-number">0</span>))
+        Err1[:, i] = err1
+
+    Q[:, i1:i2] = Q1
+    Losses[:, i1:i2] = Losses1 / <span class="hljs-number">2</span>
+
+    W[:, i2:] -= Err1.matmul(Hinv[i1:i2, i2:])
+</code></pre>
+<p>右侧核心要点：</p>
+<ul>
+<li><strong>对权重应用量化函数并计算量化损失</strong>（Applies quantization function <code>quantize</code> to weights and computes the loss due to quantization，对应上方红框）：将当前列权重 <code>w</code> 使用当前组参数量化得到 <code>q</code>，写入 <code>Q1[:, i]</code>，并计算该列带来的二阶损失项 <code>(w - q) ** 2 / d ** 2</code>。</li>
+<li><strong>根据量化误差调整剩余权重以最小化总误差</strong>（Adjusts remaining block weights based on quantization error to minimize the overall error，对应下方红框及循环末尾）：
+<ul>
+<li>计算归一化误差 <code>err1 = (w - q) / d</code>，通过外积 <code>err1.unsqueeze(1).matmul(Hinv1[i, i:].unsqueeze(0))</code> 立即补偿当前块内剩余列 <code>W1[:, i:]</code>，同时将 <code>err1</code> 存入块误差矩阵 <code>Err1</code>；</li>
+<li>内层循环结束后，将 <code>Q1</code> 与 <code>Losses1 / 2</code> 写回全局矩阵，并执行最底行的懒批量更新 <code>W[:, i2:] -= Err1.matmul(Hinv[i1:i2, i2:])</code>，以单次矩阵乘法一次性补偿后续所有未量化列。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-34-代码解析cholesky-逆矩阵重构">Slide 34 · 代码解析：Cholesky 逆矩阵重构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-34.jpg" alt="Slide 34：GPTQ 阻尼项施加与 Cholesky 分解求逆源码截图与要点说明" loading="lazy" /><figcaption>Slide 34：GPTQ 阻尼项施加与 Cholesky 分解求逆源码截图与要点说明</figcaption></figure>
+<p><strong>GPTQ：Cholesky 重构</strong>（GPTQ: Cholesky Reformulation），左侧展示海森矩阵阻尼与 Cholesky 预计算源码：</p>
+<pre><code class="hljs language-python">damp = percdamp * torch.mean(torch.diag(H))
+diag = torch.arange(<span class="hljs-variable language_">self</span>.columns, device=<span class="hljs-variable language_">self</span>.dev)
+H[diag, diag] += damp
+H = torch.linalg.cholesky(H)
+H = torch.cholesky_inverse(H)
+H = torch.linalg.cholesky(H, upper=<span class="hljs-literal">True</span>)
+Hinv = H
+</code></pre>
+<p>右侧核心要点：</p>
+<ul>
+<li><strong>对海森矩阵主对角线施加阻尼项</strong>（Applies damping to the Hessian matrix diagonals）：按对角线均值的固定比例 <code>percdamp</code> 计算阻尼量 <code>damp</code> 并加至主对角元素，防止奇异矩阵导致分解失败。</li>
+<li><strong>执行 Cholesky 分解与求逆</strong>（Performs Cholesky decomposition and inversion）：先调用 <code>torch.linalg.cholesky(H)</code> 分解 $H = L L^T$，再调用 <code>torch.cholesky_inverse(H)</code> 数值稳定地求得 $H^{-1}$。</li>
+<li><strong>将海森逆矩阵转化为上三角 Cholesky 因子</strong>（Transforms the Hessian into its inverse）：调用 <code>torch.linalg.cholesky(H, upper=True)</code> 计算上三角矩阵 $G = \operatorname{Cholesky}(H^{-1})^T$ 并赋给 <code>Hinv</code>，供后续懒批量更新直接索引使用。</li>
+</ul>
+<hr>
+<h3 id="slide-35-autogptq-实战工具代码示例">Slide 35 · AutoGPTQ 实战工具代码示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-35.jpg" alt="Slide 35：使用 AutoGPTQ 对 GPT-2 执行 4-bit 量化并保存的完整 Python 脚本" loading="lazy" /><figcaption>Slide 35：使用 AutoGPTQ 对 GPT-2 执行 4-bit 量化并保存的完整 Python 脚本</figcaption></figure>
+<p><strong>AutoGPTQ 工具</strong>（AutoGPTQ Tool），以下为本页完整可运行的 Python 量化脚本：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> random
+<span class="hljs-keyword">from</span> auto_gptq <span class="hljs-keyword">import</span> AutoGPTQForCausalLM, BaseQuantizeConfig
+<span class="hljs-keyword">from</span> datasets <span class="hljs-keyword">import</span> load_dataset
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> transformers <span class="hljs-keyword">import</span> AutoTokenizer
+
+<span class="hljs-comment"># Define base model and output directory</span>
+model_id = <span class="hljs-string">&quot;gpt2&quot;</span>  <span class="hljs-comment"># modify to your model</span>
+out_dir = model_id + <span class="hljs-string">&quot;-GPTQ&quot;</span>
+
+<span class="hljs-comment"># Load quantize config, model and tokenizer</span>
+quantize_config = BaseQuantizeConfig(bits=<span class="hljs-number">4</span>, group_size=<span class="hljs-number">128</span>, damp_percent=<span class="hljs-number">0.01</span>, desc_act=<span class="hljs-literal">False</span>)
+model = AutoGPTQForCausalLM.from_pretrained(model_id, quantize_config)
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+
+<span class="hljs-comment"># Load data and tokenize examples</span>
+n_samples = <span class="hljs-number">1024</span>
+data = load_dataset(<span class="hljs-string">&quot;allenai/c4&quot;</span>, data_files=<span class="hljs-string">&quot;en/c4-train.00001-of-01024.json.gz&quot;</span>, split=<span class="hljs-string">f&quot;train[:<span class="hljs-subst">{n_samples*<span class="hljs-number">5</span>}</span>]&quot;</span>)
+tokenized_data = tokenizer(<span class="hljs-string">&quot;\n\n&quot;</span>.join(data[<span class="hljs-string">&#x27;text&#x27;</span>]), return_tensors=<span class="hljs-string">&#x27;pt&#x27;</span>)
+
+<span class="hljs-comment"># Format tokenized examples</span>
+examples_ids = []
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(n_samples):
+    i = random.randint(<span class="hljs-number">0</span>, tokenized_data.input_ids.shape[<span class="hljs-number">1</span>] - tokenizer.model_max_length - <span class="hljs-number">1</span>)
+    j = i + tokenizer.model_max_length
+    input_ids = tokenized_data.input_ids[:, i:j]
+    attention_mask = torch.ones_like(input_ids)
+    examples_ids.append({<span class="hljs-string">&#x27;input_ids&#x27;</span>: input_ids, <span class="hljs-string">&#x27;attention_mask&#x27;</span>: attention_mask})
+
+<span class="hljs-comment"># Quantize with GPTQ</span>
+model.quantize(examples_ids, batch_size=<span class="hljs-number">1</span>, use_triton=<span class="hljs-literal">True</span>)
+
+<span class="hljs-comment"># Save model and tokenizer</span>
+model.save_quantized(out_dir, use_safetensors=<span class="hljs-literal">True</span>)
+tokenizer.save_pretrained(out_dir)
+</code></pre>
+<p>脚本流程概览：</p>
+<ol>
+<li>指定基础模型 <code>model_id</code>（示例为 <code>&quot;gpt2&quot;</code>）与输出目录 <code>out_dir</code>；</li>
+<li>配置 <code>BaseQuantizeConfig</code>：4-bit 量化、分组大小 <code>group_size=128</code>、阻尼比例 <code>damp_percent=0.01</code>、关闭激活重排序 <code>desc_act=False</code>，并加载预训练模型与分词器；</li>
+<li>从 <code>allenai/c4</code> 数据集加载文本并拼接分词，随机截取 <code>n_samples = 1024</code> 条长度为 <code>model_max_length</code> 的校准序列；</li>
+<li>调用 <code>model.quantize(..., batch_size=1, use_triton=True)</code> 执行 Triton 加速的 GPTQ 量化；</li>
+<li>以 <code>safetensors</code> 格式保存量化权重及分词器至本地目录。</li>
+</ol>
+<hr>
+<h2 id="六总结局限性与后续阅读">六、总结、局限性与后续阅读</h2>
+<h3 id="slide-36-总结与局限性">Slide 36 · 总结与局限性</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-36.jpg" alt="Slide 36：GPTQ 核心优势总结与方法局限性" loading="lazy" /><figcaption>Slide 36：GPTQ 核心优势总结与方法局限性</figcaption></figure>
+<p><strong>总结与局限性</strong>（Summary and Limitations）：</p>
+<ul>
+<li><strong>GPTQ 核心要点</strong>
+<ul>
+<li>利用权重的近似二阶信息（approximate second-order of weights，即逐层海森逆矩阵）。</li>
+<li>结合<strong>逐层量化 + 误差补偿 + Cholesky 预计算</strong>三大机制（layer-wise quantization + compensation for errors + precompute）。</li>
+<li>能够将当前规模最大的开源大语言模型高精度压缩至 <strong>3-bit 与 4-bit</strong>，并带来显著的端到端推理加速（accurately compress some of the largest publicly-available models down to 3 and 4 bits, and bring end-to-end speedups）。</li>
+</ul>
+</li>
+<li><strong>局限性</strong>（Limitations）
+<ul>
+<li><strong>理论计算量未减少</strong>（Theoretical computation is the same）：实际计算时低比特权重仍需反量化回浮点精度后与浮点激活相乘，FLOPs 并未降低（加速主要来自显存带宽压力的缓解）。</li>
+<li><strong>仅关注权重量化，未考虑激活量化</strong>（Focus on weight quantization, and does not consider activation quantization）：属于典型的仅权重量化（Weight-Only Quantization）方案，在高并发大批量计算受限（compute-bound）场景下无法直接利用低比特整型矩阵乘（如 INT8/INT4 Tensor Core）提升算力上限。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-37-下一讲推荐阅读">Slide 37 · 下一讲推荐阅读</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-37.jpg" alt="Slide 37：下一讲参数高效微调（PEFT / LoRA / QLoRA）推荐阅读论文列表" loading="lazy" /><figcaption>Slide 37：下一讲参数高效微调（PEFT / LoRA / QLoRA）推荐阅读论文列表</figcaption></figure>
+<p><strong>下一讲预习阅读材料</strong>（Reading for Next Lecture，对应下一讲 <a href="../lec18-peft/">Lecture 18：大模型高效微调（LoRA / QLoRA / PEFT）</a>）：</p>
+<ul>
+<li>Yaoming Zhu, Jiangtao Feng, Chengqi Zhao, Mingxuan Wang, Lei Li. <em>Counter-Interference Adapter for Multilingual Machine Translation</em>. EMNLP 2021.</li>
+<li>Hu et al. <em>LoRA: Low-Rank Adaptation of Large Language Models</em>. ICLR 2022.</li>
+<li>Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, Luke Zettlemoyer. <em>QLoRA: Efficient Finetuning of Quantized LLMs</em>. NeurIPS 2023.</li>
+</ul>
+<hr>
+<h3 id="slide-38-随堂测验quiz">Slide 38 · 随堂测验（Quiz）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec17-quantization2/slide-38.jpg" alt="Slide 38：随堂测验过渡页" loading="lazy" /><figcaption>Slide 38：随堂测验过渡页</figcaption></figure>
+<p><strong>随堂测验</strong>（Quiz）：本页为课堂互动测验环节过渡页，幻灯片无正文题目文本。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec16-quantization1/"><span class="pager-dir">← 上一节 (L16)</span><span class="pager-title">L16 · 模型量化基础</span></a>
+        <a class="pager-card next" href="../lec18-peft/"><span class="pager-dir">下一节 (L18) →</span><span class="pager-title">L18 · 参数高效微调 PEFT</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程封面与基础量化方法回顾">一、课程封面与基础量化方法回顾</a></li><li class="toc-h3"><a href="#slide-01-大语言模型量化gptq课程封面">Slide 01 · 大语言模型量化——GPTQ（课程封面）</a></li><li class="toc-h3"><a href="#slide-02-基础量化方法回顾">Slide 02 · 基础量化方法回顾</a></li><li class="toc-h3"><a href="#slide-03-将数值量化为-int8">Slide 03 · 将数值量化为 Int8</a></li><li class="toc-h2"><a href="#二gptq-核心思想与算法流程">二、GPTQ 核心思想与算法流程</a></li><li class="toc-h3"><a href="#slide-04-gptq-目标定位">Slide 04 · GPTQ 目标定位</a></li><li class="toc-h3"><a href="#slide-05-gptq-的核心思想">Slide 05 · GPTQ 的核心思想</a></li><li class="toc-h3"><a href="#slide-06-gptq-算法总览">Slide 06 · GPTQ 算法总览</a></li><li class="toc-h3"><a href="#slide-07-预计算海森逆矩阵与-cholesky-分解">Slide 07 · 预计算海森逆矩阵与 Cholesky 分解</a></li><li class="toc-h3"><a href="#slide-08-分块量化与更新步骤-1量化当前列">Slide 08 · 分块量化与更新（步骤 1：量化当前列）</a></li><li class="toc-h3"><a href="#slide-09-分块量化与更新步骤-2计算舍入误差">Slide 09 · 分块量化与更新（步骤 2：计算舍入误差）</a></li><li class="toc-h3"><a href="#slide-10-分块量化与更新步骤-3更新当前块内剩余权重">Slide 10 · 分块量化与更新（步骤 3：更新当前块内剩余权重）</a></li><li class="toc-h3"><a href="#slide-11-分块量化与更新步骤-4对剩余全部权重执行懒更新">Slide 11 · 分块量化与更新（步骤 4：对剩余全部权重执行懒更新）</a></li><li class="toc-h3"><a href="#slide-12-gptq-完整算法伪代码">Slide 12 · GPTQ 完整算法伪代码</a></li><li class="toc-h2"><a href="#三理论溯源从-obsobq-到-gptq-的加速演进">三、理论溯源：从 OBS、OBQ 到 GPTQ 的加速演进</a></li><li class="toc-h3"><a href="#slide-13-为什么-gptq-能够奏效">Slide 13 · 为什么 GPTQ 能够奏效？</a></li><li class="toc-h3"><a href="#slide-14-最优脑外科医生obs">Slide 14 · 最优脑外科医生（OBS）</a></li><li class="toc-h3"><a href="#slide-15-最优脑量化obq贪心迭代量化">Slide 15 · 最优脑量化（OBQ）：贪心迭代量化</a></li><li class="toc-h3"><a href="#slide-16-最优脑量化obq按行分解与高效求逆">Slide 16 · 最优脑量化（OBQ）：按行分解与高效求逆</a></li><li class="toc-h3"><a href="#slide-17-基于-obq-的高效按列更新">Slide 17 · 基于 OBQ 的高效按列更新</a></li><li class="toc-h3"><a href="#slide-18-obq-任意量化顺序的关键洞察">Slide 18 · OBQ 任意量化顺序的关键洞察</a></li><li class="toc-h3"><a href="#slide-19-懒批量更新lazy-batch-updates">Slide 19 · 懒批量更新（Lazy Batch Updates）</a></li><li class="toc-h3"><a href="#slide-20-cholesky-预计算与数值稳定性">Slide 20 · Cholesky 预计算与数值稳定性</a></li><li class="toc-h2"><a href="#四gptq-实验评估与性能分析">四、GPTQ 实验评估与性能分析</a></li><li class="toc-h3"><a href="#slide-21-评估-gptq-有效性的五个核心问题">Slide 21 · 评估 GPTQ 有效性的五个核心问题</a></li><li class="toc-h3"><a href="#slide-22-量化实验设置">Slide 22 · 量化实验设置</a></li><li class="toc-h3"><a href="#slide-23-实际应用中的模型推理加速效果">Slide 23 · 实际应用中的模型推理加速效果</a></li><li class="toc-h3"><a href="#slide-24-大模型对比-rtnopt-系列-4-bit-量化困惑度">Slide 24 · 大模型对比 RTN：OPT 系列 4-bit 量化困惑度</a></li><li class="toc-h3"><a href="#slide-25-大模型对比-rtnopt-系列-3-bit-量化困惑度">Slide 25 · 大模型对比 RTN：OPT 系列 3-bit 量化困惑度</a></li><li class="toc-h3"><a href="#slide-26-量化耗时随模型规模的扩展性">Slide 26 · 量化耗时随模型规模的扩展性</a></li><li class="toc-h3"><a href="#slide-27-极端-2-bit-量化的表现">Slide 27 · 极端 2-bit 量化的表现</a></li><li class="toc-h3"><a href="#slide-28-小模型上与高精度高开销方法的对比">Slide 28 · 小模型上与高精度高开销方法的对比</a></li><li class="toc-h2"><a href="#五工程实现与-autogptq-工具链">五、工程实现与 AutoGPTQ 工具链</a></li><li class="toc-h3"><a href="#slide-29-gptq-for-llama-开源代码仓库">Slide 29 · GPTQ for LLaMA 开源代码仓库</a></li><li class="toc-h3"><a href="#slide-30-代码解析gptq-初始化">Slide 30 · 代码解析：GPTQ 初始化</a></li><li class="toc-h3"><a href="#slide-31-代码解析海森矩阵增量更新">Slide 31 · 代码解析：海森矩阵增量更新</a></li><li class="toc-h3"><a href="#slide-32-代码解析懒批量更新分块遍历与分组参数">Slide 32 · 代码解析：懒批量更新（分块遍历与分组参数）</a></li><li class="toc-h3"><a href="#slide-33-代码解析懒批量更新量化误差计算与权重补偿">Slide 33 · 代码解析：懒批量更新（量化误差计算与权重补偿）</a></li><li class="toc-h3"><a href="#slide-34-代码解析cholesky-逆矩阵重构">Slide 34 · 代码解析：Cholesky 逆矩阵重构</a></li><li class="toc-h3"><a href="#slide-35-autogptq-实战工具代码示例">Slide 35 · AutoGPTQ 实战工具代码示例</a></li><li class="toc-h2"><a href="#六总结局限性与后续阅读">六、总结、局限性与后续阅读</a></li><li class="toc-h3"><a href="#slide-36-总结与局限性">Slide 36 · 总结与局限性</a></li><li class="toc-h3"><a href="#slide-37-下一讲推荐阅读">Slide 37 · 下一讲推荐阅读</a></li><li class="toc-h3"><a href="#slide-38-随堂测验quiz">Slide 38 · 随堂测验（Quiz）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

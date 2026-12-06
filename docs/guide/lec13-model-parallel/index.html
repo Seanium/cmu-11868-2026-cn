@@ -1,0 +1,1227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 13：模型并行训练（GPipe &amp; Megatron-LM） · 交互精学版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="张量并行切分通信量、微批次流水线气泡分析与 1F1B 调度" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lec13-model-parallel/" class="">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/" class="active"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L13 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 13：模型并行训练（GPipe &amp; Megatron-LM）</h1>
+        <p class="chapter-subtitle">张量并行切分通信量、微批次流水线气泡分析与 1F1B 调度</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../../lec13-model-parallel/">切换至讲义精译版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 单卡显存墙与并行全景</div>
+    <p>量化 Qwen 3.5 9B 的 150 GB 训练显存账本与 2.8T 参数扩展趋势，界定数据切分与模型切分的系统边界。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · 流水线并行与气泡压缩</div>
+    <p>从朴素层间切分演进至 GPipe 微批次、梯度检查点重计算、PipeDream-Flush 1F1B 与 Megatron 交错式 1F1B 调度。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · 张量并行与通信最小化</div>
+    <p>通过先列后行的分块矩阵代数，消除 FFN 与 Self-Attention 中间同步，将每层通信压至前反向各 2 次 AllReduce。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · 3D 混合并行集群法则</div>
+    <p>依据 NVLink 与跨节点网络带宽差，建立「节点内 TP、跨节点 PP、外层 DP 扩展」的定量配置与气泡衰减模型。</p>
+  </div>
+</div>
+<p>本讲聚焦单卡显存无法容纳完整模型时的核心分布式技术——<strong>流水线并行</strong>（Pipeline Parallelism, PP）与<strong>张量并行</strong>（Tensor Parallelism, TP），覆盖 GPipe、PipeDream-Flush 1F1B、Megatron-LM 张量切分与 3D 混合并行，以及 <code>torch.distributed.pipelining</code> 工程实现。前序数据并行与集合通信基础见 <a href="../lec12-data-parallel/">Lecture 12 · 分布式数据并行 DDP</a>，后续专家并行与显存分片见 <a href="../lec14-moe/">Lecture 14 · 混合专家模型系统（MoE）</a> 与 <a href="../lec15-zero/">Lecture 15 · ZeRO 显存优化</a>，配套多卡训练实验见 <a href="../hw5-distributed/">Assignment 5 · 分布式训练与微调</a>。</p>
+<hr>
+<h2 id="一单卡显存墙与模型并行全景">一、单卡显存墙与模型并行全景</h2>
+<h3 id="1-大语言模型参数规模的指数级演进20172026">1. 大语言模型参数规模的指数级演进（2017–2026）</h3>
+<p>过去十年间，前沿语言模型的参数量从千万级跃升至万亿级，增速远超单张 GPU HBM 显存容量的硬件演进（单卡容量从 16–32 GB 仅提升至 H100 的 80 GB）。以下完整梳理讲义呈现的代表性模型规模轨迹：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">发布年份</th>
+<th style="text-align:left">代表模型</th>
+<th style="text-align:center">近似参数量级</th>
+<th style="text-align:left">架构 / 系统里程碑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">2017</td>
+<td style="text-align:left"><strong>Transformer</strong></td>
+<td style="text-align:center">~65M</td>
+<td style="text-align:left">自注意力替代循环结构，奠定并行序列建模基础</td>
+</tr>
+<tr>
+<td style="text-align:center">2018</td>
+<td style="text-align:left"><strong>GPT-1</strong></td>
+<td style="text-align:center">~117M</td>
+<td style="text-align:left">生成式预训练 Decoder-only 范式</td>
+</tr>
+<tr>
+<td style="text-align:center">2019</td>
+<td style="text-align:left"><strong>GPT-2</strong></td>
+<td style="text-align:center">1.5B</td>
+<td style="text-align:left">首次突破十亿级参数，单卡 FP32 训练开始吃紧</td>
+</tr>
+<tr>
+<td style="text-align:center">2020</td>
+<td style="text-align:left"><strong>GPT-3</strong></td>
+<td style="text-align:center">175B</td>
+<td style="text-align:left">百亿至千亿级稠密模型，强制引入跨节点模型并行</td>
+</tr>
+<tr>
+<td style="text-align:center">2021</td>
+<td style="text-align:left"><strong>Gopher</strong></td>
+<td style="text-align:center">280B</td>
+<td style="text-align:left">大规模稠密 Transformer 集群训练</td>
+</tr>
+<tr>
+<td style="text-align:center">2022</td>
+<td style="text-align:left"><strong>PaLM</strong></td>
+<td style="text-align:center">540B</td>
+<td style="text-align:left">跨数千 TPU Pod 的 Pathways 混合并行</td>
+</tr>
+<tr>
+<td style="text-align:center">2023</td>
+<td style="text-align:left"><strong>GPT-4</strong></td>
+<td style="text-align:center">~1.8T</td>
+<td style="text-align:left">迈入万亿级参数规模</td>
+</tr>
+<tr>
+<td style="text-align:center">2024</td>
+<td style="text-align:left"><strong>LLaMA 3.1 / DeepSeek-V3</strong></td>
+<td style="text-align:center">405B / 671B</td>
+<td style="text-align:left">开源百亿级稠密模型与大规模稀疏 MoE 架构</td>
+</tr>
+<tr>
+<td style="text-align:center">2025</td>
+<td style="text-align:left"><strong>Qwen3 / Kimi K2</strong></td>
+<td style="text-align:center">235B / 1T</td>
+<td style="text-align:left">开源生态全面步入万亿参数时代</td>
+</tr>
+<tr>
+<td style="text-align:center">2026</td>
+<td style="text-align:left"><strong>DeepSeek-V4-Pro / Kimi K3</strong></td>
+<td style="text-align:center">~1.5T / <strong>2.8T</strong></td>
+<td style="text-align:left">参数量逼近 3 万亿，必须依赖多维并行协同训练</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-训练显存账本为什么单张-h100-放不下-9b-模型">2. 训练显存账本：为什么单张 H100 放不下 9B 模型？</h3>
+<p>即使面对仅 <strong>9B（$9 \times 10^9$）</strong> 参数的中等规模模型，全参数混合精度训练所需的显存也远超参数本身的存储体积。以 <strong>Qwen 3.5 9B</strong> 在 16-bit 混合精度（BF16/FP16 + FP32 Adam）下训练为例：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">显存组成部分</th>
+<th style="text-align:center">理论系数（参数量 $\Phi$）</th>
+<th style="text-align:center">Qwen 3.5 9B 实算值</th>
+<th style="text-align:center">占比</th>
+<th style="text-align:left">物理来源与精度要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>模型参数</strong>（Parameters）</td>
+<td style="text-align:center">$2\Phi$</td>
+<td style="text-align:center"><strong>18 GB</strong></td>
+<td style="text-align:center">12.0%</td>
+<td style="text-align:left">16-bit（2 bytes/param）前向/反向计算副本</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>参数梯度</strong>（Gradients）</td>
+<td style="text-align:center">$2\Phi$</td>
+<td style="text-align:center"><strong>18 GB</strong></td>
+<td style="text-align:center">12.0%</td>
+<td style="text-align:left">16-bit（2 bytes/param）反向传播梯度缓冲</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>优化器状态</strong>（Optimizer States）</td>
+<td style="text-align:center">$12\Phi$</td>
+<td style="text-align:center"><strong>~108 GB</strong></td>
+<td style="text-align:center"><strong>72.0%</strong></td>
+<td style="text-align:left">FP32 主权重（$4\Phi$）+ Adam 一阶矩 $m_t$（$4\Phi$）+ 二阶矩 $v_t$（$4\Phi$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中间激活值</strong>（Activations）</td>
+<td style="text-align:center">取决于 $B, s, L, h$</td>
+<td style="text-align:center"><strong>6 GB</strong></td>
+<td style="text-align:center">4.0%</td>
+<td style="text-align:left">全部层的前向激活缓存（8k 上下文长度、<code>batch = 1</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单卡总显存需求</strong></td>
+<td style="text-align:center">$16\Phi + M_{\text{act}}$</td>
+<td style="text-align:center"><strong>150 GB</strong></td>
+<td style="text-align:center">100%</td>
+<td style="text-align:left"><strong>单卡 H100 仅 80 GB HBM</strong>（直接 OOM，缺口 70 GB）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="formula-card">
+<div class="box-label">核心方程 · 混合精度 Adam 训练静态显存界</div>
+<p>设模型参数量为 $\Phi$，在标准 FP16/BF16 混合精度配合 FP32 Adam 优化器训练时，单副本模型（不计激活值与临时通信缓冲区）的静态显存占用为：</p>
+<p>\[M_{\text{static}} = \underbrace{2\Phi}_{\text{16-bit 参数}} + \underbrace{2\Phi}_{\text{16-bit 梯度}} + \underbrace{4\Phi}_{\text{FP32 主权重}} + \underbrace{4\Phi}_{\text{Adam } m_t} + \underbrace{4\Phi}_{\text{Adam } v_t} = 16\Phi \text{ bytes}\]</p>
+<p>代入 $\Phi = 9 \times 10^9$：$M_{\text{static}} = 16 \times 9 \text{ GB} = 144 \text{ GB}$，加上 8k 序列、<code>batch = 1</code> 的 <code>6 GB</code> 激活显存，总计 <strong><code>150 GB</code></strong>，接近两张 80 GB H100 的显存上限。</p>
+</div>
+<details class="details-box"><summary>展开推导：为什么激活显存在长上下文与大 Batch 下会迅速成为第二座大山？</summary><div class="details-body"><p>虽然在 <code>batch = 1</code>、8k 上下文下 Qwen 3.5 9B 的激活仅占 6 GB，但激活显存与批大小 $B$ 呈严格线性关系，且未采用 FlashAttention 时的注意力分数矩阵还与序列长度 $s^2$ 成正比：</p>
+<ol>
+<li><strong>线性层与归一化输入缓存</strong>：单层 Transformer 需为反向矩阵乘与 LayerNorm 保存多个形状为 $[B, s, h]$ 或 $[B, s, 4h]$ 的中间张量，总计约 $O(B \cdot s \cdot h \cdot L)$；</li>
+<li><strong>Batch 放大效应</strong>：若为了打满 H100 Tensor Core 算力将单卡微批大小从 <code>batch = 1</code> 提升至 <code>batch = 8</code>，即便不考虑长序列二次项，激活显存也会同步膨胀至 $6 \times 8 = 48 \text{ GB}$；</li>
+<li><strong>结论</strong>：当模型规模进一步增长到 70B（静态显存 $16 \times 70 = 1120 \text{ GB}$）或 405B（静态显存 $6.48 \text{ TB}$）时，纯数据并行（DDP）由于每张卡都必须持有完整模型副本，彻底失效，必须将模型本身切分到多张 GPU 上。</li>
+</ol>
+</div></details>
+<p>下方模拟器展示了混合精度 Adam 下静态显存的拆解及数据并行分片（ZeRO）的显存边界，可直观验证何时必须引入模型并行：</p>
+<div class="interactive-widget"><div data-widget="llmsys-zero-mem"></div></div>
+<p><strong>动手观察建议（操作上方模拟器）</strong>：</p>
+<ul>
+<li><strong>复现讲义账本（Qwen 3.5 9B）</strong>：将 $\Phi$ 调至 <code>9B</code>，ZeRO Stage 调至 <code>0 (DDP)</code>。单卡静态显存立即显示 <code>144.0 GB</code>（参数 <code>18.0</code> / 梯度 <code>18.0</code> / 优化器 <code>108.0 GB</code>），加上 6 GB 激活即精准对应讲义的 <code>150 GB</code>（超出单卡 80 GB H100）。</li>
+<li><strong>观察纯数据分片的边界（70B 模型）</strong>：将 $\Phi$ 拉至 <code>70B</code>、卡数 $N_d = 8$。在 Stage 0 下单卡需 <code>1120 GB</code>；即使开启 ZeRO-2 分片优化器与梯度，单卡仍需 <code>262.5 GB</code>（仅权重一项即占 <code>140 GB</code>，单卡 H100 根本放不下）；即使切到 ZeRO-3 仍高达 <code>140 GB/卡</code> 且通信量暴涨至 <code>3.0Φ</code>。对于超大模型或低延迟/高算力密度需求，必须引入<strong>流水线并行</strong>（PP）与<strong>张量并行</strong>（TP）直接拆分模型计算图。</li>
+</ul>
+<h3 id="3-可扩展分布式训练策略全景">3. 可扩展分布式训练策略全景</h3>
+<p>面对单卡显存墙，分布式训练沿着<strong>切分数据</strong>与<strong>切分模型</strong>两条主轴展开：</p>
+<pre><code class="hljs language-text">Scalable Distributed Training
+├── Partition the Data（切分数据，每卡保有完整或分片状态，详见 L12 / L15）
+│   ├── Data Parallel（数据并行 DDP / FSDP / ZeRO）
+│   └── Parameter Server（参数服务器架构）
+└── Partition the Model（切分模型，跨多卡分布前向 / 反向 / 更新计算）
+    ├── Pipeline Parallel（流水线并行 PP：按层水平切分，本讲重点）
+    ├── Tensor Parallel（张量并行 TP：按矩阵维度层内切分，本讲重点）
+    └── Expert Parallel（专家并行 EP：MoE 稀疏专家切分，详见 L14）
+</code></pre>
+<p><strong>流水线并行</strong>与<strong>张量并行</strong>在计算图切分维度上完全正交：</p>
+<pre><code class="hljs language-text">【流水线并行：Distributed Layer-wise Computation】      【张量并行：Distributed Tensor Computation】
+
+                  ┌────────┐                                     inputs      weights       outputs
+                  │  loss  │                                     ┌──┬──┐   ┌──┬──┬──┐        ┌──┐
+                  └──▲──┬──┘                                     └──┴──┘ · ├──┼──┼──┤   =    ├──┤
+  dev 3, layer 3  [F3]──►[B3]                                       X      └──┴──┴──┘        ├──┤ Y
+                    ▲     │                                                     A            └──┘
+  dev 2, layer 2  [F2]──►[B2]                                               等价于按列切分：
+                    ▲     │
+  dev 1, layer 1  [F1]──►[B1]                                    ┌──┬──┐   ┌──┐┌──┐┌──┐      ┌──┐ Y1
+                    ▲     │                                      └──┴──┘ · ├──┤├──┤├──┤ =    ├──┤ Y2
+  dev 0, layer 0  [F0]──►[B0]                                       X      └──┘└──┘└──┘      └──┘ Y3
+                    ▲     │                                                 A1  A2  A3
+                  ┌─┴─────▼─┐                                              GPU0 GPU1 GPU2
+                  │ update  │
+                  └─────────┘
+</code></pre>
+<hr>
+<h2 id="二朴素流水线并行及其三大瓶颈">二、朴素流水线并行及其三大瓶颈</h2>
+<h3 id="1-层间切分原理与数据流">1. 层间切分原理与数据流</h3>
+<p><strong>朴素模型并行</strong>（Naïve Model Parallel / Naïve Pipeline Parallel）是最直接的切分思路：将深度神经网络按<strong>层</strong>（Layer）顺序划分为 $K$ 个连续分区，分别放置到 $K$ 张 GPU 上。</p>
+<ul>
+<li><strong>每卡显存占用</strong>：每张 GPU 仅存储分配给自己的那部分层的参数、梯度与中间激活值，单卡静态显存降至原来的 $1/K$。</li>
+<li><strong>跨卡通信</strong>：相邻 GPU 之间通过点对点原语 <code>nccl send/recv</code>（或 <code>MPI Send/Recv</code>）在前向时传递分区边界的<strong>输出激活张量</strong>，在反向时回传边界的<strong>输入梯度张量</strong>。</li>
+</ul>
+<p>以双卡 4 层网络为例，前向缓存（Cache）与反向梯度流如下：</p>
+<pre><code class="hljs language-text">                    GPU 1                                             GPU 2
+┌──────────────────────────────────────────┐       ┌───────────────────────────────────────────────┐
+│ Input ─► [FWD1 (W1)] ─► [FWD2 (W2)] ─────┼─Send─►┼─► [FWD3 (W3)] ─► [FWD4 (W4)] ─┐               │
+│              │              │            │       │        │              │       ▼               │
+│           (Cache)        (Cache)         │       │     (Cache)        (Cache)  [Loss] ◄─ Target  │
+│              ▼              ▼            │       │        ▼              ▼       │               │
+│          [BWD1 (W1)] ◄─ [BWD2 (W2)] ◄────┼─Send──┼── [BWD3 (W3)] ◄─ [BWD4 (W4)] ◄┘               │
+│              │              │            │       │        │              │                       │
+│           W1.grad        W2.grad         │       │     W3.grad        W4.grad                    │
+└──────────────────────────────────────────┘       └───────────────────────────────────────────────┘
+</code></pre>
+<h3 id="2-pytorch-朴素双卡模型并行代码示例">2. PyTorch 朴素双卡模型并行代码示例</h3>
+<p>在 PyTorch 中，只需将不同子模块 <code>.to()</code> 到不同设备，并在 <code>forward</code> 中显式搬运中间张量，自动微分引擎就会在反向传播时自动插入对应的跨卡梯度拷贝（底层走 <code>nccl send/recv</code> 或 PCIe/NVLink P2P）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">ModelParallelResNet50</span>(<span class="hljs-title class_ inherited__">ResNet</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, *args, **kwargs</span>):
+        <span class="hljs-built_in">super</span>(ModelParallelResNet50, <span class="hljs-variable language_">self</span>).__init__(
+            Bottleneck, [<span class="hljs-number">3</span>, <span class="hljs-number">4</span>, <span class="hljs-number">6</span>, <span class="hljs-number">3</span>], num_classes=num_classes, *args, **kwargs)
+
+        <span class="hljs-variable language_">self</span>.seq1 = nn.Sequential(
+            <span class="hljs-variable language_">self</span>.conv1,
+            <span class="hljs-variable language_">self</span>.bn1,
+            <span class="hljs-variable language_">self</span>.relu,
+            <span class="hljs-variable language_">self</span>.maxpool,
+
+            <span class="hljs-variable language_">self</span>.layer1,
+            <span class="hljs-variable language_">self</span>.layer2
+        ).to(<span class="hljs-string">&#x27;cuda:0&#x27;</span>)
+
+        <span class="hljs-variable language_">self</span>.seq2 = nn.Sequential(
+            <span class="hljs-variable language_">self</span>.layer3,
+            <span class="hljs-variable language_">self</span>.layer4,
+            <span class="hljs-variable language_">self</span>.avgpool,
+        ).to(<span class="hljs-string">&#x27;cuda:1&#x27;</span>)
+
+        <span class="hljs-variable language_">self</span>.fc.to(<span class="hljs-string">&#x27;cuda:1&#x27;</span>)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        <span class="hljs-comment"># 在 seq1 输出处触发 cuda:0 -&gt; cuda:1 的激活拷贝；反向时自动触发 cuda:1 -&gt; cuda:0 梯度拷贝</span>
+        x = <span class="hljs-variable language_">self</span>.seq2(<span class="hljs-variable language_">self</span>.seq1(x).to(<span class="hljs-string">&#x27;cuda:1&#x27;</span>))
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.fc(x.view(x.size(<span class="hljs-number">0</span>), -<span class="hljs-number">1</span>))
+</code></pre>
+<h3 id="3-朴素流水线的时空图与三大硬伤">3. 朴素流水线的时空图与三大硬伤</h3>
+<p>绘制 4 张 GPU（<code>dev0</code>–<code>dev3</code>）在单批次下的执行时间轴，可以清晰看到严重资源浪费：</p>
+<pre><code class="hljs language-text">dev3 |                [F3][B3]                [update]
+dev2 |           [F2]          [B2]           [update]
+dev1 |      [F1]                    [B1]      [update]
+dev0 | [F0]                              [B0] [update]
+     └────────────────────────────────────────────────► time
+                  ▲ 任意时刻仅 1 张 GPU 工作，其余 3 张空转
+</code></pre>
+<p>朴素流水线存在三个致命系统瓶颈：</p>
+<ol>
+<li><strong>极低的 GPU 利用率（气泡占比高达 $\frac{K-1}{K}$）</strong>：由于层间严格的串行数据依赖，任意时刻仅有 <strong>1 张</strong> GPU 在执行计算，其余 $K-1$ 张 GPU 处于完全空闲状态。当 $K=4$ 时，GPU 算力利用率上限仅为 <strong>25%</strong>；若扩展至 $K=8$，利用率暴跌至 <strong>12.5%</strong>。</li>
+<li><strong>计算与通信无交错（No Interleaving）</strong>：设备在通过 <code>nccl send/recv</code> 向下一张卡发送中间激活或回传梯度时，计算单元完全阻塞等待，网络传输延迟直接累加进关键路径。</li>
+<li><strong>首卡激活显存滞留过长（High Memory Demand）</strong>：<code>dev0</code>（第 1 张 GPU）必须保留整个 batch 的全部前向激活，直到该 batch 依次穿过所有下游设备并完成全部反向传播回到 <code>dev0</code> 之后才能释放。</li>
+</ol>
+<hr>
+<h2 id="三gpipe-微批次流水线与梯度检查点">三、GPipe 微批次流水线与梯度检查点</h2>
+<h3 id="1-核心思想微批次切分micro-batching">1. 核心思想：微批次切分（Micro-batching）</h3>
+<p>为打破朴素流水线的串行空转，<strong>GPipe</strong>（Huang et al., NeurIPS 2019）提出了一个简洁而关键的机制：<strong>将单个 Mini-batch 切分为 $M$ 个更小的微批次（Micro-batches）</strong>。</p>
+<p>通常，单个 Mini-batch 的大小 $N$ 根据显存容量和单样本前反向开销设定（尽量填满显存并满足优化收敛需求），而每个微批次大小 $N/M$ 可以更小。设系统参数为：</p>
+<ul>
+<li>$K$：模型分区数（即流水线设备数）；</li>
+<li>$M$：微批次数量；</li>
+<li>$L$：模型总层数；</li>
+<li>$N$：Mini-batch 总样本数。</li>
+</ul>
+<p><strong>GPipe 调度协议（All-Forward, All-Backward）</strong>：</p>
+<ol>
+<li><strong>全前向阶段</strong>：每个设备完成第 $m$ 个微批次的本地前向计算 $F_{k, m}$ 后，<strong>立即</strong>将边界激活发送给下一设备 $k+1$，自身马上投入下一个微批次 $F_{k, m+1}$ 的前向计算。</li>
+<li><strong>全反向阶段</strong>：等待所有 $M$ 个微批次的前向传播全部完成后，从末卡开始依次对微批次执行反向传播 $B_{k, m}$（反向时重算本分区前向），并将微批次梯度<strong>立即</strong>回传给上一设备，本地累加各微批次的权重梯度。</li>
+<li><strong>同步参数更新</strong>：所有 $M$ 个微批次的反向梯度全部累加完毕后，各设备同步执行一次 <code>Update</code>。由于梯度严格基于同一版权重计算并累加，GPipe 在数学上与单卡大 Batch 同步 SGD <strong>完全等价</strong>（无梯度陈旧问题）。</li>
+</ol>
+<p>下图展示 $K = 4, M = 4$ 时的 GPipe 时空调度图：</p>
+<pre><code class="hljs language-text">dev3 |           [F3,0][F3,1][F3,2][F3,3][B3,3][B3,2][B3,1][B3,0]           [Update]
+dev2 |       [F2,0][F2,1][F2,2][F2,3]       [B2,3][B2,2][B2,1][B2,0]        [Update]
+dev1 |    [F1,0][F1,1][F1,2][F1,3]  ┌────────┐  [B1,3][B1,2][B1,1][B1,0]    [Update]
+dev0 | [F0,0][F0,1][F0,2][F0,3]     │ Bubble │     [B0,3][B0,2][B0,1][B0,0] [Update]
+     └───────────────────────────────────────────────────────────────────────────────► time step
+</code></pre>
+<h3 id="2-gpipe-气泡开销与显存复杂度推导">2. GPipe 气泡开销与显存复杂度推导</h3>
+<div class="formula-card">
+<div class="box-label">核心方程 · GPipe 气泡占比与峰值激活显存</div>
+<ul>
+<li><strong>气泡时间占比（Bubble Overhead）</strong>：
+\[r_{\text{bubble}}^{\text{GPipe}} = \frac{K - 1}{M + K - 1} = O\!\left(\frac{K - 1}{M + K - 1}\right)\]
+当满足工程经验条件 <strong>$M \ge 4 \times K$</strong> 时，气泡占比严格低于 $\frac{K-1}{5K-1} < 20\%$，可视为可忽略开销。</li>
+<li><strong>通信开销</strong>：仅在相邻分区边界传输激活张量与输入梯度张量。</li>
+<li><strong>峰值激活显存</strong>（结合梯度检查点重计算）：
+\[O(N \times L) \longrightarrow O\!\left(N + \frac{L}{K} \times \frac{N}{M}\right)\]</li>
+</ul>
+</div>
+<details class="details-box"><summary>展开推导：GPipe 气泡公式与 $M \ge 4K$ 阈值验证</summary><div class="details-body"><p>设所有 $K$ 个分区负载均衡，单个微批次在一个分区上的前向耗时为 $t_f$、反向耗时为 $t_b$（通常不含重计算时 $t_b \approx 2 t_f$，含重计算时 $t_b \approx 3 t_f$）：</p>
+<ol>
+<li><strong>单次迭代的理想有效计算时间（单卡工作时长）</strong>：
+每张卡都需要处理全部 $M$ 个微批次的前向和反向：
+\[T_{\text{comp}} = M \cdot (t_f + t_b)\]</li>
+<li><strong>总墙钟时间（Wall-clock Time）</strong>：
+观察 <code>dev0</code>（或总跨度）：
+<ul>
+<li><code>dev0</code> 在第 $0$ 步启动 $F_{0,0}$；最后一个微批次 $F_{0,M-1}$ 在时刻 $M t_f$ 结束，再穿过剩余 $K-1$ 个分区到达末卡完成 $F_{K-1, M-1}$，耗时 $(M + K - 1) t_f$。</li>
+<li>紧接着反向阶段对称进行：末卡连续执行 $M$ 个微批次的反向，最后一个微批次的反向再传回 <code>dev0</code>，耗时 $(M + K - 1) t_b$。</li>
+<li>忽略通信与权重更新微秒级耗时，单步总耗时为：
+\[T_{\text{total}} = (M + K - 1)(t_f + t_b)\]</li>
+</ul>
+</li>
+<li><strong>单卡总空闲时间（Bubble Time）</strong>：
+\[T_{\text{bubble}} = T_{\text{total}} - T_{\text{comp}} = (K - 1)(t_f + t_b)\]</li>
+<li><strong>气泡占比（空闲时间 / 总墙钟时间）</strong>：
+\[r_{\text{bubble}} = \frac{T_{\text{bubble}}}{T_{\text{total}}} = \frac{(K - 1)(t_f + t_b)}{(M + K - 1)(t_f + t_b)} = \frac{K - 1}{M + K - 1}\]
+<blockquote>
+<p><strong>注</strong>：在 Megatron-LM 论文中，气泡常定义为「气泡时间 / 理想计算时间」，即 $\frac{T_{\text{bubble}}}{T_{\text{comp}}} = \frac{K - 1}{M}$。两者单调等价，当 $M = 4K$ 时：$\frac{K-1}{M+K-1} < 20\%$，且 $\frac{K-1}{M} < 25\%$。</p>
+</blockquote>
+</li>
+<li><strong>数值算例（$K = 4$）</strong>：
+<ul>
+<li>朴素流水线（$M = 1$）：$r_{\text{bubble}} = \frac{3}{1+3} = 75\%$（利用率仅 25%）；</li>
+<li>GPipe（$M = 4$）：$r_{\text{bubble}} = \frac{3}{4+3} = 42.9\%$（利用率 57.1%）；</li>
+<li>GPipe（$M = 16 = 4K$）：$r_{\text{bubble}} = \frac{3}{16+3} = 15.8\%$（利用率 84.2%）；</li>
+<li>GPipe（$M = 32$）：$r_{\text{bubble}} = \frac{3}{32+3} = 8.6\%$（利用率 91.4%）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<h3 id="3-gpipe-实测吞吐扩展性tpu-与无高速互联-gpu">3. GPipe 实测吞吐扩展性（TPU 与无高速互联 GPU）</h3>
+<p>下表完整收录 GPipe 论文在不同分区数 $K$ 与微批次数 $M$ 下的归一化训练吞吐（Normalized Training Throughput，以 $K=2, M=1$ 或同组 $K=2$ 为基准）：</p>
+<h4>（1）TPU 集群实测吞吐</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">微批次数 $M$</th>
+<th style="text-align:center">AmoebaNet ($K=2$)</th>
+<th style="text-align:center">AmoebaNet ($K=4$)</th>
+<th style="text-align:center">AmoebaNet ($K=8$)</th>
+<th style="text-align:center">Transformer ($K=2$)</th>
+<th style="text-align:center">Transformer ($K=4$)</th>
+<th style="text-align:center">Transformer ($K=8$)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$M = 1$</strong>（朴素切分）</td>
+<td style="text-align:center">1.00</td>
+<td style="text-align:center">1.13</td>
+<td style="text-align:center">1.38</td>
+<td style="text-align:center">1.00</td>
+<td style="text-align:center">1.07</td>
+<td style="text-align:center">1.30</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$M = 4$</strong></td>
+<td style="text-align:center">1.07</td>
+<td style="text-align:center">1.26</td>
+<td style="text-align:center">1.72</td>
+<td style="text-align:center">1.70</td>
+<td style="text-align:center">3.20</td>
+<td style="text-align:center">4.80</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$M = 32$</strong></td>
+<td style="text-align:center">1.21</td>
+<td style="text-align:center">1.84</td>
+<td style="text-align:center"><strong>3.48</strong></td>
+<td style="text-align:center">1.80</td>
+<td style="text-align:center">3.40</td>
+<td style="text-align:center"><strong>6.30</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h4>（2）无高速互联 GPU 集群实测吞吐（$M = 32$）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">微批次数 $M$</th>
+<th style="text-align:center">AmoebaNet ($K=2$)</th>
+<th style="text-align:center">AmoebaNet ($K=4$)</th>
+<th style="text-align:center">AmoebaNet ($K=8$)</th>
+<th style="text-align:center">Transformer ($K=2$)</th>
+<th style="text-align:center">Transformer ($K=4$)</th>
+<th style="text-align:center">Transformer ($K=8$)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$M = 32$</strong></td>
+<td style="text-align:center">1.00</td>
+<td style="text-align:center">1.70</td>
+<td style="text-align:center"><strong>2.70</strong></td>
+<td style="text-align:center">1.00</td>
+<td style="text-align:center">1.80</td>
+<td style="text-align:center"><strong>3.30</strong></td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box">
+<div class="box-label">实验解读 · 为什么 Transformer 在流水线并行中扩展性远优于 AmoebaNet？</div>
+<p>对比上表数据，在 $K=8, M=32$ 下，Transformer 相比 $K=2, M=1$ 在 TPU 上取得 <strong>6.3×</strong> 吞吐增益（接近理论极限 $4\times$ 卡数扩展再叠加微批次消泡），而 AmoebaNet 仅达 <strong>3.48×</strong>；即使在<strong>没有高速互联</strong>（仅靠 PCIe）的 GPU 上，Transformer 从 2 卡扩到 8 卡仍取得 <strong>3.3×</strong> 加速（4× 卡数达到 82.5% 弱扩展效率）。原因在于两点：</p>
+<ol>
+<li><strong>负载均衡度</strong>：Transformer 由完全同构的 Decoder/Encoder Block 堆叠而成，按层均分极其容易平衡各 Stage 耗时；AmoebaNet 为神经架构搜索生成的异构卷积图，层间计算量差异大导致最慢 Stage 拖累整条流水线；</li>
+<li><strong>极低的边界通信量</strong>：Transformer 相邻层之间只需传递一个形状为 $[b, s, h]$ 的隐藏状态张量，相比层内高计算密度的 GEMM（$O(bsh^2)$），通信耗时占比极低，即便在低速互联上也不易成为瓶颈。</li>
+</ol>
+</div>
+<h3 id="4-压缩-pp-显存梯度检查点gradient-checkpointing-re-materialization">4. 压缩 PP 显存：梯度检查点（Gradient Checkpointing / Re-materialization）</h3>
+<p>在 GPipe 中，所有 $M$ 个微批次都在前向结束后才开始反向，若每张卡都保存其负责的 $L/K$ 层中每一层的完整中间激活，显存开销会随 $M$ 失控。<strong>梯度检查点</strong>（重计算，Re-materialization，Chen et al., 2016）以可控的额外计算换取显存的大幅下降：</p>
+<ul>
+<li><strong>前向传播</strong>：每个加速器仅保存分区边界（或选定检查点）的输出激活，丢弃分区内部的中间激活；</li>
+<li><strong>反向传播</strong>：当第 $k$ 个加速器需要反向求导时，以缓存的边界激活为输入，现场<strong>重新计算</strong>该分区的复合前向函数 $F_k$，恢复中间激活完成求导后立即释放。</li>
+</ul>
+<p>对比 $n$ 层深度网络的三种反向传播策略（以单设备 $n$ 层链式计算图为例）：</p>
+<pre><code class="hljs language-text">[1] Vanilla Backprop（保存全部中间激活）         [2] Memory-poor Backprop（仅存输入，逐层从头重算）
+    ● ─► ○ ─► ○ ─► ○ ─► ○                              ● ─► ○ ─► ○ ─► ○ ─► ○
+         │    │    │    │                                   │    │    │    │
+         ▼    ▼    ▼    ▼                                   ▼    ▼    ▼    ▼
+         ○ ◄─ ○ ◄─ ○ ◄─ ○ ◄─ ○                              ○ ◄─ ○ ◄─ ○ ◄─ ○ ◄─ ○
+    显存: O(n),  计算: O(n)                            显存: O(1),  计算: O(n²)
+
+[3] Gradient Checkpointing（每隔 √n 层缓存检查点 ◎）
+    ● ─► ○ ─► ◎ ─► ○ ─► ○
+         │    │    │    │
+         ▼    ▼    ▼    ▼
+         ○ ◄─ ○ ◄─ ○ ◄─ ○ ◄─ ○
+    显存: O(√n), 计算: O(n)（约增加一次前向开销）
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">策略</th>
+<th style="text-align:center">激活显存复杂度</th>
+<th style="text-align:center">前向节点计算复杂度</th>
+<th style="text-align:left">工程特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Vanilla Backprop</strong>（标准反向）</td>
+<td style="text-align:center">$O(n)$</td>
+<td style="text-align:center">$O(n)$</td>
+<td style="text-align:left">速度最快，但激活显存随深度线性爆炸</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Memory-poor Backprop</strong>（极致省显存）</td>
+<td style="text-align:center">$O(1)$</td>
+<td style="text-align:center">$O(n^2)$</td>
+<td style="text-align:left">反向第 $k$ 层需从头重算前 $k$ 层，深度一大完全不可用</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Gradient Checkpointing</strong>（间隔 $\sqrt{n}$ 设点）</td>
+<td style="text-align:center"><strong>$O(\sqrt{n})$</strong></td>
+<td style="text-align:center"><strong>$O(n)$</strong></td>
+<td style="text-align:left">亚线性显存，仅多付出约 1 次前向（整体约 33%）算力</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>讲义勘误提示</strong>：原课程第 16 页幻灯片中 <code>Memory for activations: O(n)</code> 与 <code>Cash</code> 属于笔误，按每隔 $\sqrt{n}$ 层缓存检查点的策略（Chen et al., 2016），激活显存严格为 <strong>$O(\sqrt{n})$</strong>（而非 $O(n)$），且 <code>Cash</code> 应为 <code>Cache</code>。</p>
+</blockquote>
+<details class="details-box"><summary>展开推导：每隔 $\sqrt{n}$ 层设置检查点的最优性，以及 GPipe 峰值显存公式 $O(N + \frac{L}{K}\frac{N}{M})$</summary><div class="details-body"><h4>（一）检查点间隔为何恰好取 $\sqrt{n}$？</h4>
+<p>设网络有 $n$ 层，每层激活体积为 1 单位、前向计算耗时为 1 单位。若每隔 $c$ 层放置一个检查点，整条链路被划分为 $n/c$ 个段：</p>
+<ol>
+<li><strong>峰值激活显存</strong>：
+<ul>
+<li>全局必须常驻的检查点激活：$n/c$ 个；</li>
+<li>反向传播进入某一段时，需要从该段起点重算段内全部 $c$ 层的激活以供反向求导，瞬时占用 $c$ 个激活槽位；</li>
+<li>合并得总峰值显存：
+\[M(c) = \frac{n}{c} + c\]</li>
+<li>由均值不等式 $\frac{n}{c} + c \ge 2\sqrt{\frac{n}{c} \cdot c} = 2\sqrt{n}$，当且仅当 $\frac{n}{c} = c \implies c = \sqrt{n}$ 时取得全局最小显存：
+\[M_{\min} = 2\sqrt{n} = O(\sqrt{n})\]</li>
+</ul>
+</li>
+<li><strong>前向节点计算量</strong>：
+<ul>
+<li>原始前向传播遍历全部 $n$ 层：$n$ 次节点计算；</li>
+<li>反向传播过程中，每一段（共 $\sqrt{n}$ 段）仅需从本段检查点重算一次段内前向（每段 $\sqrt{n}$ 层）：$\sqrt{n} \times \sqrt{n} = n$ 次节点计算；</li>
+<li>总前向计算量为 $2n = O(n)$（若计入反向 $2n$，总计算量由 $3n$ 变为 $4n$，计算开销仅增加 $33\%$）。</li>
+</ul>
+</li>
+</ol>
+<h4>（二）GPipe 结合分区重计算的峰值激活显存公式</h4>
+<p>设总样本数为 $N$（切成 $M$ 个微批次，每份含 $N/M$ 个样本），模型总层数为 $L$（均分到 $K$ 张卡，每卡 $L/K$ 层）：</p>
+<ul>
+<li><strong>无重计算、无流水线</strong>：保存全部 $N$ 个样本在全部 $L$ 层的激活，显存为 $O(N \times L)$。</li>
+<li><strong>GPipe + 分区边界检查点</strong>：
+<ol>
+<li><strong>跨微批次边界缓存</strong>：在全前向阶段结束时，所有 $M$ 个微批次都已完成前向但未反向，单卡必须保存全部 $M$ 个微批次在<strong>本分区入口</strong>（1 层边界）的激活张量，总体积为 $M \times \frac{N}{M} = O(N)$；</li>
+<li><strong>单微批次反向瞬时重计算缓存</strong>：反向阶段每次仅处理 <strong>1 个</strong>微批次（大小 $N/M$），现场重算并临时保存该微批次在本分区内部 $L/K$ 层的全部激活，瞬时占用 $O\!\left(\frac{L}{K} \times \frac{N}{M}\right)$，该微批次反向结束后立刻释放复用；</li>
+<li><strong>两者叠加即得单卡峰值激活显存</strong>：
+\[O(N \times L) \longrightarrow O\!\left(N + \frac{L}{K} \times \frac{N}{M}\right)\]</li>
+</ol>
+</li>
+</ul>
+</div></details>
+<hr>
+<h2 id="四进阶流水线调度1f1b-与交错式分块interleaved-1f1b">四、进阶流水线调度：1F1B 与交错式分块（Interleaved 1F1B）</h2>
+<h3 id="1-gpipe-的核心瓶颈在途微批次过多导致激活爆显存">1. GPipe 的核心瓶颈：在途微批次过多导致激活爆显存</h3>
+<p>回顾 GPipe 的调度顺序，当 $K = 4, M = 8$ 且单次反向耗时为前向的 2 倍（$t_b = 2 t_f$）时，时间轴如下：</p>
+<pre><code class="hljs language-text">Device 1 | 1 2 3 4 5 6 7 8                         [ 1 ][ 2 ][ 3 ][ 4 ][ 5 ][ 6 ][ 7 ][ 8 ] | 9 ...
+Device 2 |   1 2 3 4 5 6 7 8                   [ 1 ][ 2 ][ 3 ][ 4 ][ 5 ][ 6 ][ 7 ][ 8 ]     |   9 ...
+Device 3 |     1 2 3 4 5 6 7 8             [ 1 ][ 2 ][ 3 ][ 4 ][ 5 ][ 6 ][ 7 ][ 8 ]         |     9 ...
+Device 4 |       1 2 3 4 5 6 7 8 [ 1 ][ 2 ][ 3 ][ 4 ][ 5 ][ 6 ][ 7 ][ 8 ]                   |       9 ...
+         └──────────────────────────────────────────────────────────────────────────────────┴────────► Time
+         (数字 1..8 为 Forward，[ 1 ]..[ 8 ] 为 2 倍宽度的 Backward，竖线处为参数同步更新)
+</code></pre>
+<p>因为 GPipe 坚持「所有微批次全部完成前向后，才开始反向」，在稳态切换点上，<strong>在途微批次</strong>（in-flight micro-batches，已完成前向但尚未完成反向）数量等于整个 $M$（本例为 <strong>8</strong>）。如果为了压缩气泡而将 $M$ 扩大到 32 或 64，所有 32–64 个微批次的激活都必须同时驻留在首卡显存中，极易 OOM。</p>
+<h3 id="2-pipedream-flush-1f1b一前向一反向调度">2. PipeDream-Flush 1F1B（一前向一反向调度）</h3>
+<p><strong>PipeDream-Flush 1F1B</strong>（Narayanan et al., SOSP 2019）提出了一个根本性改进：<strong>尽早启动反向传播（Start backward as soon as possible）</strong>，每完成一个微批次的反向就立刻释放其激活显存，随后再注入一个新的前向微批次。</p>
+<p>调度流程分为三个明确阶段（以 $K=4, M=8, t_b=2t_f$ 为例）：</p>
+<ol>
+<li><strong>Warmup（预热阶段）</strong>：第 $s$ 号设备（$s \in \{0, \dots, K-1\}$）先连续执行 $K - s$ 个微批次的前向（<code>Device 1</code> 做 4 个，<code>Device 2</code> 做 3 个，<code>Device 3</code> 做 2 个，<code>Device 4</code> 做 1 个），使第 1 个微批次抵达末卡并立刻触发反向。</li>
+<li><strong>1F1B Steady State（稳态交替阶段）</strong>：每张卡严格按照「执行 1 次 Backward（立刻释放该微批次激活）$\to$ 执行 1 次 Forward（占用刚释放的显存槽位）」交替推进，使在途微批次数被牢牢锁死在常数上界。</li>
+<li><strong>Cooldown（排空与同步刷新阶段）</strong>：所有 $M$ 个微批次前向完毕后，各卡排空剩余在途微批次的反向传播，最后统一 Flush 并执行参数更新（保证与 GPipe 完全相同的同步 SGD 数学等价性）。</li>
+</ol>
+<pre><code class="hljs language-text">Device 1 | 1 2 3 4         [ 1 ]5[ 2 ]6[ 3 ]7[ 4 ]8[ 5 ][ 6 ][ 7 ][ 8 ] | 9 10 11 12 ...
+Device 2 |   1 2 3     [ 1 ]  [ 2 ]5[ 3 ]6[ 4 ]7[ 5 ]8[ 6 ][ 7 ][ 8 ]   |   9 10 11 ...
+Device 3 |     1 2 3 [ 1 ] [ 2 ]  [ 3 ]5[ 4 ]6[ 5 ]7[ 6 ]8[ 7 ][ 8 ]    |     9 10 ...
+Device 4 |       1 [ 1 ]2[ 2 ]3[ 3 ]4[ 4 ]5[ 5 ]6[ 6 ]7[ 7 ]8[ 8 ]      |       9 [ 9 ] ...
+         └──────────────────────────────────────────────────────────────┴──────────────► Time
+</code></pre>
+<div class="takeaway">
+<div class="box-label">核心辨析 · 1F1B 究竟省了什么，没省什么？</div>
+<ul>
+<li><strong>显著降低峰值激活显存</strong>：在途微批次数从 GPipe 的 $M$ 骤降至<strong>最多 $K$</strong>（准确地说，第 $s$ 号设备最多缓存 $K - s$ 个在途微批次，首卡最多 $K$ 个，末卡仅 1 个）。在 $K=4, M=8$ 示例中，首卡峰值激活显存直接减半（<strong>4 vs 8</strong>）；当 $M = 32, K = 4$ 时，激活显存直接降为原来的 <strong>$1/8$</strong>，且<strong>与微批次数 $M$ 解耦</strong>。</li>
+<li><strong>气泡时间完全不变</strong>：对比 GPipe 与 1F1B 的甘特图末尾同步线，两者的总迭代时间完全相等，气泡占比依然是 $\frac{K-1}{M+K-1}$。1F1B 的吞吐间接收益在于：由于省出了大量显存，工程师可以调大 $M$ 或减少重计算开销，从而间接压低气泡。</li>
+</ul>
+</div>
+<h3 id="3-megatron-lm-交错式-1f1bchunking-amp-interleaved-stages">3. Megatron-LM 交错式 1F1B（Chunking &amp; Interleaved Stages）</h3>
+<p>既然标准 1F1B 没有改变气泡占比 $\frac{K-1}{M+K-1}$，如何在不无限增大全局 Batch（增大 $M$）的前提下<strong>直接削减流水线气泡</strong>？<strong>Megatron-LM</strong>（Narayanan et al., SC 2021）提出了<strong>层分块与虚拟阶段交错（Chunking Model Layers &amp; Interleaving Stages）</strong>。</p>
+<p>核心操作：不再将连续的 $L/K$ 层一次性赋给某张 GPU，而是把模型切分为 $v \cdot K$ 个更小的<strong>模型块（Model Chunks / Virtual Pipeline Stages）</strong>，每张 GPU 负责 $v$ 个非连续的模型块，按轮询（Round-Robin）方式交错执行。</p>
+<p>以讲义中 <strong>4 台设备、16 层模型、$v = 2$ 分块</strong>为例，映射关系如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">设备</th>
+<th style="text-align:center">Chunk 1（第一轮前向 / 第二轮反向）</th>
+<th style="text-align:center">Chunk 2（第二轮前向 / 第一轮反向）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>Device 1</strong></td>
+<td style="text-align:center">Layers <code>1, 2</code></td>
+<td style="text-align:center">Layers <code>9, 10</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Device 2</strong></td>
+<td style="text-align:center">Layers <code>3, 4</code></td>
+<td style="text-align:center">Layers <code>11, 12</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Device 3</strong></td>
+<td style="text-align:center">Layers <code>5, 6</code></td>
+<td style="text-align:center">Layers <code>13, 14</code></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Device 4</strong></td>
+<td style="text-align:center">Layers <code>7, 8</code></td>
+<td style="text-align:center">Layers <code>15, 16</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>因为每个 Chunk 的层数缩减为原来的 $1/v$（这里为 $1/2$），单个 Chunk 的前向和反向耗时同步缩减为 $t_f/v$ 与 $t_b/v$。微批次 <code>1, 2, 3, 4</code> 穿过 4 张卡的 Chunk 1 仅需 $4 \times (t_f/2)$ 时间，即可立即折返 Device 1 开始执行 Chunk 2 的前向；在微批次 <code>1</code> 完成 Device 4 的 Chunk 2 前向后，反向传播提前一半时间启动，大幅填补中间空闲区。</p>
+<div class="formula-card">
+<div class="box-label">核心方程 · Interleaved 1F1B 的气泡缩减与通信代价</div>
+<p>设设备数为 $K$、微批次数为 $M$（要求 $M$ 为 $K$ 的整数倍）、每张设备分配 $v$ 个交错模型块（Virtual Pipeline Size = $v$）：</p>
+<ul>
+<li><strong>气泡时间缩减 $v$ 倍</strong>：
+\[T_{\text{bubble}}^{\text{Interleaved}} = \frac{(K - 1)(t_f + t_b)}{v}, \qquad \frac{T_{\text{bubble}}^{\text{Interleaved}}}{T_{\text{comp}}} = \frac{K - 1}{v \cdot M}\]</li>
+<li><strong>点对点通信总量增加 $v$ 倍</strong>：模型跨设备边界从 $K - 1$ 处增加到 $v \cdot K - 1$ 处（含尾卡 Chunk 1 回传至首卡 Chunk 2 的跨节点边），每步 P2P 通信流量变为标准 1F1B 的 <strong>$v\times$</strong>。</li>
+<li><strong>峰值激活显存微增</strong>：由于首卡需先完成 Chunk 1 的多批预热再等待 Chunk 2 反向回流，首卡峰值激活显存约为标准 1F1B 的 $1 + \frac{K - 1}{K \cdot v}$ 倍（在 $K=4, v=2$ 时约增加 $37.5\%$）。</li>
+</ul>
+</div>
+<details class="details-box"><summary>展开推导：为什么 Interleaved 1F1B 能把气泡精确压低为 $1/v$？</summary><div class="details-body"><ol>
+<li><strong>单块耗时</strong>：原来整张卡承担 $L/K$ 层，耗时 $(t_f, t_b)$；拆分为 $v$ 个等大 Chunk 后，单个 Chunk 承担 $L/(vK)$ 层，前向耗时 $t'_f = t_f / v$，反向耗时 $t'_b = t_b / v$。</li>
+<li><strong>流水线填充延迟（Startup Latency）</strong>：在微批次 <code>1</code> 抵达末卡执行完最后一个 Chunk 之前，每张卡上的启动阶梯步长由 $t_f$ 缩减为 $t_f / v$；具体到每张卡，在全部 $M$ 个微批次穿过 $v$ 个 Chunk 的过程中，首尾阶梯引入的不可填满气泡恰好为 $(K - 1)(t'_f + t'_b) = \frac{K - 1}{v}(t_f + t_b)$。</li>
+<li><strong>有效计算总量不变</strong>：每张卡仍需处理 $M$ 个微批次 $\times v$ 个 Chunk，总有效计算时间为 $M \cdot v \cdot (t'_f + t'_b) = M (t_f + t_b)$。</li>
+<li><strong>气泡/计算比</strong>：
+\[\frac{T_{\text{bubble}}^{\text{Interleaved}}}{T_{\text{comp}}} = \frac{\frac{K-1}{v}(t_f + t_b)}{M(t_f + t_b)} = \frac{K - 1}{v \cdot M}\]
+当 $v = 2$ 时气泡直接减半；代价是每个微批次必须经历 $v$ 轮环形设备流转，跨卡激活/梯度 P2P 传输次数扩大 $v$ 倍。因此在高带宽互联集群中，$v$ 通常取 2–4 并在计算与通信间寻找最佳平衡点。</li>
+</ol>
+</div></details>
+<h3 id="4-四种流水线并行策略横向对比">4. 四种流水线并行策略横向对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">调度策略</th>
+<th style="text-align:center">气泡 / 计算比（$\frac{T_{\text{bubble}}}{T_{\text{comp}}}$）</th>
+<th style="text-align:center">首卡峰值在途微批次数</th>
+<th style="text-align:center">P2P 通信量（相对基准）</th>
+<th style="text-align:center">梯度同步语义</th>
+<th style="text-align:left">核心工程取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Naïve PP</strong>（朴素切分）</td>
+<td style="text-align:center">$K - 1$</td>
+<td style="text-align:center">$1$（整批）</td>
+<td style="text-align:center">$1\times$</td>
+<td style="text-align:center">严格同步</td>
+<td style="text-align:left">实现最简，但 GPU 利用率仅 $1/K$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPipe</strong>（全前向全反向）</td>
+<td style="text-align:center">$\dfrac{K - 1}{M}$</td>
+<td style="text-align:center">$M$</td>
+<td style="text-align:center">$1\times$</td>
+<td style="text-align:center">严格同步</td>
+<td style="text-align:left">需设 $M \ge 4K$ 消泡，但激活显存随 $M$ 线性膨胀</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>PipeDream-Flush 1F1B</strong></td>
+<td style="text-align:center">$\dfrac{K - 1}{M}$</td>
+<td style="text-align:center"><strong>$K$</strong></td>
+<td style="text-align:center">$1\times$</td>
+<td style="text-align:center">严格同步</td>
+<td style="text-align:left"><strong>峰值激活显存与 $M$ 解耦</strong>，气泡与 GPipe 持平</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Interleaved 1F1B</strong></td>
+<td style="text-align:center"><strong>$\dfrac{K - 1}{v \cdot M}$</strong></td>
+<td style="text-align:center">$\approx K\!\left(1 + \frac{K-1}{Kv}\right)$</td>
+<td style="text-align:center"><strong>$v\times$</strong></td>
+<td style="text-align:center">严格同步</td>
+<td style="text-align:left">以 $v\times$ P2P 通信与少量额外显存换取气泡降为 $1/v$</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="五流水线并行系统实现与-pytorch-原生架构">五、流水线并行系统实现与 PyTorch 原生架构</h2>
+<h3 id="1-底层调度指令流剖析shallowspeed-实现">1. 底层调度指令流剖析（ShallowSpeed 实现）</h3>
+<p>从工程角度看，流水线调度器本质上是一个为每个 Rank 生成有序原语指令队列（Instruction Schedule）的状态机。以下完整保留 <code>shallowspeed</code>（<code>https://github.com/siboehm/shallowspeed</code>）的 GPipe 调度实现：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">minibatch_steps</span>(<span class="hljs-params">self</span>):
+    <span class="hljs-keyword">yield</span> [ZeroGrad()]
+
+    <span class="hljs-comment"># STAGE 1: First, we FWD all microbatches</span>
+    <span class="hljs-keyword">for</span> microbatch_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.num_micro_batches):
+        <span class="hljs-keyword">yield</span> <span class="hljs-variable language_">self</span>.steps_FWD_microbatch(microbatch_id)
+
+    <span class="hljs-comment"># at this position, all microbatches are in flight and</span>
+    <span class="hljs-comment"># memory demand is highest</span>
+
+    <span class="hljs-comment"># STAGE 2: Then, we BWD all microbatches</span>
+    <span class="hljs-keyword">for</span> microbatch_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">reversed</span>(<span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.num_micro_batches)):
+        <span class="hljs-keyword">yield</span> <span class="hljs-keyword">from</span> <span class="hljs-variable language_">self</span>.steps_BWD_microbatch(microbatch_id)
+
+    <span class="hljs-comment"># updating the weights is the last step of processing any batch</span>
+    <span class="hljs-keyword">yield</span> [OptimizerStep()]
+</code></pre>
+<p>前向微批次指令生成（注意 <code>SendActivations()</code> 必须采用<strong>非阻塞通信</strong>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">steps_FWD_microbatch</span>(<span class="hljs-params">self, microbatch_id</span>):
+    cmds = []
+    <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.is_first_stage:
+        <span class="hljs-comment"># first pipeline stage loads data from disk</span>
+        cmds.append(LoadMicroBatchInput(microbatch_id=microbatch_id))
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-comment"># all other stages receive activations from prev pipeline stage</span>
+        cmds.append(RecvActivations())
+
+    cmds.append(Forward(microbatch_id=microbatch_id))
+
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.is_last_stage:
+        <span class="hljs-comment"># all but the last pipeline stage send their output to next stage</span>
+        <span class="hljs-comment"># 关键：必须为 non-blocking（异步 isend），避免阻塞本卡下一微批次前向</span>
+        cmds.append(SendActivations())
+    <span class="hljs-keyword">return</span> cmds
+</code></pre>
+<p>反向微批次指令生成（注意在最后一个反向微批次中交错重叠数据并行 AllReduce）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">steps_BWD_microbatch</span>(<span class="hljs-params">self, microbatch_id</span>):
+    cmds = []
+    <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.is_last_stage:
+        <span class="hljs-comment"># last pipeline stage loads data from disk</span>
+        cmds.append(LoadMicroBatchTarget(microbatch_id=microbatch_id))
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-comment"># all other stages wait to receive grad from prev stage</span>
+        cmds.append(RecvOutputGrad())
+
+    <span class="hljs-comment"># the first microBatch is the last one that goes through backward pass</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.is_first_microbatch(microbatch_id):
+        <span class="hljs-comment"># interleaved backprop and AllReduce during last microBatch of BWD</span>
+        cmds.append(BackwardGradAllReduce(microbatch_id=microbatch_id))
+    <span class="hljs-keyword">else</span>:
+        cmds.append(BackwardGradAcc(microbatch_id=microbatch_id))
+
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.is_first_stage:
+        <span class="hljs-comment"># all but first pipeline stage send their input grad to prev stage</span>
+        cmds.append(SendInputGrad())
+    <span class="hljs-keyword">yield</span> cmds
+</code></pre>
+<div class="intuition-box">
+<div class="box-label">工程关键细节 · 三处不可忽视的并发机制</div>
+<ol>
+<li><strong>为什么 <code>SendActivations()</code> 必须是非阻塞（Non-blocking）？</strong> 若使用阻塞发送，当下游 Stage 正在执行自己的前向计算、尚未投递对应 <code>Recv</code> 时，上游发送方会被迫停顿，无法启动下一个微批次的 <code>Forward</code>；在 1F1B 中相邻双向同步发送甚至会直接触发通信死锁（Deadlock）。因此工业实现统一使用 <code>dist.isend</code> / <code>dist.irecv</code> 或 <code>dist.batch_isend_irecv</code>。</li>
+<li><strong>为什么反向采用 <code>reversed(range(num_micro_batches))</code>？</strong> 后进先出（LIFO）使得最后一个刚完成前向的微批次马上在末卡启动反向，缩短首尾切换延迟；同时第 <code>0</code> 号微批次成为最后一个执行反向的微批次。</li>
+<li><strong>跨并行维度的通信重叠（<code>BackwardGradAllReduce</code>）</strong>：当流水线并行与数据并行（DP）联用时，前 $M-1$ 个微批次仅在本地累加梯度（<code>BackwardGradAcc</code>，无需同步），直到最后一个微批次（<code>microbatch_id == 0</code>）反向时，才逐层触发梯度桶的 <code>AllReduce</code> 与反向计算重叠，彻底省去 $M-1$ 次冗余同步。</li>
+</ol>
+</div>
+<h3 id="2-pytorch-原生支持torchdistributedpipelining">2. PyTorch 原生支持：<code>torch.distributed.pipelining</code></h3>
+<p>PyTorch 官方提供了标准流水线并行库 <code>torch.distributed.pipelining</code>（文档：<code>https://pytorch.org/docs/main/distributed.pipelining.html</code>），将流水线构建解耦为<strong>两个清晰阶段</strong>：</p>
+<ol>
+<li><strong>构建 <code>PipelineStage</code></strong>：支持手动切分模型（Manual Splitting）或基于图追踪的自动切分（Automatic Splitting）；</li>
+<li><strong>绑定 <code>PipelineSchedule</code> 执行</strong>：内置 <code>ScheduleGPipe</code>、<code>Schedule1F1B</code>、<code>ScheduleInterleaved1F1B</code> 等调度器，自动完成微批次切分与跨卡通信编排。</li>
+</ol>
+<h4>第一步：编写可安全裁剪的 <code>Transformer</code> 模块</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Transformer</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, model_args: ModelArgs</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.tok_embeddings = nn.Embedding(...)
+        <span class="hljs-comment"># Using a ModuleDict lets us delete layers without affecting names,</span>
+        <span class="hljs-comment"># ensuring checkpoints will correctly save and load.</span>
+        <span class="hljs-variable language_">self</span>.layers = torch.nn.ModuleDict()
+        <span class="hljs-keyword">for</span> layer_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(model_args.n_layers):
+            <span class="hljs-variable language_">self</span>.layers[<span class="hljs-built_in">str</span>(layer_id)] = TransformerBlock(...)
+        <span class="hljs-variable language_">self</span>.output = nn.Linear(...)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, tokens: torch.Tensor</span>):
+        <span class="hljs-comment"># Handling layers being &#x27;None&#x27; at runtime enables easy pipeline splitting</span>
+        h = <span class="hljs-variable language_">self</span>.tok_embeddings(tokens) <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.tok_embeddings <span class="hljs-keyword">else</span> tokens
+        <span class="hljs-keyword">for</span> layer <span class="hljs-keyword">in</span> <span class="hljs-variable language_">self</span>.layers.values():
+            h = layer(h, <span class="hljs-variable language_">self</span>.freqs_cis)
+        h = <span class="hljs-variable language_">self</span>.norm(h) <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.norm <span class="hljs-keyword">else</span> h
+        output = <span class="hljs-variable language_">self</span>.output(h).<span class="hljs-built_in">float</span>() <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.output <span class="hljs-keyword">else</span> h
+        <span class="hljs-keyword">return</span> output
+</code></pre>
+<blockquote>
+<p><strong>为什么用 <code>nn.ModuleDict</code> 而不是 <code>nn.ModuleList</code>？</strong> 如果使用 <code>ModuleList</code> 删除前面的层（例如 Stage 1 删除第 <code>0</code> 层），后续层的索引会自动前移重编号（<code>layers.1</code> 变成 <code>layers.0</code>），导致分布式保存与加载 Checkpoint 时参数键名错位。使用以字符串层号为键的 <code>nn.ModuleDict</code>，删除任意层后保留层的参数名称保持绝对不变。</p>
+</blockquote>
+<h4>第二步：利用 <code>meta</code> 设备零显存初始化并构建 <code>PipelineStage</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> torch.distributed.pipelining <span class="hljs-keyword">import</span> PipelineStage
+
+<span class="hljs-keyword">with</span> torch.device(<span class="hljs-string">&quot;meta&quot;</span>):
+    <span class="hljs-keyword">assert</span> num_stages == <span class="hljs-number">2</span>, <span class="hljs-string">&quot;This is a simple 2-stage example&quot;</span>
+    <span class="hljs-comment"># we construct the entire model, then delete the parts we do not need for this stage</span>
+    <span class="hljs-comment"># in practice, this can be done using a helper function that automatically divides up layers across stages.</span>
+    model = Transformer()
+    <span class="hljs-keyword">if</span> stage_index == <span class="hljs-number">0</span>:  <span class="hljs-comment"># prepare the first stage model</span>
+        <span class="hljs-keyword">del</span> model.layers[<span class="hljs-string">&quot;1&quot;</span>]
+        model.norm = <span class="hljs-literal">None</span>
+        model.output = <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">elif</span> stage_index == <span class="hljs-number">1</span>:  <span class="hljs-comment"># prepare the second stage model</span>
+        model.tok_embeddings = <span class="hljs-literal">None</span>
+        <span class="hljs-keyword">del</span> model.layers[<span class="hljs-string">&quot;0&quot;</span>]
+
+stage = PipelineStage(model, stage_index, num_stages, device)
+</code></pre>
+<blockquote>
+<p><strong><code>with torch.device(&quot;meta&quot;):</code> 的系统价值</strong>：对于百亿/千亿参数模型，无法先在单张 GPU（甚至单机 CPU 内存）上实例化完整权重再删除多余层。<code>meta</code> 设备只追踪张量形状与数据类型、<strong>分配 0 字节物理显存</strong>；裁掉非本阶段子模块后，仅对保留的局部层物化（Materialize）到目标 GPU 显存中。</p>
+</blockquote>
+<h4>第三步：绑定 <code>ScheduleGPipe</code> 自动微批次调度</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> torch.distributed.pipelining <span class="hljs-keyword">import</span> ScheduleGPipe
+
+<span class="hljs-comment"># Create a schedule</span>
+schedule = ScheduleGPipe(stage, n_microbatches)
+
+<span class="hljs-comment"># Input data (whole batch)</span>
+x = torch.randn(batch_size, in_dim, device=device)
+
+<span class="hljs-comment"># Run the pipeline with input `x`; `x` will be divided into microbatches automatically</span>
+<span class="hljs-keyword">if</span> rank == <span class="hljs-number">0</span>:
+    schedule.step(x)
+<span class="hljs-keyword">else</span>:
+    output = schedule.step()
+</code></pre>
+<hr>
+<h2 id="六张量并行tensor-parallelism-megatron-lm">六、张量并行（Tensor Parallelism · Megatron-LM）</h2>
+<p>当单层权重本身极其庞大，或者希望在单机多卡内消除流水线气泡、同时加速单个微批次的计算延迟时，就需要进入算子内部切分权重矩阵与激活计算——即 <strong>张量并行（Tensor Parallelism, TP）</strong>。</p>
+<h3 id="1-分块矩阵乘法的两种基本切分方式">1. 分块矩阵乘法的两种基本切分方式</h3>
+<p>设矩阵乘法 $C = A \cdot B$，在 2 张 GPU 上有两种基本分块恒等式：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">切分模式</th>
+<th style="text-align:left">矩阵切分形式</th>
+<th style="text-align:left">各卡局部计算</th>
+<th style="text-align:center">汇总所需集合通信</th>
+<th style="text-align:left">典型用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>列并行（Column Parallel）</strong></td>
+<td style="text-align:left">$A$ 复制，$B = [B_1, B_2]$ 按列切分</td>
+<td style="text-align:left">GPU1 算 $C_1 = A B_1$<br>GPU2 算 $C_2 = A B_2$</td>
+<td style="text-align:center"><code>AllGather</code>（若下游需要完整 $C$）；<strong>若下游接逐元素激活或行并行，则无需通信</strong></td>
+<td style="text-align:left">FFN 第一层、Attention $W_Q, W_K, W_V$、Output Embedding</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>行并行（Row Parallel）</strong></td>
+<td style="text-align:left">$A = [A_1, A_2]$ 按列切分，$B = \begin{bmatrix}B_1 \\ B_2\end{bmatrix}$ 按行切分</td>
+<td style="text-align:left">GPU1 算 $C_1 = A_1 B_1$<br>GPU2 算 $C_2 = A_2 B_2$</td>
+<td style="text-align:center"><strong><code>AllReduce</code>（Sum）</strong> 得到 $C = C_1 + C_2$</td>
+<td style="text-align:left">FFN 第二层、Attention 输出投影 $W_O$</td>
+</tr>
+</tbody>
+</table></div>
+<p>以讲义第 28 页双卡列切分为例：</p>
+<pre><code class="hljs language-text">单卡计算：        A (2×2)  ·  B (2×4)  =  C (2×4)
+
+双卡列并行：      A (GPU1, GPU2 均有完整副本)
+                  · [ B1 (GPU1, 2×2) | B2 (GPU2, 2×2) ]
+                  = [ C1 (GPU1, 2×2) | C2 (GPU2, 2×2) ]  ──(AllGather)──►  C = [C1, C2] (GPU1, GPU2)
+</code></pre>
+<h3 id="2-ffnmlp层的张量并行为什么必须先列并行后行并行">2. FFN（MLP）层的张量并行：为什么必须「先列并行，后行并行」？</h3>
+<p>标准 Transformer 的 MLP（FFN）包含两次大型线性变换（$H \to 4H \to H$）、一次 GeLU 非线性激活和一次 Dropout：</p>
+<p>\[Y = \text{GeLU}(X A), \qquad Z = \text{Dropout}(Y B)\]</p>
+<h4>反例：为什么不能对第一层 $A$ 采用行切分？</h4>
+<p>若按行切分 $A = \begin{bmatrix}A_1 \\ A_2\end{bmatrix}$ 并同步切分输入 $X = [X_1, X_2]$，则矩阵乘变为 $X A = X_1 A_1 + X_2 A_2$。由于 <strong>GeLU 是非线性函数</strong>，分配律不成立：</p>
+<p>\[\text{GeLU}(X_1 A_1 + X_2 A_2) \neq \text{GeLU}(X_1 A_1) + \text{GeLU}(X_2 A_2)\]</p>
+<p>因此，为了得到正确的 GeLU 输入，必须在第一层矩阵乘后<strong>强行插入一次 <code>AllReduce</code></strong> 汇总 $X_1 A_1 + X_2 A_2$，才能执行 GeLU，白白多出一次昂贵的全局通信！</p>
+<h4>Megatron-LM 最优解：第一层列并行 $A = [A_1, A_2]$ + 第二层行并行 $B = \begin{bmatrix}B_1 \\ B_2\end{bmatrix}$</h4>
+<p>将第一层权重按<strong>列</strong>切分 $A = [A_1, A_2]$，第二层权重按<strong>行</strong>切分 $B = \begin{bmatrix}B_1 \\ B_2\end{bmatrix}$：</p>
+<ol>
+<li><strong>输入分发（算子 $f$）</strong>：各 GPU 均持有完整输入 $X$（前向 $f$ 为恒等映射）。</li>
+<li><strong>第一层 + GeLU（零通信！）</strong>：因为 GeLU 是<strong>逐元素</strong>（Elementwise）操作，对列拼接矩阵满足可交换性：
+\[[Y_1, Y_2] = \bigl[\text{GeLU}(X A_1),\; \text{GeLU}(X A_2)\bigr] = \text{GeLU}\bigl([X A_1, X A_2]\bigr)\]
+GPU1 独立计算 $Y_1 = \text{GeLU}(X A_1)$，GPU2 独立计算 $Y_2 = \text{GeLU}(X A_2)$，<strong>不需要任何 AllReduce</strong>！</li>
+<li><strong>第二层局部乘积 + 输出汇总（算子 $g$）</strong>：输出 $[Y_1, Y_2]$ 天然已经按列切分，恰好直接匹配第二层按行切分的权重 $B = \begin{bmatrix}B_1 \\ B_2\end{bmatrix}$：
+\[Z_{\text{pre}} = Y B = \begin{bmatrix} Y_1 & Y_2 \end{bmatrix} \begin{bmatrix} B_1 \\ B_2 \end{bmatrix} = Y_1 B_1 + Y_2 B_2\]
+GPU1 算 $Z_1 = Y_1 B_1$，GPU2 算 $Z_2 = Y_2 B_2$，最后经算子 $g$ 执行<strong>仅 1 次 <code>AllReduce</code></strong>（Sum）得到完整 $Z_{\text{pre}}$，再经 Dropout 得到 $Z$。</li>
+</ol>
+<pre><code class="hljs language-text">         ┌──► X ──► [ X A1 ] ──► [GeLU] ──► Y1 ──► [ Y1 B1 ] ──► Z1 ──┐   (GPU 1)
+X ──► [f]                                                             ├──► [g] ──► [Dropout] ──► Z
+         └──► X ──► [ X A2 ] ──► [GeLU] ──► Y2 ──► [ Y2 B2 ] ──► Z2 ──┘   (GPU 2)
+               └─── Column-Parallel A ───┘    └─── Row-Parallel B ───┘
+                    (中间无 AllReduce!)             (末尾 1 次 AllReduce)
+</code></pre>
+<div class="formula-card">
+<div class="box-label">核心机制 · 共轭通信算子 $f$ 与 $g$ 的前反向对称性</div>
+<p>Megatron-LM 用一对互为共轭的自定义自动微分算子 $f$ 和 $g$ 完整刻画前向与反向的全部张量并行同步：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">算子</th>
+<th style="text-align:left">前向传播（Forward）</th>
+<th style="text-align:left">反向传播（Backward）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$f$</strong>（入口）</td>
+<td style="text-align:left"><strong>Identity</strong>（恒等拷贝，0 通信）</td>
+<td style="text-align:left"><strong><code>AllReduce</code>（Sum）</strong>（归约各卡对共享输入 $X$ 的梯度）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$g$</strong>（出口）</td>
+<td style="text-align:left"><strong><code>AllReduce</code>（Sum）</strong>（汇总各卡局部矩阵乘结果）</td>
+<td style="text-align:left"><strong>Identity</strong>（恒等传递完整上游梯度，0 通信）</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<details class="details-box"><summary>展开推导：为什么反向传播中 $f$ 必须是 AllReduce、而 $g$ 必须是 Identity？</summary><div class="details-body"><p>设总损失函数为 $\mathcal{L}$，下游传回的完整输出梯度为 $\nabla Z = \frac{\partial \mathcal{L}}{\partial Z_{\text{pre}}}$（在所有 GPU 上相同），我们来显式求导：</p>
+<ol>
+<li><strong>穿过算子 $g$（$Z_{\text{pre}} = \sum_{i=1}^{t} Z_i$）</strong>：
+根据求和操作的导数法则：
+\[\frac{\partial \mathcal{L}}{\partial Z_i} = \frac{\partial \mathcal{L}}{\partial Z_{\text{pre}}} \cdot \frac{\partial Z_{\text{pre}}}{\partial Z_i} = \nabla Z \cdot I = \nabla Z\]
+可见每张 GPU 需要的局部输出梯度 $\nabla Z_i$ 就是完整的 $\nabla Z$，无需任何跨卡通信，故 <strong>$g$ 的反向是 Identity</strong>。</li>
+<li><strong>穿过第二层行并行（$Z_i = Y_i B_i$）与 GeLU（$Y_i = \text{GeLU}(U_i)$，其中 $U_i = X A_i$）</strong>：
+<ul>
+<li>GPU $i$ 本地独立计算权重梯度与局部隐藏梯度（0 通信）：
+\[\nabla B_i = Y_i^\top (\nabla Z), \qquad \nabla Y_i = (\nabla Z) B_i^\top, \qquad \nabla U_i = \nabla Y_i \odot \text{GeLU}'(U_i)\]</li>
+<li>GPU $i$ 本地独立计算第一层权重梯度（0 通信）：
+\[\nabla A_i = X^\top (\nabla U_i)\]</li>
+<li>GPU $i$ 算出本分片对共享输入 $X$ 的局部偏导贡献：
+\[(\nabla X)_i = (\nabla U_i) A_i^\top\]</li>
+</ul>
+</li>
+<li><strong>穿过算子 $f$（$X$ 被扇出复制到 $t$ 张卡）</strong>：
+由多元链式法则，共享输入 $X$ 的完整梯度必须把所有并行分支的贡献相加：
+\[\nabla X = \sum_{i=1}^{t} (\nabla U_i) A_i^\top = \sum_{i=1}^{t} (\nabla X)_i\]
+因此必须在此处执行一次全局求和归约——即 <strong>$f$ 的反向是 <code>AllReduce</code>（Sum）</strong>！</li>
+</ol>
+</div></details>
+<h3 id="3-multi-head-self-attention-层的张量并行">3. Multi-Head Self-Attention 层的张量并行</h3>
+<p>多头自注意力天然具备跨头独立性，正好复用与 FFN 完全相同的「<strong>先列并行、后行并行</strong>」模板：</p>
+<ol>
+<li><strong>Q / K / V 投影按列（按注意力头）切分</strong>：
+将 $W_Q, W_K, W_V$ 均按列均分到 $t$ 张 GPU 上，使每张 GPU 负责 $n_{\text{heads}} / t$ 个完整的注意力头，得到分片：
+\[Q = [Q_1, Q_2], \qquad K = [K_1, K_2], \qquad V = [V_1, V_2]\]</li>
+<li><strong>头内注意力计算（零通信！）</strong>：
+每个注意力头的点积注意力 $\text{Softmax}\!\left(\frac{Q_i K_i^\top}{\sqrt{d_k}}\right) V_i$ 完全独立于其他头，GPU1 和 GPU2 各自在本地完成 $Q_i, K_i, V_i$ 矩阵乘、Softmax、Attention Dropout 并输出 $Y_1, Y_2$，<strong>无需 AllReduce</strong>。</li>
+<li><strong>输出投影 $B = W_O = \begin{bmatrix}B_1 \\ B_2\end{bmatrix}$ 按行切分</strong>：
+每张 GPU 独立计算 $Z_i = Y_i B_i$，再通过算子 $g$ 执行 <strong>1 次 <code>AllReduce</code></strong> 汇总后接 Dropout 输出 $Z$。</li>
+</ol>
+<pre><code class="hljs language-text">         ┌──► X ──► [Q1, K1, V1] ──► [Attn + Softmax + Dropout] ──► Y1 ──► [Y1 B1] ──► Z1 ──┐ (GPU 1)
+X ──► [f]                                                                                   ├──► [g] ──► [Dropout] ──► Z
+         └──► X ──► [Q2, K2, V2] ──► [Attn + Softmax + Dropout] ──► Y2 ──► [Y2 B2] ──► Z2 ──┘ (GPU 2)
+               └────────── 按列（按 Head）切分，零通信 ──────────┘    └── 行切分 W_O ──┘
+</code></pre>
+<blockquote>
+<p><strong>约束条件</strong>：张量并行度 $t$ 必须整除总注意力头数 $n_h$；对于采用分组查询注意力（GQA，详见 <a href="../lec05-llm-architecture/">Lecture 05 · LLM 架构</a>）的现代模型，若 $t$ 超过 KV 头数 $n_{kv}$，则需在多张卡间复制部分 KV 头权重。</p>
+</blockquote>
+<h3 id="4-embedding-层融合交叉熵与非并行算子">4. Embedding 层、融合交叉熵与非并行算子</h3>
+<h4>（1）Input Embedding 与 Output Embedding（词表并行）</h4>
+<p>在大词表模型（如 $V = 50\text{k} \sim 150\text{k}$）中，嵌入矩阵 $E \in \mathbb{R}^{H \times V}$ 参数量巨大（且输入/输出嵌入常共享权重），也需跨 GPU 切分：</p>
+<ul>
+<li><strong>Input Embedding（输入嵌入层）</strong>：
+将权重按列（沿词表维度 $V$）切分为 $E = [E_1, E_2]$（每张 GPU 保存 $V/t$ 个词元的嵌入向量）。给定输入 token 序列，每张卡仅查找属于自身词表区间的 token，区间外的位置掩码置零，随后执行 <strong>1 次 <code>AllReduce</code>（Sum）</strong> 即可合成完整的输入嵌入张量。</li>
+<li><strong>Output Embedding（输出线性层）与融合 Cross-Entropy</strong>：
+采用同样的列切分权重 $E = [E_1, E_2]$，各卡并行执行矩阵乘得到局部词表 Logits：
+\[\text{GEMM: } [Y_1, Y_2] = [X E_1,\; X E_2]\]
+若直接将 $[Y_1, Y_2]$ 通过 <code>AllGather</code> 拼成完整词表 Logits 再算 Softmax + Cross-Entropy，通信张量尺寸高达 $[b, s, V]$（例如 $b=4, s=4096, V=128\text{k}$ 时单次 FP16 张量达 <strong>4.2 GB</strong>！）。
+<strong>关键优化：将 Output Embedding 与 Cross-Entropy Loss 算子融合（Parallel Cross-Entropy）</strong>。各卡仅在本地计算局部最大 logit、局部指数和与目标词元 logit，仅需跨卡归约极小的标量统计量（全局 $\max$、全局 $\sum \exp$ 与目标类概率/损失），将通信量从 $O(b \cdot s \cdot V)$ 骤降至 <strong>$O(b \cdot s)$</strong>（如需对外输出完整概率分布时再视情况执行 <code>AllGather</code>）。</li>
+</ul>
+<h4>（2）LayerNorm、Dropout 与残差连接</h4>
+<ul>
+<li><strong>跨卡复制执行（Duplicate across GPUs）</strong>：<code>LayerNorm</code>、非并行区的 <code>Dropout</code> 与残差连接（Residual Connections）本身参数量极小（仅 $O(h)$），切分不仅省不下多少参数显存，反而引入额外同步；因此在标准 Megatron-LM TP 中，这些算子在所有 TP GPU 上<strong>直接复制执行</strong>。</li>
+<li><strong>独立参数优化</strong>：每个模型并行 Worker 只持有并独立更新属于自己的那一份权重切片（对应优化器状态也自动按 $1/t$ 切分，无需跨 TP 组做权重 AllReduce）。</li>
+<li><strong>Dropout 随机数种子一致性</strong>：在复制区域（如残差连接前的 Dropout），所有 TP GPU 必须使用<strong>相同的 RNG 种子</strong>以确保各卡得到完全一致的激活；在并行分支内部（如 Attention Dropout），各卡使用<strong>不同的 RNG 种子</strong>以保证不同注意力头独立随机失活。</li>
+</ul>
+<blockquote>
+<p><strong>工程延伸（Sequence Parallelism）</strong>：尽管 LayerNorm 与 Dropout 参数极小，但它们缓存的<strong>激活张量</strong> $[b, s, h]$ 在各卡上仍存在 $t$ 份冗余。Megatron-LM v3 通过在 LayerNorm/Dropout 区间沿序列维度 $s$ 切分激活，将前反向的 <code>AllReduce</code> 拆解为 <code>ReduceScatter</code>（进入 LayerNorm 前）+ <code>AllGather</code>（进入 Attention/FFN 前），在<strong>总通信量严格不变</strong>的前提下将这部分激活显存也降为 $1/t$。</p>
+</blockquote>
+<h3 id="5-定量分析单层-transformer-的-tp-通信量与带宽门槛">5. 定量分析：单层 Transformer 的 TP 通信量与带宽门槛</h3>
+<details class="details-box"><summary>展开推导：单层 Transformer 的 TP 通信总量与算通比（为什么 TP 必须留在单节点内？）</summary><div class="details-body"><p>考虑单个 Transformer 层，微批大小 $b$、序列长度 $s$、隐藏维度 $h$、张量并行度 $t$、16-bit 精度（2 bytes/元素）：</p>
+<ol>
+<li><strong>每层同步次数</strong>：
+<ul>
+<li>前向：Attention 出口 $g$（1 次 <code>AllReduce</code>）+ FFN 出口 $g$（1 次 <code>AllReduce</code>）= <strong>2 次</strong>；</li>
+<li>反向：FFN 入口 $f$（1 次 <code>AllReduce</code>）+ Attention 入口 $f$（1 次 <code>AllReduce</code>）= <strong>2 次</strong>；</li>
+<li>单层合计 <strong>4 次 <code>AllReduce</code></strong>，每次同步的张量大小为 $S_{\text{tensor}} = 2 b s h \text{ bytes}$。</li>
+</ul>
+</li>
+<li><strong>单卡单层通信总量（Ring AllReduce）</strong>：
+一次 Ring AllReduce 每卡收发总字节数为 $2\frac{t-1}{t} S_{\text{tensor}}$，因此单层总通信量为：
+\[V_{\text{TP, layer}} = 4 \times 2 \frac{t - 1}{t} \cdot (2 b s h) = 16 \frac{t - 1}{t} b s h \text{ bytes}\]</li>
+<li><strong>对比单层计算量（前向 + 反向）</strong>：
+单层 Transformer 矩阵乘总 FLOPs 约为 $24 b s h^2$（前向）$+ 48 b s h^2$（反向）$= 72 b s h^2$，均分到 $t$ 张卡上每卡为 $\frac{72 b s h^2}{t}$ FLOPs。</li>
+<li><strong>每卡计算通信比（FLOPs / Byte）</strong>：
+\[\frac{\text{FLOPs}_{\text{per GPU}}}{V_{\text{TP, layer}}} = \frac{72 b s h^2 / t}{16 \frac{t-1}{t} b s h} = \frac{4.5 h}{t - 1}\]
+观察关键结论：
+<ul>
+<li>该比值与批大小 $b$、序列长度 $s$ <strong>完全无关</strong>（增大 batch 不能像 PP 那样摊薄 TP 通信占比！）；</li>
+<li>随着 $t$ 增大，每卡计算量按 $1/t$ 缩小而通信量趋于常数，算通比按 $1/(t-1)$ 急剧恶化；</li>
+<li><strong>硬件代入校验</strong>（取 $h = 8192, t = 8$）：算通比约为 $\frac{4.5 \times 8192}{7} \approx 5266 \text{ FLOPs/Byte}$。在 A100（~312 TFLOPS 算力）上要使通信不拖累计算，所需单卡互联带宽至少为 $\frac{312 \times 10^{12}}{5266} \approx 59 \text{ GB/s}$（在 H100 ~989 TFLOPS 上更需 <strong>~188 GB/s</strong>）。</li>
+<li>单节点内 NVLink/NVSwitch 双向带宽达 <strong>600–900 GB/s</strong>，完全可以支撑 TP；一旦跨越服务器节点，InfiniBand 单卡带宽骤降至 <strong>25–50 GB/s</strong>，TP 立即陷入严重通信瓶颈！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="七3d-混合并行与集群配比法则tp-pp-dp">七、3D 混合并行与集群配比法则（TP + PP + DP）</h2>
+<p>训练百亿至万亿参数模型时，单一并行维度无法同时满足显存容量、高硬件利用率与大规模扩展需求，生产集群普遍采用 <strong>3D 混合并行</strong>：将总计 $n$ 张 GPU 组织为三维网格：</p>
+<p>\[n = t \times p \times d\]</p>
+<p>其中 $t$ 为张量并行度（TP），$p$ 为流水线并行度（PP），$d$ 为数据并行度（DP）。</p>
+<pre><code class="hljs language-text">  ┌──────────────── Pipeline MP Partition #1 (Node 0) ────────────────┐      ┌──────────────── Pipeline MP Partition #2 (Node 1) ────────────────┐
+  │  ┌────────────── Tensor MP Partition #1 (GPU 0..3) ─────────────┐ │      │  ┌────────────── Tensor MP Partition #1 (GPU 0..3) ─────────────┐ │
+  │  │  Transformer Layer #1 (上半张量分片: Attention + FFN)         │ │      │  │  Transformer Layer #2 (上半张量分片: Attention + FFN)         │ │
+  │  └──────────────────────────────────────────────────────────────┘ │ ───► │  └──────────────────────────────────────────────────────────────┘ │
+  │                       ↕  NVLink (节点内高速 AllReduce)             │ P2P  │                       ↕  NVLink (节点内高速 AllReduce)             │
+  │  ┌────────────── Tensor MP Partition #2 (GPU 4..7) ─────────────┐ │ (IB) │  ┌────────────── Tensor MP Partition #2 (GPU 4..7) ─────────────┐ │
+  │  │  Transformer Layer #1 (下半张量分片: Attention + FFN)         │ │      │  │  Transformer Layer #2 (下半张量分片: Attention + FFN)         │ │
+  │  └──────────────────────────────────────────────────────────────┘ │      │  └──────────────────────────────────────────────────────────────┘ │
+  └───────────────────────────────────────────────────────────────────┘      └───────────────────────────────────────────────────────────────────┘
+</code></pre>
+<p>Megatron-LM（Narayanan et al., SC 2021）通过理论建模与大规模集群实测，给出了两条指导工业界至今的黄金配置法则。</p>
+<h3 id="1-法则一takeaway-1节点内用-tp跨节点用-pp">1. 法则一（Takeaway #1）：节点内用 TP，跨节点用 PP</h3>
+<div class="takeaway">
+<div class="box-label">Takeaway #1 · TP 与 PP 的硬件边界划分</div>
+<p>在由单机 $g$-GPU 服务器组成的集群中，<strong>张量并行度 $t$ 应尽量限制在单机 GPU 数量 $g$ 以内（$t \le g$）</strong>，充分利用节点内 NVLink/NVSwitch 高速互联；当单台服务器显存仍不足以容纳模型时，再通过<strong>跨节点流水线并行 $p$</strong> 扩展模型容量。简言之：<strong>TP for in-node parallel computing, PP for cross-node scaling</strong>。</p>
+</div>
+<p>下表还原 Megatron-LM 论文 Figure 13 在 <strong>64 张 A100 GPU（8 节点 × 8 GPU/节点，即 $g=8$）</strong> 上训练 <strong>GPT-162.2B</strong> 模型时，固定总模型并行度 $p \times t = 64$（$d = 1$）下不同 $(p, t)$ 配比的单卡实测算力吞吐（Achieved TFLOP/s per GPU）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">并行配置 $(p, t)$</th>
+<th style="text-align:center">TP 是否跨节点？</th>
+<th style="text-align:center">Batch Size = 32（TFLOP/s / GPU）</th>
+<th style="text-align:center">Batch Size = 128（TFLOP/s / GPU）</th>
+<th style="text-align:left">性能瓶颈归因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$(2, 32)$</strong></td>
+<td style="text-align:center">是（跨 4 节点）</td>
+<td style="text-align:center">~103</td>
+<td style="text-align:center">~108</td>
+<td style="text-align:left">每层 4 次 AllReduce 穿越低速跨节点网络，通信严重阻塞</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$(4, 16)$</strong></td>
+<td style="text-align:center">是（跨 2 节点）</td>
+<td style="text-align:center">~134</td>
+<td style="text-align:center">~146</td>
+<td style="text-align:left">跨节点 AllReduce 仍消耗可观带宽</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$(8, 8)$</strong></td>
+<td style="text-align:center"><strong>否（恰好 $t = g = 8$）</strong></td>
+<td style="text-align:center"><strong>~140（最高）</strong></td>
+<td style="text-align:center"><strong>~165（最高）</strong></td>
+<td style="text-align:left"><strong>TP 全落单机 NVLink，PP 仅跨节点传小体积点对点激活</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$(16, 4)$</strong></td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">~111</td>
+<td style="text-align:center">~162</td>
+<td style="text-align:left">$p$ 翻倍导致流水线气泡增大（小 Batch=32 时退化极其明显）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$(32, 2)$</strong></td>
+<td style="text-align:center">否</td>
+<td style="text-align:center">~91</td>
+<td style="text-align:center">~148</td>
+<td style="text-align:left">流水线过深（32 级），气泡占比居高不下</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-法则二takeaway-2最小化模型并行规模-m-t-cdot-p用-dp-水平扩展集群">2. 法则二（Takeaway #2）：最小化模型并行规模 $M = t \cdot p$，用 DP 水平扩展集群</h3>
+<div class="takeaway">
+<div class="box-label">Takeaway #2 · 模型并行与数据并行的协同缩放</div>
+<p>联合使用模型并行与数据并行时，应选取<strong>刚好使模型参数与中间元数据装入显存的最小总模型并行度 $M = t \cdot p$</strong>；在此基础上，应一律使用<strong>数据并行</strong>（$d$）将训练扩展到更多 GPU 上。</p>
+</div>
+<p>这一法则不仅能最小化跨卡同步开销，还蕴含一个反直觉但极为优美的数学结论：<strong>在固定集群总卡数 $n$ 与全局批大小 $B$ 时，增大数据并行度 $d$（等价于减小流水线深度 $p$）反而会严格缩小流水线气泡！</strong></p>
+<div class="formula-card">
+<div class="box-label">核心方程 · 3D 并行下流水线气泡随数据并行度 $d$ 的衰减规律</div>
+<p>设集群总 GPU 数为 $n = d \cdot p \cdot t$，全局批大小为 $B$，单个微批大小为 $b$，令总微批配额 $b' = B / b$。则每个数据并行副本分配到的微批次数为 $m = b' / d$，流水线深度为 $p = \frac{n}{t \cdot d}$。代入流水线气泡与计算时间比：</p>
+<p>\[\text{Bubble}(d) = \frac{p - 1}{m} = \frac{\dfrac{n}{t \cdot d} - 1}{b' / d} = \frac{n / t - d}{b'}\]</p>
+</div>
+<details class="details-box"><summary>展开推导：精准复现 Megatron-LM Figure 6 的四条曲线数据</summary><div class="details-body"><p>取张量并行度 $t = 1$（对应讲义第 36 页 Figure 6，横轴为数据并行度 $d$，纵轴为流水线气泡占比），公式化简为：</p>
+<p>\[\text{Bubble}(d) = \frac{n - d}{b'}\]</p>
+<p>逐一检验图中的四组曲线与关键数据点：</p>
+<ol>
+<li><strong>曲线一（$n = 32,\; b' = 32$）</strong>：
+<ul>
+<li>$d = 1$（全用 PP，$p = 32, m = 32$）：$\text{Bubble} = \frac{32 - 1}{32} = 0.969$（近乎一半总时间都在空转！）；</li>
+<li>$d = 8$（$p = 4, m = 4$）：$\text{Bubble} = \frac{32 - 8}{32} = 0.750$；</li>
+<li>$d = 16$（$p = 2, m = 2$）：$\text{Bubble} = \frac{32 - 16}{32} = 0.500$；</li>
+<li>$d = 32$（纯 DP，$p = 1, m = 1$）：$\text{Bubble} = \frac{32 - 32}{32} = 0.000$（气泡归零）。</li>
+</ul>
+</li>
+<li><strong>曲线二（$n = 32,\; b' = 128$）</strong>：
+<ul>
+<li>全局批配额扩大 4 倍后，气泡整体压至 $1/4$：$d = 1 \to 0.242$，$d = 16 \to 0.125$，$d = 32 \to 0$。</li>
+</ul>
+</li>
+<li><strong>曲线三（$n = 128,\; b' = 128$）</strong>：
+<ul>
+<li>$d = 1 \to 0.992$，$d = 32 \to 0.750$，$d = 64 \to 0.500$。</li>
+</ul>
+</li>
+<li><strong>曲线四（$n = 128,\; b' = 512$）</strong>：
+<ul>
+<li>$d = 1 \to 0.248$，$d = 32 \to 0.188$，$d = 64 \to 0.125$。</li>
+</ul>
+</li>
+</ol>
+<p><strong>物理直觉</strong>：当 $d$ 增大一倍时，虽然每个 DP 副本分到的微批次数 $m$ 减半（不利于消泡），但流水线级数 $p$ 也同时减半，而气泡分子是 <strong>$p - 1$</strong> 而不是 $p$！$p - 1$ 的缩减幅度严格大于 $p$ 的缩减幅度（尤其当 $p$ 较小时），因此分子除以分母后反而严格下降。唯一边界约束是必须满足 $m = b'/d \ge 1$（至少保证每副本有 1 个微批次），以及全局 Batch Size 受优化泛化上限约束。</p>
+</div></details>
+<hr>
+<h2 id="八全讲总结工程自检与延伸阅读">八、全讲总结、工程自检与延伸阅读</h2>
+<h3 id="1-并行维度全景速查表">1. 并行维度全景速查表</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">切分对象</th>
+<th style="text-align:left">主要通信原语</th>
+<th style="text-align:center">典型通信量级</th>
+<th style="text-align:center">节点部署层级</th>
+<th style="text-align:left">核心优化手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>流水线并行（PP）</strong></td>
+<td style="text-align:left">模型层（水平切分）</td>
+<td style="text-align:left">点对点 <code>Send / Recv</code></td>
+<td style="text-align:center">极小（仅边界激活 $O(bsh)$）</td>
+<td style="text-align:center"><strong>跨节点</strong>（InfiniBand）</td>
+<td style="text-align:left">微批次（GPipe）、梯度检查点、1F1B、交错分块（Interleaved 1F1B）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>张量并行（TP）</strong></td>
+<td style="text-align:left">权重矩阵与注意力头（层内切分）</td>
+<td style="text-align:left">集合 <code>AllReduce</code> / <code>AllGather</code></td>
+<td style="text-align:center">极大（每层 4 次 $O(bsh)$）</td>
+<td style="text-align:center"><strong>单节点内</strong>（$t \le g$，NVLink）</td>
+<td style="text-align:left">列并行+行并行配对、Vocab-Parallel + 融合 Cross-Entropy、Sequence Parallel</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>数据并行（DP）</strong></td>
+<td style="text-align:left">训练样本批次</td>
+<td style="text-align:left">集合 <code>AllReduce</code>（或 ZeRO <code>RS + AG</code>）</td>
+<td style="text-align:center">$O(\Phi)$（每步仅 1 次，可与反向重叠）</td>
+<td style="text-align:center"><strong>最外层跨集群</strong></td>
+<td style="text-align:left">梯度分桶重叠、ZeRO Stage 1/2/3 分片（详见 <a href="../lec12-data-parallel/">L12</a> / <a href="../lec15-zero/">L15</a>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>专家并行（EP）</strong></td>
+<td style="text-align:left">MoE 稀疏专家子网</td>
+<td style="text-align:left">集合 <code>All-to-All</code></td>
+<td style="text-align:center">随 Top-$k$ 与 Token 数变化</td>
+<td style="text-align:center">节点内或高速多节点</td>
+<td style="text-align:left">容量因子与负载均衡（详见 <a href="../lec14-moe/">L14</a>）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-工程自检题quiz-演练">2. 工程自检题（Quiz 演练）</h3>
+<details class="details-box"><summary>自检题 1：为什么在 8 卡 80 GB H100 单机上训练 70B 参数模型时，不能仅靠 TP=8 或仅靠 DDP？应如何定量核算？</summary><div class="details-body"><p><strong>参考解析</strong>：</p>
+<ol>
+<li><strong>静态显存核算</strong>：70B 模型在 16-bit 混合精度 + FP32 Adam 下静态显存为 $16 \times 70 = 1120 \text{ GB}$。</li>
+<li><strong>仅用 DDP（$d=8$）</strong>：每张卡仍需存放完整的 <code>1120 GB</code> 静态显存，远超 80 GB，直接 OOM。</li>
+<li><strong>仅用 TP=8（$t=8$）</strong>：将参数、梯度、优化器状态沿张量切分至 8 卡后，每卡静态显存降至 $1120 / 8 = 140 \text{ GB}$，依然超过 80 GB H100 上限（更不用说激活显存与临时通信缓冲区）。</li>
+<li><strong>正确方案</strong>：必须跨出单机（至少 2–4 台 8-GPU 节点），在节点内保持 $t = 8$（打满 NVLink），跨节点增加流水线并行 $p \ge 4$（此时单卡静态显存降至 $1120 / (8 \times 4) = 35 \text{ GB}$，留出 <code>45 GB</code> 给 1F1B 激活与框架开销）；或者配合 ZeRO-3 / FSDP 跨多节点分片。</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自检题 2：设 $K = 8$ 张卡运行流水线并行，全局微批次数 $M = 32$。分别计算 GPipe、1F1B 与 $v = 2$ 的 Interleaved 1F1B 的气泡/计算比与首卡峰值在途微批次数。</summary><div class="details-body"><p><strong>参考解析</strong>：</p>
+<ol>
+<li><strong>GPipe</strong>：
+<ul>
+<li>气泡/计算比：$\frac{K - 1}{M} = \frac{7}{32} \approx 21.9\%$（占总墙钟时间比例 $\frac{7}{32+7} = 17.9\%$）；</li>
+<li>首卡峰值在途微批次数：$M = 32$。</li>
+</ul>
+</li>
+<li><strong>PipeDream-Flush 1F1B</strong>：
+<ul>
+<li>气泡/计算比：与 GPipe 严格相同，仍为 $\frac{7}{32} \approx 21.9\%$；</li>
+<li>首卡峰值在途微批次数：$K = 8$（相比 GPipe 显存直接压缩至 <strong>$1/4$</strong>）。</li>
+</ul>
+</li>
+<li><strong>Interleaved 1F1B（$v = 2$）</strong>：
+<ul>
+<li>注意 $M = 32$ 满足是 $K = 8$ 整数倍的前提；</li>
+<li>气泡/计算比：$\frac{K - 1}{v \cdot M} = \frac{7}{2 \times 32} \approx 10.9\%$（气泡直接减半）；</li>
+<li>首卡峰值激活显存相对标准 1F1B 约增加 $1 + \frac{K-1}{Kv} = 1 + \frac{7}{16} = 1.4375\times$，同时 P2P 跨卡通信总量变为 $2\times$。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="details-box"><summary>自检题 3：在 Megatron-LM 的 FFN 张量并行中，若某工程师误将第一层权重按行切分、第二层权重按列切分，前向与反向总共会比标准方案多出多少次集合通信？</summary><div class="details-body"><p><strong>参考解析</strong>：</p>
+<ul>
+<li><strong>标准方案（先列后行）</strong>：前向 1 次 <code>AllReduce</code>（第二层出口 $g$），反向 1 次 <code>AllReduce</code>（第一层入口 $f$），共 <strong>2 次集合通信</strong>。</li>
+<li><strong>错误方案（先行后列）</strong>：
+<ol>
+<li>第一层行并行输出后，由于 $\text{GeLU}(X_1 A_1 + X_2 A_2) \neq \text{GeLU}(X_1 A_1) + \text{GeLU}(X_2 A_2)$，前向必须在 GeLU 前执行 <strong>1 次 <code>AllReduce</code></strong>（反过来反向在 GeLU 后需传完整梯度，而入口因输入已切分不需 AllReduce）；</li>
+<li>第二层列并行输出后得到分片 $[Z_1, Z_2]$，为进入后续的 LayerNorm 与残差连接，前向出口必须再执行 <strong>1 次 <code>AllGather</code></strong>（对应反向在第二层出口需执行 <code>ReduceScatter</code> 或 <code>AllReduce</code> 归约）；</li>
+<li>合计前向 2 次、反向 2 次（共 4 次集合通信，且中间激活 $[B, s, 4h]$ 在 <code>AllReduce</code> 时维度比隐藏层 $h$ 大 <strong>4 倍</strong>！通信字节数暴增数倍）。</li>
+</ol>
+</li>
+</ul>
+</div></details>
+<details class="details-box"><summary>自检题 4：为什么在 3D 混合并行中，固定总卡数 $n = 64$（8 节点 × 8 GPU）和全局批大小配额 $b' = 64$，将配置从 $(t=8, p=8, d=1)$ 调整为 $(t=8, p=4, d=2)$（前提是显存仍放得下）通常能显著提高端到端吞吐？</summary><div class="details-body"><p><strong>参考解析</strong>：
+代入 3D 流水线气泡公式 $\text{Bubble}(d) = \frac{n/t - d}{b'}$（这里 $n/t = 8, b' = 64$）：</p>
+<ul>
+<li>$(t=8, p=8, d=1)$：每个副本 $m = 64$，气泡/计算比 $= \frac{8 - 1}{64} = 10.94\%$；</li>
+<li>$(t=8, p=4, d=2)$：每个副本 $m = 32$，气泡/计算比 $= \frac{8 - 2}{64} = 9.38\%$，气泡下降；</li>
+<li>进一步看如果 $b' = 16$（小全局 Batch 训练）：$d=1$ 时气泡高达 $7/16 = 43.75\%$，$d=2$ 时降至 $6/16 = 37.5\%$，$d=4$ 时降至 $4/16 = 25\%$！同时更小的 $p$ 减少了跨节点流水线边界数量，且外层 DP 梯度 AllReduce 可以在最后一个微批次反向时通过分桶与计算高度重叠。因此只要显存满足约束，应始终遵循 Takeaway #2：最小化 $M = t \cdot p$，最大化 $d$。</li>
+</ul>
+</div></details>
+<h3 id="3-下一讲预习文献mixture-of-experts-专家并行">3. 下一讲预习文献（Mixture-of-Experts 专家并行）</h3>
+<p>本讲聚焦稠密模型的层间（PP）与层内（TP）切分；当模型迈入万亿参数时代，条件计算与稀疏路由成为突破算力墙的关键。下一讲 <a href="../lec14-moe/">Lecture 14 · 混合专家模型系统（MoE）</a> 将深入以下三篇核心论文：</p>
+<ol>
+<li><strong>GShard</strong>：Lepikhin et al., <em>GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding</em>, ICLR 2021.</li>
+<li><strong>Switch Transformers</strong>：Fedus et al., <em>Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity</em>, JMLR 2022.</li>
+<li><strong>DeepSeekMoE</strong>：Dai et al., <em>DeepSeekMoE: Towards Ultimate Expert Specialization in Mixture-of-Experts Language Models</em>, ACL 2024.</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec12-data-parallel/"><span class="pager-dir">← 上一节 (L12)</span><span class="pager-title">L12 · 分布式数据并行 DDP</span></a>
+        <a class="pager-card next" href="../lec14-moe/"><span class="pager-dir">下一节 (L14) →</span><span class="pager-title">L14 · MoE 混合专家系统</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一单卡显存墙与模型并行全景">一、单卡显存墙与模型并行全景</a></li><li class="toc-h3"><a href="#1-大语言模型参数规模的指数级演进20172026">1. 大语言模型参数规模的指数级演进（2017–2026）</a></li><li class="toc-h3"><a href="#2-训练显存账本为什么单张-h100-放不下-9b-模型">2. 训练显存账本：为什么单张 H100 放不下 9B 模型？</a></li><li class="toc-h3"><a href="#3-可扩展分布式训练策略全景">3. 可扩展分布式训练策略全景</a></li><li class="toc-h2"><a href="#二朴素流水线并行及其三大瓶颈">二、朴素流水线并行及其三大瓶颈</a></li><li class="toc-h3"><a href="#1-层间切分原理与数据流">1. 层间切分原理与数据流</a></li><li class="toc-h3"><a href="#2-pytorch-朴素双卡模型并行代码示例">2. PyTorch 朴素双卡模型并行代码示例</a></li><li class="toc-h3"><a href="#3-朴素流水线的时空图与三大硬伤">3. 朴素流水线的时空图与三大硬伤</a></li><li class="toc-h2"><a href="#三gpipe-微批次流水线与梯度检查点">三、GPipe 微批次流水线与梯度检查点</a></li><li class="toc-h3"><a href="#1-核心思想微批次切分micro-batching">1. 核心思想：微批次切分（Micro-batching）</a></li><li class="toc-h3"><a href="#2-gpipe-气泡开销与显存复杂度推导">2. GPipe 气泡开销与显存复杂度推导</a></li><li class="toc-h3"><a href="#3-gpipe-实测吞吐扩展性tpu-与无高速互联-gpu">3. GPipe 实测吞吐扩展性（TPU 与无高速互联 GPU）</a></li><li class="toc-h3"><a href="#4-压缩-pp-显存梯度检查点gradient-checkpointing-re-materialization">4. 压缩 PP 显存：梯度检查点（Gradient Checkpointing / Re-materialization）</a></li><li class="toc-h2"><a href="#四进阶流水线调度1f1b-与交错式分块interleaved-1f1b">四、进阶流水线调度：1F1B 与交错式分块（Interleaved 1F1B）</a></li><li class="toc-h3"><a href="#1-gpipe-的核心瓶颈在途微批次过多导致激活爆显存">1. GPipe 的核心瓶颈：在途微批次过多导致激活爆显存</a></li><li class="toc-h3"><a href="#2-pipedream-flush-1f1b一前向一反向调度">2. PipeDream-Flush 1F1B（一前向一反向调度）</a></li><li class="toc-h3"><a href="#3-megatron-lm-交错式-1f1bchunking-amp-interleaved-stages">3. Megatron-LM 交错式 1F1B（Chunking &amp;amp; Interleaved Stages）</a></li><li class="toc-h3"><a href="#4-四种流水线并行策略横向对比">4. 四种流水线并行策略横向对比</a></li><li class="toc-h2"><a href="#五流水线并行系统实现与-pytorch-原生架构">五、流水线并行系统实现与 PyTorch 原生架构</a></li><li class="toc-h3"><a href="#1-底层调度指令流剖析shallowspeed-实现">1. 底层调度指令流剖析（ShallowSpeed 实现）</a></li><li class="toc-h3"><a href="#2-pytorch-原生支持torchdistributedpipelining">2. PyTorch 原生支持：torch.distributed.pipelining</a></li><li class="toc-h2"><a href="#六张量并行tensor-parallelism-megatron-lm">六、张量并行（Tensor Parallelism · Megatron-LM）</a></li><li class="toc-h3"><a href="#1-分块矩阵乘法的两种基本切分方式">1. 分块矩阵乘法的两种基本切分方式</a></li><li class="toc-h3"><a href="#2-ffnmlp层的张量并行为什么必须先列并行后行并行">2. FFN（MLP）层的张量并行：为什么必须「先列并行，后行并行」？</a></li><li class="toc-h3"><a href="#3-multi-head-self-attention-层的张量并行">3. Multi-Head Self-Attention 层的张量并行</a></li><li class="toc-h3"><a href="#4-embedding-层融合交叉熵与非并行算子">4. Embedding 层、融合交叉熵与非并行算子</a></li><li class="toc-h3"><a href="#5-定量分析单层-transformer-的-tp-通信量与带宽门槛">5. 定量分析：单层 Transformer 的 TP 通信量与带宽门槛</a></li><li class="toc-h2"><a href="#七3d-混合并行与集群配比法则tp-pp-dp">七、3D 混合并行与集群配比法则（TP + PP + DP）</a></li><li class="toc-h3"><a href="#1-法则一takeaway-1节点内用-tp跨节点用-pp">1. 法则一（Takeaway #1）：节点内用 TP，跨节点用 PP</a></li><li class="toc-h3"><a href="#2-法则二takeaway-2最小化模型并行规模-m-t-cdot-p用-dp-水平扩展集群">2. 法则二（Takeaway #2）：最小化模型并行规模 $M = t \cdot p$，用 DP 水平扩展集群</a></li><li class="toc-h2"><a href="#八全讲总结工程自检与延伸阅读">八、全讲总结、工程自检与延伸阅读</a></li><li class="toc-h3"><a href="#1-并行维度全景速查表">1. 并行维度全景速查表</a></li><li class="toc-h3"><a href="#2-工程自检题quiz-演练">2. 工程自检题（Quiz 演练）</a></li><li class="toc-h3"><a href="#3-下一讲预习文献mixture-of-experts-专家并行">3. 下一讲预习文献（Mixture-of-Experts 专家并行）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

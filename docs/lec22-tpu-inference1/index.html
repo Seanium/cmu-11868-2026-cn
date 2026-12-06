@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 22：TPU 上的 LLM 推理优化（上） · 讲义精译版 · CMU 11-868 (Fall 2026)</title>
+  <meta name="description" content="Prefill/Decode Roofline、TPU 显存带宽与张量分片推理性能建模" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">CMU 11-868 (Fall 2026)<span>讲义精译版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lec22-tpu-inference1/" class="">交互精学版</a>
+        <a href="./" class="active">讲义精译版</a>
+      </nav>
+      <a class="icon-btn" href="https://seanium.github.io/ai-infra-learning-hub/" target="_blank" rel="noopener" aria-label="AI Infra 学习导航" title="AI Infra 学习导航">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">课程官网 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/cmu-11868-2026-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="nav-group"><div class="nav-group-title">课程总览</div><ul><li><a href="../index.html"><span class="nav-part">总览</span><span class="nav-label">课程总览</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">基础架构、GPU 编程与框架</div><ul><li><a href="../lec01-intro/"><span class="nav-part">L01</span><span class="nav-label">L01 · LLM 系统导论</span></a></li><li><a href="../lec02-gpu-programming/"><span class="nav-part">L02</span><span class="nav-label">L02 · GPU 编程基础</span></a></li><li><a href="../lec03-gpu-acceleration/"><span class="nav-part">L03</span><span class="nav-label">L03 · GPU 性能加速</span></a></li><li><a href="../lec04-dlframework/"><span class="nav-part">L04</span><span class="nav-label">L04 · 深度学习框架与自动微分</span></a></li><li><a href="../lec05-llm-architecture/"><span class="nav-part">L05</span><span class="nav-label">L05 · LLM 架构与预训练</span></a></li><li><a href="../lec06-tokenization/"><span class="nav-part">L06</span><span class="nav-label">L06 · 分词与词嵌入</span></a></li><li><a href="../lec07-decoding/"><span class="nav-part">L07</span><span class="nav-label">L07 · 生成与投机解码</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">硬件加速、JAX/TPU 与分布式训练</div><ul><li><a href="../lec08-transformer-acc/"><span class="nav-part">L08</span><span class="nav-label">L08 · Transformer GPU 加速</span></a></li><li><a href="../lec10-jax-xla-tpu/"><span class="nav-part">L10</span><span class="nav-label">L10 · JAX、XLA 与 TPU</span></a></li><li><a href="../lec11-pallas-splash-attention/"><span class="nav-part">L11</span><span class="nav-label">L11 · Pallas 与 SplashAttn</span></a></li><li><a href="../lec12-data-parallel/"><span class="nav-part">L12</span><span class="nav-label">L12 · 分布式数据并行 DDP</span></a></li><li><a href="../lec13-model-parallel/"><span class="nav-part">L13</span><span class="nav-label">L13 · 模型与流水线并行</span></a></li><li><a href="../lec14-moe/"><span class="nav-part">L14</span><span class="nav-label">L14 · MoE 混合专家系统</span></a></li><li><a href="../lec15-zero/"><span class="nav-part">L15</span><span class="nav-label">L15 · ZeRO 显存优化</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">量化压缩、高效微调与注意力内核</div><ul><li><a href="../lec16-quantization1/"><span class="nav-part">L16</span><span class="nav-label">L16 · 模型量化基础</span></a></li><li><a href="../lec17-quantization2/"><span class="nav-part">L17</span><span class="nav-label">L17 · 模型量化进阶 GPTQ</span></a></li><li><a href="../lec18-peft/"><span class="nav-part">L18</span><span class="nav-label">L18 · 参数高效微调 PEFT</span></a></li><li><a href="../lec19-flashattention/"><span class="nav-part">L19</span><span class="nav-label">L19 · FlashAttention 1–4</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">大规模推理、KV Cache 与异构服务</div><ul><li><a href="../lec20-pagedattention/"><span class="nav-part">L20</span><span class="nav-label">L20 · PagedAttention/vLLM</span></a></li><li><a href="../lec21-sglang-serving/"><span class="nav-part">L21</span><span class="nav-label">L21 · SGLang 推理系统</span></a></li><li><a href="../lec22-tpu-inference1/" class="active"><span class="nav-part">L22</span><span class="nav-label">L22 · TPU 推理优化 I</span></a></li><li><a href="../lec23-tpu-inference2/"><span class="nav-part">L23</span><span class="nav-label">L23 · TPU 推理优化 II</span></a></li><li><a href="../lec24-disaggregated-pd/"><span class="nav-part">L24</span><span class="nav-label">L24 · PD 分离推理架构</span></a></li><li><a href="../lec26-lmcache/"><span class="nav-part">L26</span><span class="nav-label">L26 · LMCache KV 缓存</span></a></li><li><a href="../lec28-mooncake-ktransformers/"><span class="nav-part">L28</span><span class="nav-label">L28 · Mooncake 与异构推理</span></a></li><li><a href="../lec29-distserve-hao-zhang/"><span class="nav-part">L29</span><span class="nav-label">L29 · DistServe（特邀）</span></a></li><li><a href="../lec30-app-stack-serving/"><span class="nav-part">L30</span><span class="nav-label">L30 · 应用栈与模型服务</span></a></li></ul></div><div class="nav-group"><div class="nav-group-title">MiniTorch 与系统实践作业</div><ul><li><a href="../hw1-cuda/"><span class="nav-part">HW1</span><span class="nav-label">HW1 · CUDA 编程</span></a></li><li><a href="../hw2-minitorch/"><span class="nav-part">HW2</span><span class="nav-label">HW2 · MiniTorch 框架</span></a></li><li><a href="../hw3-transformer/"><span class="nav-part">HW3</span><span class="nav-label">HW3 · Transformer 构建</span></a></li><li><a href="../hw4-transformer-cuda/"><span class="nav-part">HW4</span><span class="nav-label">HW4 · Transformer 融合核</span></a></li><li><a href="../hw5-distributed/"><span class="nav-part">HW5</span><span class="nav-label">HW5 · 分布式训练与微调</span></a></li><li><a href="../hw6-rlhf/"><span class="nav-part">HW6</span><span class="nav-label">HW6 · RLHF 对齐系统</span></a></li><li><a href="../hw7-tpu-inference/"><span class="nav-part">HW7</span><span class="nav-label">HW7 · TPU v5e 推理</span></a></li></ul></div></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L22 · 讲义精译版</div>
+        <h1 class="chapter-title">Lecture 22：TPU 上的 LLM 推理优化（上）</h1>
+        <p class="chapter-subtitle">Prefill/Decode Roofline、TPU 显存带宽与张量分片推理性能建模</p>
+        <div class="chapter-meta">
+          <span>原课：<a href="https://llmsystem.github.io/llmsystem2026fall/" target="_blank" rel="noopener">CMU 11-868 LLM Systems (Fall 2026) ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lec22-tpu-inference1/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为卡内基梅隆大学（CMU）11-868 Fall 2026 特邀讲座，由 Google CoreML Frameworks 团队的 Srinath Mandalapu 主讲，聚焦 Google TPU 平台（重点为 Ironwood / v7x）上的高性能大语言模型推理系统与自定义核函数工程。课程从 TPU Ironwood 的 TensorCore 与 SparseCore 双引擎微架构切入，梳理 <code>vLLM + TorchTPU + OpenXLA / Pallas</code> 全栈推理软件体系；以 8 核 TPU 上部署 397B 参数混合架构模型 <strong>Qwen 3.5</strong> 为主线，系统分析 <code>TP</code> 与 <code>Attention DP / MoE EP</code> 分片权衡、连续批处理与帕累托前沿基准，随后逐层拆解 <strong>Ragged Page Attention（RPA）</strong>、<strong>BatchedRPA</strong>、<strong>SparseCore Gather-Reduce</strong>、<strong>GMM v2</strong>、<strong>Fused MoE Decode</strong> 以及 <strong>Fused Conv1D + Gated DeltaNet（GDN）</strong> 等核心 Pallas 核函数实现，最后结合 <strong>AgentX</strong> 智能体代码负载与 <strong>GLM-5.2（744B）</strong> 展示面向长前缀复用与稀疏 MLA 注意力的前沿推理优化。</p>
+<h2 id="课程概览与-qwen-35-推理引子slides-0104">课程概览与 Qwen 3.5 推理引子（Slides 01–04）</h2>
+<h3 id="slide-01-课程封面tpu-上的高性能-llm-推理">Slide 01 · 课程封面：TPU 上的高性能 LLM 推理</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-01.jpg" alt="Slide 01：TPU 上的高性能 LLM 推理课程封面" loading="lazy" /><figcaption>Slide 01：TPU 上的高性能 LLM 推理课程封面</figcaption></figure>
+<ul>
+<li><strong>讲义标题</strong>：High-Performance LLM Inference on TPUs（TPU 上的高性能大语言模型推理）</li>
+<li><strong>主讲人</strong>：Srinath Mandalapu</li>
+<li><strong>所属团队</strong>：CoreML Frameworks - Google（Google 核心机器学习框架团队）</li>
+</ul>
+<hr>
+<h3 id="slide-02-课程议程agenda">Slide 02 · 课程议程（Agenda）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-02.jpg" alt="Slide 02：课程六大主题议程总览" loading="lazy" /><figcaption>Slide 02：课程六大主题议程总览</figcaption></figure>
+<ol>
+<li><strong>TPU 基础导论</strong>（TPU Premier）
+<ul>
+<li>Ironwood（v7x，原页误拼为 <code>ronwood</code>）的 TensorCore 与 SparseCore 微架构。</li>
+</ul>
+</li>
+<li><strong>推理软件栈</strong>（Inference Stack）
+<ul>
+<li><code>vLLM + TorchTPU</code> 与 <code>OpenXLA / Pallas</code> 自定义核函数体系。</li>
+</ul>
+</li>
+<li><strong>案例研究：Qwen 3.5 397B</strong>（Case Study: Qwen 3.5 397B）
+<ul>
+<li>8 设备 8K/1K 基准测试与分片策略对比（<code>TP</code> 对比 <code>DP / EP</code>）。</li>
+</ul>
+</li>
+<li><strong>注意力核函数</strong>（Attention Kernels）
+<ul>
+<li>分页 KV Cache（Paged KV cache）、不规则分页注意力（Ragged Page Attention，RPA）与多通道批量分页注意力（BatchedRPA）。</li>
+</ul>
+</li>
+<li><strong>MoE 与线性注意力</strong>（MoE &amp; Linear Attention）
+<ul>
+<li>SparseCore 汇聚规约（gather-reduce）、分组矩阵乘法 <code>GMM v2</code>、融合 MoE（Fused MoE）以及 <code>Conv1D + GDN</code> 融合核函数。</li>
+</ul>
+</li>
+<li><strong>AgentX 智能体负载 —— 案例研究：GLM-5.2</strong>（AgentX Workloads - Case Study - GLM5.2）
+<ul>
+<li>Top-k 索引器与上下文并行（Topk Indexer - DCP）；</li>
+<li>稀疏多头潜在注意力（Sparse MLA Attention）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-03-案例引入在-tpu-上部署-qwen-35397b">Slide 03 · 案例引入：在 TPU 上部署 Qwen 3.5（397B）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-03.jpg" alt="Slide 03：Qwen 3.5 397B 在 TPU v7x 上的 InferenceX 帕累托曲线与模型架构图" loading="lazy" /><figcaption>Slide 03：Qwen 3.5 397B 在 TPU v7x 上的 InferenceX 帕累托曲线与模型架构图</figcaption></figure>
+<ul>
+<li><strong>参考链接</strong>：<a href="https://inferencex.semianalysis.com/inference/qwen-3-5?g_model=Qwen-3.5-397B-A17B">SemiAnalysis InferenceX —— Qwen 3.5 397B-A17B 基准测试</a></li>
+<li><strong>左图解析（SemiAnalysis InferenceX 基准曲线）</strong>：
+<ul>
+<li>图表标题：<code>Qwen3.5 397B 8K / 1K Token Throughput per Chip vs. Median Interactivity</code>（更新日期 2026-10-22，来源：SemiAnalysis InferenceX）。</li>
+<li>横轴为中位交互速度 <code>Median Interactivity (tok/s/user)</code>（范围 0 至 240），纵轴为单芯片词元吞吐量 <code>Token Throughput per Chip (tok/s/chip)</code>（范围 0 至 18k）。</li>
+<li>蓝色曲线为 <strong>TPU7x (vLLM)</strong>（InferenceX 官方预览结果）：在高并发/低交互速度端，单芯片峰值吞吐逼近约 17k tok/s/chip；随着并发下降、单用户交互速度提升至约 215 tok/s/user，吞吐沿平滑的帕累托前沿递减至约 1.8k tok/s/chip。</li>
+</ul>
+</li>
+<li><strong>右图解析（Qwen3.5 397B 架构示意图，来源：Sebastian Raschka）</strong>：
+<ul>
+<li><strong>整体规格</strong>：总参数 397B、512 个专家（每步激活 17B 参数），共 60 层（<code>60 × Layers</code>），词表大小 248k，嵌入维度 4096，支持上下文长度达 262k tokens；仅在注意力层使用部分旋转位置编码（Partial RoPE）。</li>
+<li><strong>3:1 混合层交替比例</strong>：每 4 层为一组循环——第 1 至第 3 层采用 <code>Linear attention + MoE</code>（Gated DeltaNet 线性注意力 + MoE），第 4 层采用 <code>Full attention + MoE</code>（Gated Attention 全注意力 + MoE）。</li>
+<li><strong>子模块细节</strong>（图中红框高亮核心优化目标）：
+<ul>
+<li><strong>Gated Attention</strong>（右上）：输入经线性投影生成 $Q$、$K$、$V$ 及 Sigmoid 门控分支，对 $Q$、$K$ 施加 <code>QKNorm</code>（RMSNorm）后执行缩放点积注意力，乘以 Sigmoid Gate 并经输出线性层映射。</li>
+<li><strong>Gated DeltaNet</strong>（右下）：线性投影生成 $Q$、$K$、$V$、衰减系数 $\alpha$、更新门 $\beta$ 及 SiLU 门控分支；$Q$、$K$、$V$ 先经 <strong>1D 卷积（Conv）</strong>（红框标注），对 $Q$、$K$ 做 L2 Norm 后输入 <strong>Gated Delta Rule</strong> 状态更新模块，再经 RMSNorm、与 SiLU Gate 相乘并线性投影输出。</li>
+<li><strong>MoE 模块</strong>（主干红框）：取代标准 FFN，每层在 <code>RMSNorm 2</code> 之后执行稀疏专家路由计算。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-04-性能剖析tpu-解码步的-xprof-执行时间线">Slide 04 · 性能剖析：TPU 解码步的 XProf 执行时间线</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-04.jpg" alt="Slide 04：TPU Decode 单步执行的 XProf 剖析时间线" loading="lazy" /><figcaption>Slide 04：TPU Decode 单步执行的 XProf 剖析时间线</figcaption></figure>
+<ul>
+<li><strong>主题</strong>：Profiling the TPU Decode Step（剖析 TPU 解码步的执行特征）</li>
+<li><strong>XProf 追踪图要点解析</strong>：
+<ul>
+<li>顶部标尺展示一次完整解码步（Decode Step）的总耗时为 <strong>25.814 ms</strong>（时间区间约 1,905 ms 至 1,931 ms）。</li>
+<li>界面依次列出同一芯片上两个 TensorCore 设备（<code>/device:TPU:0 (pid 3)</code>、<code>/device:TPU:1 (pid 4)</code>）以及对应的 4 个 SparseCore（<code>TPU:0 SparseCore 0/1</code>、<code>TPU:1 SparseCore 0/1</code>）的执行轨道。</li>
+<li><strong>核心同步与分层重复模式</strong>：解码步起始处可见 <code>barrier-cores</code> 核间同步屏障；随后进入周期性密集排布的 <code>XLA Ops</code> 与 <code>Framework Name Scope</code> 条带，对应模型 60 层的逐层算子执行（其中可见 <code>/workspace/vllm-torchtpu/src/vllm_torchtpu/kernels... [177.729 us]</code> 等自定义核函数调用）。</li>
+<li><strong>TensorCore 与 SparseCore 异构协同</strong>：在下方 <code>TPU:0 SparseCore 0</code> 的 <code>Sparse Core Modules</code> 与 <code>SparseCore Offload Type</code> 轨道中，可以看到大量标注为 <code>OFF</code>（Offload）与 <code>O</code> 的绿色短块与 TensorCore 计算交错执行，直观呈现了 MoE 路由/收集与通信任务被卸载到 SparseCore 并行运行的真实硬件行为。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="一tpu-ironwoodv7x硬件架构导论slides-0512">一、TPU Ironwood（v7x）硬件架构导论（Slides 05–12）</h2>
+<h3 id="slide-05-章节导引tpu-基础导论tpu-premier">Slide 05 · 章节导引：TPU 基础导论（TPU Premier）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-05.jpg" alt="Slide 05：TPU Premier 章节封面" loading="lazy" /><figcaption>Slide 05：TPU Premier 章节封面</figcaption></figure>
+<p>本节开启第一部分 <strong>TPU Premier</strong>（TPU 基础导论），系统拆解 Google Ironwood（TPU v7x）的芯片拓扑、TensorCore 内存与矩阵指令流水，以及 SparseCore 的异构微架构。</p>
+<hr>
+<h3 id="slide-06-tpu-ironwoodv7x芯片与集群架构">Slide 06 · TPU Ironwood（v7x）芯片与集群架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-06.jpg" alt="Slide 06：TPU Ironwood 架构框图、物理托盘照片与核心硬件规格" loading="lazy" /><figcaption>Slide 06：TPU Ironwood 架构框图、物理托盘照片与核心硬件规格</figcaption></figure>
+<ul>
+<li><strong>芯片核心配置</strong>：每颗 Ironwood TPU 芯片集成 <strong>2 个 TensorCore</strong>（张量核心）与 <strong>4 个 SparseCore</strong>（稀疏核心）。</li>
+<li><strong>宿主机托盘拓扑</strong>：每个宿主机节点（Host Node）管理一块包含 <strong>4 颗 Ironwood 芯片</strong> 的单托盘（Single Tray，右下方展示 4 颗芯片并排排布的实物图）。</li>
+<li><strong>集群与单芯片关键硬件指标</strong>：
+<ul>
+<li><strong>Pod 扩展规模</strong>（Scale）：单 Pod 最高扩展至 <strong>9,216 颗芯片</strong>（9216 chips per pod）。</li>
+<li><strong>峰值算力（单芯片）</strong>（Peak Compute）：<strong>2,307 TFLOPs</strong>（BF16）与 <strong>4,614 TFLOPs</strong>（FP8）。</li>
+<li><strong>显存容量与带宽（单芯片）</strong>（Memory）：<strong>192 GiB</strong> HBM 容量，<strong>7,380 GB/s</strong> 显存带宽。</li>
+<li><strong>芯片间高速互联（ICI）</strong>（Inter-Chip Interconnect）：单芯片 <strong>1,200 GB/s</strong>（字节每秒）双向互联带宽。</li>
+<li><strong>数据中心网络（DCN）</strong>（Data Center Network）：单芯片 <strong>100 Gb/s</strong>（比特每秒）网络带宽。</li>
+</ul>
+</li>
+<li><strong>左图微架构框图解析</strong>：
+<ul>
+<li>上方红框为 <strong>High performance vector/matrix compute</strong>（高性能向量/矩阵计算区），包含 2 个对称的 TensorCore，每个 TensorCore 内部配备 TCS（TensorCore Sequencer）、<code>VPU + Vmem</code>、2 个 <code>XLU</code> 与 2 个 <code>MXU</code>。</li>
+<li>中部紫框为 <strong>Sparse Compute Engines</strong>（稀疏计算引擎），共 4 个 SparseCore（每侧 2 个），紧邻 8 个 HBM3 控制器（每侧 4 个 <code>HBM3 Ctrl</code>）。</li>
+<li>底部绿框为 <strong>Latest Gen HBM</strong>（最新一代高带宽内存），包含 8 组 HBM3E 堆叠（8-Hi HBM3E Stack）。</li>
+<li>右侧蓝框为 <strong>Fast, Scale-up (9216 chips) Interconnect</strong>（面向 9216 芯片规模的高速纵向扩展互联），集成 ICI 路由器（ICR Router）、<code>6× Link stack</code> 与 <code>6×112G SerDes octals + PCS</code> 芯粒；左侧经 <code>PCIe Gen5 x16</code> 连接宿主机（Host），经 <code>PCIe Gen2 x1</code> 连接 <code>gBMC</code> 与 <code>Chip Manager</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-07-tpu-tensorcore-抽象布局">Slide 07 · TPU TensorCore 抽象布局</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-07.jpg" alt="Slide 07：TPU TensorCore 抽象逻辑布局与数据通路" loading="lazy" /><figcaption>Slide 07：TPU TensorCore 抽象逻辑布局与数据通路</figcaption></figure>
+<ul>
+<li><strong>图题</strong>：Abstract layout of a TPU TensorCore（TPU TensorCore 抽象布局）。</li>
+<li><strong>核心功能单元解析</strong>：
+<ul>
+<li><strong>标量单元</strong>（Scalar Unit）：功能类似 CPU，负责向 VPU 和 MXU「派发」（dispatching）指令，并连接片上标量内存 <strong>SMEM</strong>（通过双向通道访问 HBM）。</li>
+<li><strong>向量单元</strong>（Vector Unit，VPU）：执行逐元素运算（例如激活函数），并负责将数据加载进 MXU；直接与片上向量内存 <strong>VMEM</strong>（Vector Memory）相连。</li>
+<li><strong>矩阵乘法单元</strong>（Matrix Multiply Unit，MXU）：专门执行高吞吐矩阵乘法，是整颗芯片 FLOP/s 峰值算力的核心引擎。</li>
+<li><strong>高带宽内存</strong>（High Bandwidth Memory，HBM）：片外主存，用于存放模型权重、激活值、优化器状态以及新批次数据等。</li>
+<li><strong>HBM 带宽</strong>（红色双向箭头）：位于 VMEM 与 HBM 之间，决定了数据进出计算单元的传输速率，是解码阶段最核心的物理瓶颈。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-08-tpu-内存层级结构">Slide 08 · TPU 内存层级结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-08.jpg" alt="Slide 08：TPU v7 芯片拓扑与 TensorCore 四级存储层级结构" loading="lazy" /><figcaption>Slide 08：TPU v7 芯片拓扑与 TensorCore 四级存储层级结构</figcaption></figure>
+<p>本页给出单个 TensorCore 视角下的四级存储层级参数（注：单颗 v7x 芯片共 192 GiB HBM，分配到单个逻辑 TensorCore 视图约 95.9 GiB）：</p>
+<ul>
+<li><strong>HBM（95.9 GiB）</strong>：海量片外主存，存放全局张量，必须通过异步 DMA（Async DMA）进行访问。</li>
+<li><strong>VMEM（64 MiB）</strong>：高速片上暂存缓冲区（On-chip SRAM Staging Area），是向计算单元馈送数据的 DMA 传输主要目标。</li>
+<li><strong>SMEM（1,024 KiB）</strong>：低延迟标量便笺式存储器（Scalar Scratchpad），用于管理动态 Gather 索引、内存指针与控制流。</li>
+<li><strong>VRegs（$64 \times [8 \times 128]$）</strong>：64 个物理二维向量寄存器（每个寄存器包含 8 条子通道 sublanes × 128 条通道 lanes = 1,024 个元素），直接向 VPU 和 MXU 馈送数据。</li>
+<li><strong>右侧双图解析</strong>：
+<ul>
+<li>右上图（<code>TPU v7 Chip</code>）：单芯片包含多个异构核心——2 个绿色 TensorCore，每个下方配对 2 个红色 SparseCore。</li>
+<li>右下图（<code>TensorCore Architecture</code>）：展示完整数据流向——<code>HBM</code> 通过 <code>Asynchronous DMA</code> 流入 <code>VMEM</code>（再经 <code>Load/Store</code> 进入 <code>VRegs</code>，最终分别送入 <code>MXU</code> 执行矩阵乘与 <code>VPU</code> 执行向量运算），同时 <code>HBM</code> 也可流入 <code>SMEM</code> 驱动 <code>Scalar Unit</code>（负责控制流与地址计算，虚线箭头 <code>Controls</code> 协调向量与矩阵执行）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-09-tpu-v7x-上的-256256-fp32-矩阵乘法指令流水">Slide 09 · TPU v7x 上的 256×256 FP32 矩阵乘法指令流水</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-09.jpg" alt="Slide 09：TPU v7x 256x256 FP32 矩阵乘法三阶段指令执行图解" loading="lazy" /><figcaption>Slide 09：TPU v7x 256x256 FP32 矩阵乘法三阶段指令执行图解</figcaption></figure>
+<p>TPU v6e / v7x 的 MXU 脉动阵列扩展至 $256 \times 256$ 规格，而单条向量寄存器通道宽为 128，因此完整 $256 \times 256$ 矩阵乘法通过「低半区（列 <code>0..127</code>）+ 高半区（列 <code>128..255</code>）」配对指令完成：</p>
+<ul>
+<li><strong>推送阶段</strong>（Push Phase）：通过 32 对 <code>vmatpushprep</code>（将权重列 <code>128..255</code> 写入 <code>SUBR</code>）与 <code>vmatpush_msra</code>（将权重列 <code>0..127</code> 写入 <code>MSRA</code>）指令，分批将完整的 $256 \times 256$ 权重分块加载并暂存到阵列缓冲区。</li>
+<li><strong>执行阶段</strong>（Execution Phase）：先由 <code>tpu_vmatmulprep</code> 将左操作数（LHS）的列 <code>128..255</code> 暂存到 <code>MUBR</code>，紧接着由 <code>tpu_vmatmul_lgmr_msra_mrb</code> 通过 <code>VREG</code> 传入列 <code>0..127</code>，同时融合执行 <code>MSRA → GMR</code> 的权重切换加载并触发完整点积运算。</li>
+<li><strong>写回阶段</strong>（Writeback Phase）：硬件将计算结果写入矩阵结果缓冲区（MRB）的槽位 0（<code>Out Lo</code>）与槽位 1（<code>Out Hi</code>），随后由 <code>tpu_vpop_mrb</code> 将二者依次出队到两个 <code>VREG</code> 中，拼成最终的 $8 \times 256$ 结果分块。</li>
+<li><strong>右侧图解</strong>（<code>2. 256 × 256 Full (v6e, tpu7x)</code>）：左侧 <code>LHS (R × 256)</code> 由 <code>VREG (0..127)</code> 与 <code>MUBR (128..255)</code> 拼接而成，右乘 <code>GMR (256 × 256)</code>（左半 <code>MSR 0..127</code> + 右半 <code>SUBR 128..255</code>），产出 <code>Out Lo</code> 与 <code>Out Hi</code> 两个输出向量寄存器（<code>1× (256 × 256) Matmul: VREG + MUBR → 2 Output VREGs (Lo, Hi)</code>）。</li>
+</ul>
+<hr>
+<h3 id="slide-10-tensorcore-架构总览tc-summary">Slide 10 · TensorCore 架构总览（TC Summary）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-10.jpg" alt="Slide 10：TensorCore 核心算力单元、存储层级与寄存器文件精细规格图" loading="lazy" /><figcaption>Slide 10：TensorCore 核心算力单元、存储层级与寄存器文件精细规格图</figcaption></figure>
+<ul>
+<li><strong>核心计算组件</strong>（Core Compute components）：<code>VPU</code>、<code>XLU</code>、<code>MXU</code>、<code>EUP</code>。</li>
+<li><strong>内存层级</strong>（Memory Hierarchy）：<code>HBM</code>、<code>VMEM</code>、<code>SMEM</code> 以及 <code>IMEM</code>（指令存储器，Instruction Memory）。</li>
+<li><strong>寄存器文件</strong>（Registers）：
+<ul>
+<li>$8 \times 128$ 向量寄存器（共 64 个寄存器）；</li>
+<li>掩码寄存器与谓词寄存器（Mask and predicate registers）；</li>
+<li>32 个标量寄存器（32 Scalar registers）。</li>
+</ul>
+</li>
+<li><strong>右侧 TensorCore 详细硬件规格框图解析</strong>（标注 <code>one of two per chip</code>，单芯片含 2 个 TensorCore）：
+<ul>
+<li><strong>顶层控制与同步</strong>：
+<ul>
+<li><code>scalar unit</code>（标量单元）：32 个寄存器，支持分支跳转，每个 VLIW 指令包含 2 个标量槽（<code>2 slots per bundle</code>）；</li>
+<li><code>SMEM</code>：1 MiB 标量字存储；</li>
+<li><code>sync flags</code>（同步标志）：4,096 个硬件计数器，用于异步 DMA 与核间同步。</li>
+</ul>
+</li>
+<li><strong>左侧 <code>vector unit</code>（向量单元）</strong>：
+<ul>
+<li>64 个向量寄存器，每个规格为 <code>8 sublanes × 128 lanes × 32 bits</code>（每寄存器 1,024 个值）；</li>
+<li>每条指令包提供 <strong>4 个 ALU 槽</strong>（<code>4 ALU slots per bundle</code>），对整条寄存器并行执行算术、比较与选择操作；</li>
+<li>配备 <strong>16 个掩码寄存器</strong>（mask registers）与 <strong>14 个谓词寄存器</strong>（predicate registers）；</li>
+<li>下接 VMEM 的向量读写通道为 <code>2 + 1 slots</code>（2 读 + 1 写或等效组合）。</li>
+</ul>
+</li>
+<li><strong>右侧推送/弹出专用单元</strong>（<code>push / pop units</code>）：
+<ul>
+<li><code>XLU</code>（Cross-Lane Unit）：跨通道转置（transpose）、旋转（rotate）与规约（reduce）；</li>
+<li><code>EUP</code>（Extended Unary Pipeline）：超越函数单元，执行 <code>exp</code>、<code>log</code>、<code>rsqrt</code>、<code>tanh</code>；</li>
+<li><code>MXU 0</code> 与 <code>MXU 1</code>：各为一套 $256 \times 256$ 脉动阵列（权重驻留、输入行流过，<code>weights in, rows through</code>）；</li>
+<li><code>result buffers</code>（结果缓冲区）：矩阵、跨通道及超越函数运算结果在此等待 <code>pop</code> 回向量寄存器。</li>
+</ul>
+</li>
+<li><strong>片上与片外存储</strong>：
+<ul>
+<li><code>VMEM</code>：64 MiB，按每行 128 个 32-bit 字组织；</li>
+<li><code>IMEM</code>：65,536 条 512-bit 宽 VLIW 指令包，每周期发射一条，无缓存（<code>no cache</code>），代码通过 <code>DMA: code</code> 从 HBM 搬入；</li>
+<li><code>HBM</code>：单芯片共 192 GB，由 2 个 TensorCore 与 4 个 SparseCore 共享；DMA 还可经 ICI 跨芯片读写远端芯片的 VMEM 或 HBM。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-11-sparsecore-架构总览sparse-core-summary">Slide 11 · SparseCore 架构总览（Sparse Core Summary）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-11.jpg" alt="Slide 11：SparseCore 多子核拓扑、流式调度与双层便笺存储架构" loading="lazy" /><figcaption>Slide 11：SparseCore 多子核拓扑、流式调度与双层便笺存储架构</figcaption></figure>
+<ul>
+<li><strong>芯片拓扑</strong>（Chip Topology）：每颗 TPU 芯片集成 <strong>2 或 4 个 SparseCore</strong>，每个 SparseCore 内部包含多个独立子核（Subcores）。</li>
+<li><strong>1 个定序器 + 16 个计算瓦片</strong>（1 Sequencer + 16 Tiles）：定序器（Sequencer）负责分派任务描述符（<code>dregs</code>），16 个计算瓦片（Tiles）运行并行数据流以掩盖 HBM 访问延迟——每个瓦片根据自身的 <code>tile_id</code> 切分并处理对应数据分片。</li>
+<li><strong>向量子核 / 瓦片</strong>（Vector Subcores / Tiles）：在 <strong>16 条并行通道</strong>（$N = 16$）上执行 SIMD 向量运算，各子核间数据流相互隔离。</li>
+<li><strong>标量子核</strong>（Scalar Subcore）：管理标量逻辑与动态索引计算，并编排 DMA 传输与数据流（Data Streams）。</li>
+<li><strong>内存层级</strong>（Memory Hierarchy）：
+<ul>
+<li><strong>私有瓦片内存</strong>（Private Tile Memory）：<code>TileSpmem</code>（512 KiB，组织为 $8{,}192 \times 16 \times 32\text{-bit}$）+ <code>SMEM</code>（2,048 个字）；各瓦片之间不直接共享私有内存。</li>
+<li><strong>共享 SPMEM</strong>（Shared SPMEM，8 MiB）：跨定序器与全部 16 个瓦片共享，但只能通过流（Streams）或 DMA 访问。</li>
+</ul>
+</li>
+<li><strong>右侧架构图解析</strong>：左侧 <code>Scalar Subcore</code> 挂载 <code>SMEM</code> 并经 DMA 连至底部 <code>HBM</code>；中部 <code>Vector Subcore 0, 1, ..., N</code> 通过黄色双向 <code>SIMD Lane</code> 上接 <code>Shared VMEM</code>（即 Shared SPMEM）、下接各自私有的 <code>VMEM</code>（TileSpmem），再经橙色 <code>DMA</code> 通路与 <code>HBM</code> 交互；右侧并列展示同一芯片上共用该 <code>HBM</code> 的 <code>TensorCore</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-12-tpu-芯片计算架构全景图tensorcore-sparsecore-子系统">Slide 12 · TPU 芯片计算架构全景图（TensorCore + SparseCore 子系统）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-12.jpg" alt="Slide 12：TPU 芯片计算架构全景图——TensorCore 与 SparseCore 子系统内部组件对照" loading="lazy" /><figcaption>Slide 12：TPU 芯片计算架构全景图——TensorCore 与 SparseCore 子系统内部组件对照</figcaption></figure>
+<p>本页以统一图例（黄色框 = 工作内存 Working Memory，紫色框 = 异步单元 Asynchronous Unit，灰色框 = 同步单元 Synchronous Unit，层叠框 = 多实例 Cascaded boxes）完整呈现 TPU 芯片的两大异构计算子系统及片上/片外共享互联：</p>
+<ol>
+<li><strong>左侧：TensorCore（多实例）</strong>
+<ul>
+<li><strong>核心本地内存</strong>（Core-Local Memory）：<code>IMEM</code>、<code>SMEM</code>、<code>VMEM</code>、<code>SFLAG</code>（同步标志）。</li>
+<li><strong>指令发射</strong>：<code>VLIW Instruction Dispatcher</code>（超长指令字派发器）。</li>
+<li><strong>同步标量单元</strong>（Scalar Units）：<code>Control Flow</code>（控制流）、<code>Scalar ALU</code>、<code>Scalar Load / Store</code>。</li>
+<li><strong>异步 DMA 单元</strong>（DMA Unit）：<code>DMA Engine</code>。</li>
+<li><strong>同步向量单元</strong>（Vector Units，VPU）：<code>Vector ALUs</code>、<code>Vector Load / Store</code>。</li>
+<li><strong>异步专用单元</strong>（Specialized Units）：<code>MXU</code>（Matrix Multiply Unit，多实例）、<code>XLU</code>（Cross-Lane Unit，多实例）、<code>EUP</code>（Extended Unary Pipeline）。</li>
+</ul>
+</li>
+<li><strong>右侧：SparseCore 子系统（SparseCore Subsystem，多实例）</strong>
+<ul>
+<li><strong>SparseCore 定序器（SCS）</strong>：
+<ul>
+<li>本地内存（SCS Local Memory）：<code>SIMEM</code>、<code>SMEM</code>、<code>SFLAG</code>；</li>
+<li><code>VLIW Instruction Dispatcher</code> 与标量单元（<code>Control Flow</code>、<code>Scalar ALU</code>、<code>Scalar Load / Store</code>）；</li>
+<li>异步单元：<code>DMA Unit (DMA Engine)</code> 与 <code>Task Dispatch (Tile Task Dispatcher)</code>（紫色箭头向各 TEC 下发任务）。</li>
+</ul>
+</li>
+<li><strong>瓦片执行核（Tile Execute Core，TEC，16 个级联实例）</strong>：
+<ul>
+<li>瓦片本地内存（Tile-Local Memory）：<code>Tile SMEM</code>、<code>Tile SPMEM</code>、<code>Tile SFLAG</code>；</li>
+<li><code>VLIW Instruction Dispatcher</code>、标量单元、异步 <code>DMA / Stream (Stream Engine)</code>、向量单元（<code>Vector ALUs</code>、<code>Vector Load / Store</code>）以及异步专用单元 <code>XPU</code>（Cross-Lane Permute）与 <code>EUP</code>（Extended Unary Pipeline）。</li>
+</ul>
+</li>
+<li><strong>SparseCore 共享内存</strong>（Shared Across SCS &amp; All TEC Tiles）：<code>TIMEM</code>（瓦片指令存储器）与 <code>SPMEM</code>（共享便笺内存）。</li>
+</ul>
+</li>
+<li><strong>底部：芯片级共享内存与互联</strong>（Chip-Wide Shared Memory &amp; Interconnect）
+<ul>
+<li><code>High-Bandwidth Memory (HBM)</code>（多堆叠实例）、<code>On-Chip &amp; Inter-Chip Interconnect (OCI / ICI)</code> 与 <code>Data Center Network (DCN)</code>，双向连接 TensorCore 与 SparseCore 子系统。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="二tpu-推理软件栈vllmtorchtpu-与-openxlaslides-1316">二、TPU 推理软件栈：vLLM、TorchTPU 与 OpenXLA（Slides 13–16）</h2>
+<h3 id="slide-13-章节导引llm-推理系统llm-inference">Slide 13 · 章节导引：LLM 推理系统（LLM Inference）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-13.jpg" alt="Slide 13：LLM Inference 章节封面" loading="lazy" /><figcaption>Slide 13：LLM Inference 章节封面</figcaption></figure>
+<p>本节进入第二部分 <strong>LLM Inference</strong>（大语言模型推理软件栈与系统架构），剖析上层 PyTorch/vLLM 生态如何无缝桥接至 OpenXLA 与 Pallas 底层核函数。</p>
+<hr>
+<h3 id="slide-14-tpu-软件与编译栈stablehlo-mosaic-openxla">Slide 14 · TPU 软件与编译栈（StableHLO / Mosaic / OpenXLA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-14.jpg" alt="Slide 14：TPU 软件前端、Pallas/Mosaic 旁路与 OpenXLA 编译链路" loading="lazy" /><figcaption>Slide 14：TPU 软件前端、Pallas/Mosaic 旁路与 OpenXLA 编译链路</figcaption></figure>
+<ul>
+<li><strong>高层框架前端</strong>（High-Level Framework Frontends）：
+<ul>
+<li><strong>生态栈</strong>（Ecosystem Stack）：涵盖 JAX、PyTorch（+ TorchTPU）、vLLM、SGLang（以及右图所示的 TorchRec、TorchTitan、Ray 等）。</li>
+<li><strong>标准路径（StableHLO）</strong>：图级框架直接降级（lower）为标准中间表示 <strong>StableHLO</strong>。</li>
+</ul>
+</li>
+<li><strong>自定义核函数路径（Pallas &amp; Mosaic）</strong>：
+<ul>
+<li><strong>Pallas Kernels</strong> 直接通过 <strong>Mosaic</strong> 降级；</li>
+<li>绕过高层 HLO 图变换，直接注入 <strong>低级优化器（Low-Level Optimizer，LLO）</strong>，确保手工精细调优的访存与调度不被高层图优化破坏。</li>
+</ul>
+</li>
+<li><strong>OpenXLA 编译器核心</strong>（OpenXLA Compiler Core）：
+<ul>
+<li><strong>图编译流</strong>（Graph Flow）：<code>sHLO → HLO → HLO Optimizations → HLO → LLO</code>。</li>
+<li><strong>核函数编译流</strong>（Kernel Flow）：<code>Mosaic → LLO → LLO Optimizations → TPU Codegen</code>。</li>
+<li>两条路径在 LLO 层汇合，经 <code>LLO Optimizations</code> 与 <code>TPU Codegen</code> 生成最终面向物理 TPU 核心的 <strong>TPU Executable</strong> 可执行文件。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-15-pytorch-算子分发与-torchtpu-privateuse1-机制">Slide 15 · PyTorch 算子分发与 TorchTPU PrivateUse1 机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-15.jpg" alt="Slide 15：PyTorch ATen 算子分发器、PrivateUse1 拦截路径与示例代码" loading="lazy" /><figcaption>Slide 15：PyTorch ATen 算子分发器、PrivateUse1 拦截路径与示例代码</figcaption></figure>
+<ul>
+<li><strong>核心机制</strong>（The Core Mechanism）：
+<ul>
+<li><strong>ATen</strong>（<code>aten::</code>）：PyTorch 的底层 C++ 算子库，包含约 2,000 个基础算子（如矩阵乘、加法、卷积等）。</li>
+<li><strong>分发器</strong>（The Dispatcher）：检查输入张量所处的设备位置（CPU、CUDA 或 TPU），将算子调用动态路由至对应后端实现。</li>
+</ul>
+</li>
+<li><strong>TorchTPU：基于 <code>PrivateUse1</code> 的原生 ATen 分发</strong>：
+<ul>
+<li>为约 <strong>450 个核心 ATen 算子</strong> 实现了前向与反向执行；</li>
+<li>对于位于 TPU 上的张量，PyTorch 分发器通过扩展后端键 <code>PrivateUse1</code> 拦截调用，并将其直接路由至 TorchTPU 的 C++ 分发表（Dispatch Table）；</li>
+<li>分发后的算子要么降级为 <strong>StableHLO</strong> 计算图，要么路由至自定义的 <strong>Pallas</strong> 核函数。</li>
+</ul>
+</li>
+<li><strong>左下角代码示例</strong>：</li>
+</ul>
+<pre><code class="hljs language-python">torch.rename_privateuse1_backend(<span class="hljs-string">&quot;tpu&quot;</span>)
+
+a = torch.randn(<span class="hljs-number">2048</span>, <span class="hljs-number">4096</span>, device=<span class="hljs-string">&quot;tpu&quot;</span>)
+b = torch.randn(<span class="hljs-number">4096</span>, <span class="hljs-number">4096</span>, device=<span class="hljs-string">&quot;tpu&quot;</span>)
+
+<span class="hljs-comment"># Intercepted by PrivateUse1 -&gt; Routed to TorchTPU C++</span>
+<span class="hljs-comment"># Lowered to StableHLO/Pallas</span>
+c = torch.matmul(a, b)
+</code></pre>
+<ul>
+<li><strong>右侧路由流程图解析</strong>：用户代码调用 <code>torch.add(a, b)</code> 进入 <code>PyTorch Dispatcher (Central Routing Engine)</code>，检查张量设备与上下文键（Tensor Device &amp; Context Keys）后分为三路——<code>[CPU Tensor]</code> 走 <code>CPU Kernel (AVX / Vectorized)</code>，<code>[CUDA Tensor]</code> 走 <code>CUDA Kernel (cuBLAS / CUTLASS)</code>，<code>[TPU Tensor]</code> 经 <code>TorchTPU (via PrivateUse1)</code> 降级至 <code>StableHLO / Pallas</code> 并执行于 <code>TPU Hardware</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-16-vllm-torchtpu-端到端五层架构栈">Slide 16 · vLLM TorchTPU 端到端五层架构栈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-16.jpg" alt="Slide 16：vLLM TorchTPU 端到端五层架构栈与职责分工表" loading="lazy" /><figcaption>Slide 16：vLLM TorchTPU 端到端五层架构栈与职责分工表</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">层级（Layer）</th>
+<th style="text-align:left">组件（Stack Component）</th>
+<th style="text-align:left">交接接口（Handoff Interface）</th>
+<th style="text-align:left">核心职责（Core Responsibilities）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Layer 1</strong></td>
+<td style="text-align:left"><strong>Upstream vLLM</strong>（上游 vLLM）</td>
+<td style="text-align:left"><code>vllm.platform_plugins</code></td>
+<td style="text-align:left">1. <strong>服务核心</strong>：标准 API 服务、CLI、请求调度器与连续批处理（Continuous Batching）。<br>2. <strong>模型复用</strong>：直接运行原生 PyTorch 模型定义，无需任何 JAX 重写。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 2</strong></td>
+<td style="text-align:left"><strong>vllm-torchtpu Plugin</strong>（插件层）</td>
+<td style="text-align:left"><code>torch.compile</code> / <code>PrivateUse1</code></td>
+<td style="text-align:left">1. <strong>平台适配</strong>：采用与 GPU Runner 一致的「单设备单进程（1-process-per-device）」Worker 架构。<br>2. <strong>自定义核函数</strong>：注入 Pallas Paged Attention、MoE 核函数以及 TPU Sync 零拷贝卸载。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 3</strong></td>
+<td style="text-align:left"><strong>TorchTPU Runtime</strong>（运行时）</td>
+<td style="text-align:left"><code>StableHLO</code> / <code>Mosaic</code></td>
+<td style="text-align:left">1. <strong>ATen 降级</strong>：在 Eager（<code>DeferAndFuse</code> 延迟融合）与编译模式下支持约 450 个核心 ATen 算子。<br>2. <strong>有界动态性</strong>（Bounded Dynamism）：利用带上限的动态形状消除 XLA 计算图重编译。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 4</strong></td>
+<td style="text-align:left"><strong>XLA &amp; PjRT</strong>（编译器与执行客户端）</td>
+<td style="text-align:left"><code>TPU Executable Binary</code></td>
+<td style="text-align:left">1. <strong>编译器</strong>：执行 HLO 图变换、算子融合（Fusion Passes）以及 LLO 代码生成。<br>2. <strong>C++ PjRT Client</strong>：通过 <code>PjRTBuffer</code> 句柄调度异步执行。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 5</strong></td>
+<td style="text-align:left"><strong>TPU Silicon</strong>（物理芯片）</td>
+<td style="text-align:left"><code>Physical Hardware (v7x)</code></td>
+<td style="text-align:left">1. <strong>双引擎芯片</strong>：TensorCore 脉动阵列 MXU 负责稠密 GEMM。<br>2. <strong>SparseCore</strong>：专门加速集合通信与 Gather 访存操作。<br>3. <strong>互联与显存</strong>：高带宽 HBM 配合光互联 ICI（Inter-Chip Interconnect）。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="三案例研究8-核-tpu-上的-qwen-35397b-moe分片与调度slides-1732">三、案例研究：8 核 TPU 上的 Qwen 3.5（397B MoE）分片与调度（Slides 17–32）</h2>
+<h3 id="slide-17-8-个-tpu-核心上的-qwen-35397b-moevllm-推理蓝图">Slide 17 · 8 个 TPU 核心上的 Qwen 3.5（397B MoE）vLLM 推理蓝图</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-17.jpg" alt="Slide 17：8 核 TPU 上 Qwen 3.5 397B MoE 推理的硬件拓扑、核函数路线图与代码参考" loading="lazy" /><figcaption>Slide 17：8 核 TPU 上 Qwen 3.5 397B MoE 推理的硬件拓扑、核函数路线图与代码参考</figcaption></figure>
+<ul>
+<li><strong>目标硬件拓扑</strong>（Target Hardware Topology）：
+<ul>
+<li>单宿主机执行引擎，配备 <strong>4 颗物理 TPU GFC 芯片</strong>；</li>
+<li>逻辑切分为 <strong>8 个独立执行核心 / TPU 设备</strong>（每芯片 2 个 TensorCore）以供分布式调度。</li>
+</ul>
+</li>
+<li><strong>核函数研发路线图</strong>（Kernel Development Roadmap）：
+<ul>
+<li>针对内存带宽瓶颈定制 Pallas 核函数；</li>
+<li>核心攻关方向：<strong>Ragged Page Attention（RPA）与 Batched RPA</strong>、<strong>MoE 分组矩阵乘法（GMM）</strong>、<strong>SparseCore Scatter-Gather / Reduce</strong> 以及 <strong>Conv1D 与线性注意力原语</strong>。</li>
+</ul>
+</li>
+<li><strong>推理服务栈</strong>（Inference Serving Stack）：
+<ul>
+<li>由统一的 <strong>vLLM</strong> 引擎管理动态请求批处理、PagedAttention 块表（Block Tables）以及面向全部 8 台设备的执行分发。</li>
+</ul>
+</li>
+<li><strong>开源代码与模型配置参考</strong>：
+<ul>
+<li><a href="https://huggingface.co/Qwen/Qwen3.5-397B-A17B-FP8/blob/main/config.json">Qwen3.5-397B-A17B-FP8 config.json</a></li>
+<li><a href="https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/models/registry.py">vLLM 模型注册表 registry.py</a></li>
+<li><a href="https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/models/qwen3_5.py">vLLM Qwen 3.5 实现 qwen3_5.py</a></li>
+<li><a href="https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/models/qwen3_next.py">vLLM Qwen 3 Next 解码层 qwen3_next.py（Qwen3NextDecoderLayer）</a></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-18-混合层架构31-的-gated-deltanet-与-gated-attention-交替设计">Slide 18 · 混合层架构：3:1 的 Gated DeltaNet 与 Gated Attention 交替设计</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-18.jpg" alt="Slide 18：Qwen 3.5 的 3:1 混合层结构与两类层的计算访存特征分化" loading="lazy" /><figcaption>Slide 18：Qwen 3.5 的 3:1 混合层结构与两类层的计算访存特征分化</figcaption></figure>
+<ul>
+<li><strong>模型规模与基本结构</strong>（Model Scale &amp; Structure）：
+<ul>
+<li>总计 397B 参数的 MoE 模型，分布于 <strong>60 层</strong> 之中；</li>
+<li>上下文窗口容量高达 <strong>262k tokens</strong>；</li>
+<li>隐藏维度 $d_{\text{model}} = 4096$，注意力头维度 $d_{\text{head}} = 256$。</li>
+</ul>
+</li>
+<li><strong>3:1 交替层结构</strong>（Structural 3:1 Layer Alternation）：
+<ul>
+<li>每 4 层组成一个结构块，交替排布 <strong>3 层 Gated DeltaNet</strong> 与 <strong>1 层 Gated Attention</strong>。</li>
+</ul>
+</li>
+<li><strong>两类层的工作负载分化</strong>（Layer Workload Divergence）：
+<ul>
+<li><strong>Gated DeltaNet（占 75% 的层，即 45 层）</strong>：采用线性注意力机制，维护常量级显存占用的状态更新；在 Prefill 阶段主要受计算瓶颈（compute-bound）主导。</li>
+<li><strong>Gated Attention（占 25% 的层，即 15 层）</strong>：采用完整的二次复杂度分组查询注意力（GQA，16:1 分组比，32 个 $Q$ 头、2 个 $KV$ 头），专门承担全局词元交互与长历史 KV 检索任务。</li>
+</ul>
+</li>
+<li><strong>右侧配图</strong>：复用 Qwen 3.5（397B）架构图，直观对应 60 层内 <code>3:1 Ratio</code> 交替结构与 Gated Attention / Gated DeltaNet 两类子层的内部数据流。</li>
+</ul>
+<hr>
+<h3 id="slide-19-gated-attention-分片策略对比tp8-与-attention-dp8">Slide 19 · Gated Attention 分片策略对比：TP=8 与 Attention DP=8</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-19.jpg" alt="Slide 19：Gated Attention 在 8 核 TPU 上采用 TP=8 与 Attention DP=8 的五维对比表" loading="lazy" /><figcaption>Slide 19：Gated Attention 在 8 核 TPU 上采用 TP=8 与 Attention DP=8 的五维对比表</figcaption></figure>
+<p>对于仅包含 <strong>2 个 KV 头</strong> 的 Gated Attention 层，在 8 核 TPU 上对比两种并行切分策略：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构维度（Architectural Dimension）</th>
+<th style="text-align:left">策略一：张量并行（TP=8）</th>
+<th style="text-align:left">策略二：注意力数据并行（Attention DP=8）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>请求分配</strong>（Request Allocation）</td>
+<td style="text-align:left">单个请求拆分到全部 8 个设备共同处理</td>
+<td style="text-align:left">请求级路由（如设备 0 → 请求 A，设备 1 → 请求 B）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Query 头分配</strong>（Query Head Allocation）</td>
+<td style="text-align:left">每设备分得 4 个 $Q$ 头（$32 / 8$）</td>
+<td style="text-align:left">整体保留：每个核心本地拥有全部 32 个 $Q$ 头</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>KV 头切分</strong>（KV Head Partitioning）</td>
+<td style="text-align:left"><strong>分数级切分</strong>（每设备 $0.25$ 头）：1 个 KV 头被迫在 4 个设备上冗余复制</td>
+<td style="text-align:left">整体保留：每个核心本地拥有完整的 2 个 KV 头</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>HBM 缓存占用</strong>（HBM Cache Footprint）</td>
+<td style="text-align:left">高冗余消耗：KV 跨芯片重复存储，严重压缩最大批处理容量</td>
+<td style="text-align:left">最优缓存划分：每个请求独占映射唯一的 KV Cache 物理页</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>集合通信开销</strong>（Collective Overhead）</td>
+<td style="text-align:left">每个注意力层末尾均需执行一次 <code>All-Reduce</code></td>
+<td style="text-align:left"><strong>零集合通信网络开销</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-20-混合专家模型moe的核心动机">Slide 20 · 混合专家模型（MoE）的核心动机</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-20.jpg" alt="Slide 20：大模型的扩展困境与 MoE 稀疏激活解决方案示意图" loading="lazy" /><figcaption>Slide 20：大模型的扩展困境与 MoE 稀疏激活解决方案示意图</figcaption></figure>
+<ul>
+<li><strong>超大模型面临的挑战</strong>（The Challenge with Large Models）：
+<ul>
+<li><strong>容量需求增长</strong>（Growing Demands）：大语言模型需要海量参数容量来学习复杂语言与推理模式。</li>
+<li><strong>扩展成本高昂</strong>（Costly Scaling）：单纯扩大稠密 MLP 的尺寸会导致推理计算量急剧攀升，使超大模型在生产中难以落地。</li>
+</ul>
+</li>
+<li><strong>MoE 解决方案</strong>（The MoE Solution）：
+<ul>
+<li><strong>海量容量与高效计算兼得</strong>（Massive Capacity, Efficient Computation）：MoE 显著扩充模型总参数量，而不引起单词元推理计算开销的等比例上升。</li>
+<li><strong>稀疏激活</strong>（Sparse Activation）：不再为每个词元激活一个巨型 MLP，而是仅路由并激活一小部分相关的「专家」（较小的独立 MLP）。</li>
+<li><strong>专家特化</strong>（Expert Specialization）：不同专家能够自主学习处理特定类型的数据或任务，从而带来更高的学习效率与更优的模型性能。</li>
+</ul>
+</li>
+<li><strong>右上示意图解析</strong>：左侧对比稠密模型（Dense Model，单块 <code>FFNN</code>）与稀疏模型（Sparse Model，将 <code>FFNN</code> 替换为 <code>FFNN 1..4</code> 多个专家）；右侧展示 <code>MoE Layer</code> 内部通过 <code>Router</code> 权重 $W$ 计算 $H(x)$、经 <code>Softmax</code> 得到门控权重 $G(x)$、选择对应专家输出 $E(x)$ 并加权求和的流程。</li>
+</ul>
+<hr>
+<h3 id="slide-21-moe-核心组件详解qwen-35-规格">Slide 21 · MoE 核心组件详解（Qwen 3.5 规格）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-21.jpg" alt="Slide 21：Qwen 3.5 的 512 路由专家、1 共享专家配置、维度与输出融合公式" loading="lazy" /><figcaption>Slide 21：Qwen 3.5 的 512 路由专家、1 共享专家配置、维度与输出融合公式</figcaption></figure>
+<ul>
+<li><strong>专家规模与 Top-10 路由</strong>（Expert Scaling &amp; Top-10 Routing）：
+<ul>
+<li>共 <strong>512 个路由专家</strong>（$d_{\text{model}} = 4096$）；</li>
+<li>路由矩阵形状为 <code>[4096, 512]</code>，为每个词元动态激活 <strong>Top-10 专家</strong>；</li>
+<li><strong>1 个共享专家</strong>（始终激活，always active）：处理每一个输入词元，用于捕获全局通用表征。</li>
+</ul>
+</li>
+<li><strong>MLP 维度与 SwiGLU 计算</strong>（MLP Dimensions &amp; SwiGLU Compute）：
+<ul>
+<li>门控 + 上投影融合权重 <code>Gate + Up</code>（$W_{13}$）：形状 <code>[512, 4096, 2048]</code>，计算 $\operatorname{SiLU}(\text{Gate}) \odot \text{Up}$；</li>
+<li>下投影权重 <code>Down Projection</code>（$W_2$）：形状 <code>[512, 1024, 4096]</code>。</li>
+</ul>
+</li>
+<li><strong>输出融合</strong>（Output Fusion）：
+<ul>
+<li>将选中的 10 个路由专家输出按路由器 Softmax 权重 $s_i$ 加权求和；</li>
+<li>叠加经专用权重因子 $w_{\text{shared}}$ 缩放后的共享专家输出：</li>
+</ul>
+</li>
+</ul>
+<p>\[\text{Token } X \longrightarrow \left[\sum_{i=1}^{10} s_i \cdot \operatorname{Expert}_i(X)\right] + \left(w_{\text{shared}} \cdot \operatorname{SharedExpert}(X)\right)\]</p>
+<ul>
+<li><strong>右侧示意图</strong>：展示输入 $X$ 进入 MoE 层后，经 <code>Router (W) → H(x) → Softmax → G(x)</code> 激活对应 <code>FFNN</code> 得到 $E(x)$，再与 $G(x)$ 相乘输出 $y$ 的过程。</li>
+</ul>
+<hr>
+<h3 id="slide-22-moe-架构基础与通用工作流">Slide 22 · MoE 架构基础与通用工作流</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-22.jpg" alt="Slide 22：MoE 通用工作原理、Gemini S 32 专家示例与简化执行流" loading="lazy" /><figcaption>Slide 22：MoE 通用工作原理、Gemini S 32 专家示例与简化执行流</figcaption></figure>
+<ul>
+<li><strong>工作原理</strong>（How it Works）：MoE 层用一组专业化的「专家」及其选择机制取代单一的巨型 MLP。
+<ul>
+<li><strong>多专家结构</strong>（Multiple Experts）：每个 Transformer 层包含多个独立的 MLP 块；例如在 Gemini S MoE 中共设有 <strong>32 个专家</strong>。</li>
+<li><strong>路由机制</strong>（Routing Mechanism / Router）：一个可学习组件，评估每个输入词元并决定 32 个专家中最相关的 1 或 2 个，由形状为 $[d_{\text{model}}, \text{experts}]$ 的权重矩阵（例如 <code>[4096, 32]</code>）驱动。</li>
+<li><strong>稀疏激活</strong>（Sparse Activation）：只有被选中的专家会处理该词元，相较激活单一巨型 MLP 大幅削减有效计算量，最终再将各选中专家的输出合并。</li>
+</ul>
+</li>
+<li><strong>简化执行流</strong>（Simplified Flow）：
+<ul>
+<li><code>Input Token → Router → Select Top Experts → Experts Process → Combine Outputs → Layer Output</code>（输入词元 → 路由器 → 选取 Top 专家 → 专家计算 → 合并输出 → 层输出）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-23-moe-路由拓扑与跨设备集合通信">Slide 23 · MoE 路由拓扑与跨设备集合通信</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-23.jpg" alt="Slide 23：8 核 TPU 上 512 专家的两种路由与集合通信拓扑方案对比" loading="lazy" /><figcaption>Slide 23：8 核 TPU 上 512 专家的两种路由与集合通信拓扑方案对比</figcaption></figure>
+<ul>
+<li><strong>集群专家排布</strong>（Cluster Expert Layout）：
+<ul>
+<li>共 512 个稀疏专家均匀映射至 8 个 TPU 核心 → <strong>每设备承载 64 个本地专家</strong>。</li>
+</ul>
+</li>
+<li><strong>路由拓扑选项</strong>（Routing Topology Options）：
+<ul>
+<li><strong>方案 A：动态重排</strong>（Dynamic Shuffling，<code>All-to-All → Local MoE → All-to-All</code>）
+<ul>
+<li>词元直接路由至托管其目标 Top-$k$ 专家的设备，在本地完成专家计算后，再经第二次 <code>All-to-All</code> 重排回源设备。</li>
+<li><strong>优缺点</strong>：消除了冗余计算；但对跨芯片点对点通信延迟以及动态负载不均衡高度敏感。</li>
+</ul>
+</li>
+<li><strong>方案 B：全量词元复制</strong>（Full Token Replication，<code>All-Gather → Local MoE → Reduce-Scatter</code>）
+<ul>
+<li>先通过一次 <code>All-Gather</code> 在集群范围内复制全部词元激活值；每个核心仅掩码筛选分配给自身 64 个本地专家的词元进行计算，最后通过 <code>Reduce-Scatter</code> 归约聚合。</li>
+<li><strong>优缺点</strong>：避免了不规则点对点路由的通信与同步开销，代价是需要更高的本地激活值显存占用。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-24-8-核-tpu-上的-moe-分片策略对比tp-模式与-ep-模式">Slide 24 · 8 核 TPU 上的 MoE 分片策略对比：TP 模式与 EP 模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-24.jpg" alt="Slide 24：8 核 TPU 上 MoE 采用 TP 模式与 EP 模式的四维对比表" loading="lazy" /><figcaption>Slide 24：8 核 TPU 上 MoE 采用 TP 模式与 EP 模式的四维对比表</figcaption></figure>
+<p>基本规格：<code>512 Experts | Hidden Dim: 4096 | W_13: [4096, 2048] (Gate+Up) | W_2: [1024, 4096] (Down)</code>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度（Dimension）</th>
+<th style="text-align:left">张量并行（TP Mode）</th>
+<th style="text-align:left">专家并行（EP Mode）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>权重分布</strong>（Weight Distribution）</td>
+<td style="text-align:left">全部 512 个专家均存于每个核心；权重沿中间隐藏维切分 8 份：<br><code>W13 → [512, 4096, 128 gate + 128 up]</code><br><code>W2 → [512, 128, 4096]</code></td>
+<td style="text-align:left">每核心持有 64 个完整专家（$512 / 8$）；每个本地专家权重不切分：<br><code>W13 → [64, 4096, 2048]</code><br><code>W2 → [64, 1024, 4096]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>词元摄入与路由</strong>（Token Ingestion &amp; Routing）</td>
+<td style="text-align:left">1. 词元跨芯片复制（在 TP Attention 下已处于本地，无需 <code>All-Gather</code>）；<br>2. 按顺序汇聚分配给各专家的词元；<br>3. 无跨芯片词元分发网络通信调用。</td>
+<td style="text-align:left">1. 词元经两条路径之一路由至目标专家所在核；<br>2. <strong>路径 A（All-to-All）</strong>：将路由词元分发至目标核心；<br>3. <strong>路径 B（All-Gather）</strong>：复制全部词元，并在本地筛选属于 64 个专家的词元。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>本地计算</strong>（<code>W13 → SwiGLU → W2</code>）</td>
+<td style="text-align:left">为本地所有专家计算切分后的 <strong>128 维</strong> 通道分片</td>
+<td style="text-align:left">为本地 64 个专家计算完整的 <strong>1024 维</strong> 通道</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>输出聚合与集合通信</strong>（Output Aggregation &amp; Collectives）</td>
+<td style="text-align:left">1. 本地对每个词元的 Top-$k$ 专家结果求和；<br>2. 跨全部 8 核执行全局 <strong>All-Reduce</strong> 累加各核心的部分通道投影结果。</td>
+<td style="text-align:left">1. <strong>路径 A</strong>：经 <code>All-to-All</code> 返程重排 → 本地 Top-$k$ 合并；<br>2. <strong>路径 B</strong>：本地 Top-$k$ 合并 → 经全局 <strong>Reduce-Scatter</strong> 聚合回源设备。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-25-组合分片方案一attention-tp8-moe-ep8">Slide 25 · 组合分片方案一：Attention TP=8 + MoE EP=8</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-25.jpg" alt="Slide 25：单机 4 芯片 8 核上的 Attention TP=8 与 MoE EP=8 拓扑流图" loading="lazy" /><figcaption>Slide 25：单机 4 芯片 8 核上的 Attention TP=8 与 MoE EP=8 拓扑流图</figcaption></figure>
+<p>本页以架构拓扑图展示单宿主机（4 颗物理芯片，红框标出 <code>TPU 0</code> 与 <code>TPU 1</code> 同属 <code>1 Chip</code>）上采用 <strong>TP=8（Attention）+ EP=8（MoE）</strong> 策略的数据流：</p>
+<ol>
+<li><strong>请求入口</strong>：顶部单个请求（<code>Single Request</code>）被同时广播切分到 <code>TPU 0</code> 至 <code>TPU 7</code> 全部 8 个核心。</li>
+<li><strong>注意力层</strong>：每个核心执行 <code>1/8 Attention</code>（负责 4 个 $Q$ 头与 1 个复制的 $KV$ 头：<code>4 q_h, 1 kv_h</code>）。</li>
+<li><strong>注意力归约</strong>：跨 8 核执行 <code>Attention - All Reduce</code>，使每个核心获得完整的隐藏状态激活（此时所有词元已在各核本地就绪）。</li>
+<li><strong>MoE 层</strong>：每个核心持有 <code>1/8 Experts</code>（64 个本地专家，构成 <code>1/8 MoE</code>），筛选并计算发往自身本地专家的词元。</li>
+<li><strong>MoE 归约与输出</strong>：跨 8 核执行 <code>MoE - All Reduce</code> 汇总各核心贡献的专家输出，最终汇集成 <code>Single Response</code>。该模式主打低单请求延迟，但存在 KV Cache 冗余复制与每层两次 <code>All-Reduce</code> 的带宽代价。</li>
+</ol>
+<hr>
+<h3 id="slide-26-组合分片方案二attention-dp8-moe-ep8">Slide 26 · 组合分片方案二：Attention DP=8 + MoE EP=8</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-26.jpg" alt="Slide 26：单机 4 芯片 8 核上的 Attention DP=8 与 MoE EP=8 拓扑流图" loading="lazy" /><figcaption>Slide 26：单机 4 芯片 8 核上的 Attention DP=8 与 MoE EP=8 拓扑流图</figcaption></figure>
+<p>本页对比展示单宿主机（4 颗芯片、8 个 TPU 核心）上采用 <strong>DP=8（Attention）+ EP=8（MoE）</strong> 策略的高吞吐拓扑流：</p>
+<ol>
+<li><strong>请求负载均衡</strong>：顶部由请求负载均衡器（<code>Request Load Balancer</code>）将不同并发请求独立分发至 <code>TPU 0</code> 至 <code>TPU 7</code>。</li>
+<li><strong>数据并行注意力</strong>：每个核心独立服务分配给自己的请求子集（注：图标沿用 <code>1/8 Attention</code> 标注批次占比，但核心内保留完整的 <code>32 q_h, 2 kv_h</code>），<strong>无需任何 KV 复制，也无需 Attention 后的 <code>All-Reduce</code></strong>。</li>
+<li><strong>MoE 词元全汇聚</strong>：跨 8 核执行 <code>MoE - All Gather Tokens</code>，将各核处理的请求词元汇聚成全局词元集合。</li>
+<li><strong>专家并行计算</strong>：8 个核心各自运行本地 <code>1/8 Experts</code>（64 个完整专家）。</li>
+<li><strong>MoE 规约散射与独立响应</strong>：通过 <code>MoE - Scatter Reduce</code>（即 Reduce-Scatter）在聚合各专家输出的同时直接将结果按原请求归属发回对应 TPU 核心，8 个核心并行输出各自的 <code>Response</code>。该方案显著提升批量容量与整体吞吐量。</li>
+</ol>
+<hr>
+<h3 id="slide-27-qwen-35-的-gated-deltanetgdn架构详解">Slide 27 · Qwen 3.5 的 Gated DeltaNet（GDN）架构详解</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-27.jpg" alt="Slide 27：Qwen 3.5 Gated DeltaNet 的层占比、头配置、Conv1D 与 O(1) 状态机制" loading="lazy" /><figcaption>Slide 27：Qwen 3.5 Gated DeltaNet 的层占比、头配置、Conv1D 与 O(1) 状态机制</figcaption></figure>
+<ul>
+<li><strong>层分配与注意力头拓扑</strong>（Layer Allocation &amp; Head Topology）：
+<ul>
+<li><strong>层分布</strong>：60 层中有 <strong>45 层（75%）</strong> 使用 Gated DeltaNet，仅 15 层保留二次复杂度全注意力。</li>
+<li><strong>头维度拆解</strong>（$d_k = 128, d_v = 128$）：
+<ul>
+<li>16 个 Query（$Q$）头：$16 \times 128 = 2048$；</li>
+<li>16 个 Key（$K$）头：$16 \times 128 = 2048$；</li>
+<li>64 个 Value（$V$）头：$64 \times 128 = 8192$；</li>
+<li>拼接后的 <code>[Q, K, V]</code> 总投影宽度为 <strong>12,288</strong>。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>阶段一：融合一维卷积</strong>（Stage 1: Fused Conv1D, $k = 4$）：
+<ul>
+<li>在完整的拼接投影上施加核宽 $k = 4$ 的一维因果卷积，以捕获局部序列上下文。</li>
+<li><strong>Conv1D 状态缓冲</strong>（Conv1D State Buffer）：跨全部通道缓存前 3 个历史词元，每层形状为 <code>[3, 12288]</code>。</li>
+</ul>
+</li>
+<li><strong>阶段二：结合律线性注意力</strong>（Stage 2: Associative Linear Attention，$Q(K^{\top} V)$）：
+<ul>
+<li>移除 Softmax，利用矩阵乘法结合律计算 $Q(K^{\top} V)$，彻底消除随上下文长度线性增长的 KV Cache 显存开销。</li>
+<li><strong>GDN 循环状态（$S$）</strong>：跨全部 64 个 Value 头维护，每层形状为 <strong><code>[64, 128, 128]</code></strong>（每个头为一个 $128 \times 128$ 状态矩阵）。</li>
+<li><strong>$O(1)$ 显存占用</strong>：无论服务 1K 还是 256K 上下文长度，单序列的状态内存分配严格保持常量不变。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-28-gdn-执行机制prefill-与-decode-阶段对比">Slide 28 · GDN 执行机制：Prefill 与 Decode 阶段对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-28.jpg" alt="Slide 28：GDN 的 Delta Rule 状态更新公式、Decode 与 Prefill 分块策略及输出投影" loading="lazy" /><figcaption>Slide 28：GDN 的 Delta Rule 状态更新公式、Decode 与 Prefill 分块策略及输出投影</figcaption></figure>
+<ul>
+<li><strong>Delta Rule 数学公式</strong>（Delta Rule Formulation）：</li>
+</ul>
+<p>\[S_t = e^{g_t} S_{t-1} + \beta_t K_t^{\top} \left(V_t - K_t S_{t-1}\right) \quad \Big| \quad O_t = Q_t \cdot S_t\]</p>
+<ul>
+<li>其中 $e^{g_t}$ 表示指数衰减因子（exponential decay）；</li>
+<li>$\beta_t (V_t - K_t S_{t-1})$ 为误差修正残差项（error-correction residual），用于抑制状态矩阵无限累积爆炸。</li>
+<li><strong>Decode 阶段（单词元 —— 延迟与访存受限）</strong>：
+<ul>
+<li>将新到来的 <code>[Q, K, V]</code> 与滚动 3 词元历史缓冲做一维卷积，并更新 <code>[3, 12288]</code> 卷积状态；</li>
+<li><strong>原地循环更新</strong>（In-Place Recurrence）：计算当前词元输出并直接原地覆写 <code>[64, 128, 128]</code> 状态矩阵（$O(1)$ 显存占用，主要受限于显存访问延迟）。</li>
+</ul>
+</li>
+<li><strong>Prefill 阶段（多词元提示词 —— 计算受限）</strong>：
+<ul>
+<li><strong>分块并行化</strong>（Chunking）：将串行逐词元循环改写为 <strong>64 词元并行块</strong>（64-token parallel chunks）；</li>
+<li>将顺序状态更新转化为高算术强度的稠密矩阵乘法，充分打满 TensorCore 的 MXU 算力。</li>
+</ul>
+</li>
+<li><strong>输出投影</strong>（Output Projection）：
+<ul>
+<li>16 个 $Q$ 头按 <code>1:4</code> 比例广播映射到 64 个 $V$ 头 → 拼接全部 64 个头的输出 <code>[64 × 128 = 8192]</code> → 经输出权重矩阵 $W_o$（形状 <code>[8192, 4096]</code>）线性投影回模型隐藏维度 4096。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-29-gated-deltanet-分片策略对比tp8-与-attention-dp8">Slide 29 · Gated DeltaNet 分片策略对比：TP=8 与 Attention DP=8</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-29.jpg" alt="Slide 29：Gated DeltaNet 在 TP=8 与 Attention DP=8 下的六维分片对照表" loading="lazy" /><figcaption>Slide 29：Gated DeltaNet 在 TP=8 与 Attention DP=8 下的六维分片对照表</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">分片维度（Sharding Dimension）</th>
+<th style="text-align:left">张量并行（TP=8）</th>
+<th style="text-align:left">注意力数据并行（Attention DP=8）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>请求分配</strong>（Request Allocation）</td>
+<td style="text-align:left">单个请求切分到全部 8 台 TPU 设备</td>
+<td style="text-align:left">请求级路由（设备 $k \to$ 请求 $k$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>头切分方式</strong>（Head Partitioning）</td>
+<td style="text-align:left">每设备 2 个 $Q$ 头与 8 个 $V$ 头（$16/8$ 与 $64/8$）</td>
+<td style="text-align:left">每核心本地持有全部 16 个 $Q$ 头与 64 个 $V$ 头</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>权重投影切分</strong>（Weight Projections）</td>
+<td style="text-align:left">$W_{qkv}$ 按列切分（column-wise），$W_o$ 按行切分（row-wise）</td>
+<td style="text-align:left">每台设备保存完整、未切分的 $W_{qkv}$ 与 $W_o$ 权重</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Conv1D 与 GDN 状态</strong>（States）</td>
+<td style="text-align:left">分片状态：卷积缓冲 <code>[3, 1536]</code>，GDN 状态每核 <code>[8, 128, 128]</code></td>
+<td style="text-align:left">完整状态：卷积缓冲 <code>[3, 12288]</code>，GDN 状态每核 <code>[64, 128, 128]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>注意力输出</strong>（Attention Output）</td>
+<td style="text-align:left">每核计算本地 8 个 $V$ 头（$8 \times 128 = 1{,}024$）</td>
+<td style="text-align:left">每核计算全部 64 个 $V$ 头（$64 \times 128 = 8{,}192$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>集合通信开销</strong>（Collective Overhead）</td>
+<td style="text-align:left">每层需执行一次 <code>All-Reduce</code> 以累加部分输出</td>
+<td style="text-align:left"><strong>零集合通信网络开销</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-30-连续批处理continuous-batching与混合模式打包">Slide 30 · 连续批处理（Continuous Batching）与混合模式打包</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-30.jpg" alt="Slide 30：混合模式执行、零气泡连续批处理与 max_batched_tokens 调度边界" loading="lazy" /><figcaption>Slide 30：混合模式执行、零气泡连续批处理与 max_batched_tokens 调度边界</figcaption></figure>
+<ul>
+<li><strong>混合模式执行</strong>（Mixed-Mode Execution）：
+<ul>
+<li>将<strong>计算受限的 Prefill</strong> 与<strong>访存受限的 Decode</strong> 压缩打包进同一个执行步（Single Execution Step）；</li>
+<li>调度器不再将提示词摄入与词元生成拆分为彼此隔离的独立批次，而是协同混排以均衡算力与显存带宽利用率。</li>
+</ul>
+</li>
+<li><strong>连续批处理（零空闲气泡）</strong>（Continuous Batching, Zero Idle Bubbles）：
+<ul>
+<li>生成结束的序列立即退出批次——新请求在紧邻的下一个执行步即可接管释放出的槽位，彻底消除传统静态批处理的尾延迟空闲气泡。</li>
+</ul>
+</li>
+<li><strong>硬调度边界</strong>（Hard Scheduler Boundary，<code>max_batched_tokens = 8,192</code>）：
+<ul>
+<li>每步满足配置约束：$\sum(\text{Active Decode Tokens}) + \sum(\text{Chunked Prefill Tokens}) \le 8192$；</li>
+<li><strong>优先级 1</strong>（Priority 1）：优先为所有活跃的 1-token Decode 请求分配名额，严格保障低词元生成延迟（TPOT）；</li>
+<li><strong>优先级 2</strong>（Priority 2）：将剩余词元预算切分给分块预填充（Chunked Prefill）提示词块，以充分打满 TPU 计算核心。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-31-吞吐量与并发扩展基准测试方法">Slide 31 · 吞吐量与并发扩展基准测试方法</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-31.jpg" alt="Slide 31：帕累托前沿权衡、非对称长短负载配置与并发扩展阶梯" loading="lazy" /><figcaption>Slide 31：帕累托前沿权衡、非对称长短负载配置与并发扩展阶梯</figcaption></figure>
+<ul>
+<li><strong>帕累托前沿权衡</strong>（Pareto Frontier Trade-Off）：
+<ul>
+<li><strong>系统效率</strong>（System Efficiency）：聚合吞吐量（<code>Tokens/Chip/Sec</code>）。</li>
+<li><strong>用户体验</strong>（User Experience）：单流生成速度 / 交互性（<code>Tokens/Sec/User</code>）。</li>
+<li><strong>优化目标</strong>：在保持亚秒级词元延迟的前提下，最大化单芯片词元吞吐密度。</li>
+</ul>
+</li>
+<li><strong>非对称工作负载画像</strong>（Workload Asymmetry Profiles）：
+<ul>
+<li><strong>8K Prefill / 1K Decode</strong>：重输入型负载，重点压测计算受限的分块 Prefill 算力效率。</li>
+<li><strong>1K Prefill / 8K Decode</strong>：长文本输出型负载，重点压测高并发 Decode 下的显存带宽利用率（MBU）。</li>
+</ul>
+</li>
+<li><strong>并发扩展阶梯</strong>（Concurrency Scaling Ladder）：
+<ul>
+<li>沿 <code>64 → 128 → 256 → 512</code> 并发流逐级扫描，用以暴露 KV Cache 分页碎片化问题以及计算核心饱和点。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-32-帕累托前沿qwen-35-397b-的吞吐量与交互速度对比">Slide 32 · 帕累托前沿：Qwen 3.5 397B 的吞吐量与交互速度对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-32.jpg" alt="Slide 32：Qwen 3.5 397B FP8 8K/1K 场景下 TPU v7x 与 NVIDIA B200/B300 的帕累托前沿对比" loading="lazy" /><figcaption>Slide 32：Qwen 3.5 397B FP8 8K/1K 场景下 TPU v7x 与 NVIDIA B200/B300 的帕累托前沿对比</figcaption></figure>
+<ul>
+<li><strong>正文要点</strong>：
+<ul>
+<li>在 <strong>Qwen 3.5 397B（FP8，8K/1K，No MTP）</strong> 测试中，帕累托曲线刻画了单加速器词元吞吐量与用户交互速度之间的权衡关系。</li>
+<li>运行 vLLM 的 <strong>TPU v7x</strong> 峰值吞吐突破 <strong>9k tokens/accelerator</strong>，追平乃至超越运行 SGLang 的 <strong>NVIDIA B200</strong> 与 <strong>B300</strong>，并在整条延迟曲线上保持高度竞争力。</li>
+</ul>
+</li>
+<li><strong>图表细节解析</strong>：
+<ul>
+<li>纵轴：<code>Token Throughput per Accelerator (tok/s/accelerator)</code>（0 至 10k）；横轴：<code>Interactivity (tok/s/user)</code>（0 至 180）。</li>
+<li>三条曲线分别为浅绿色 <code>B300 (SGLang)</code>、深绿色 <code>B200 (SGLang)</code> 与蓝色 <code>TPU7x (vLLM)</code>。在左侧高吞吐端（约 18 tok/s/user），蓝色 TPU7x 曲线跃升至约 9.4k tok/s/accelerator，超过 B200/B300（约 8.9k）；向右侧高交互速度延伸（至 130+ tok/s/user），三条曲线紧密并行贴近。</li>
+</ul>
+</li>
+<li><strong>来源博客</strong>：<a href="https://inferencex.semianalysis.com/blog/tpu-inferencex-full-steam">SemiAnalysis InferenceX —— TPU InferenceX Full Steam</a></li>
+</ul>
+<hr>
+<h2 id="四注意力核函数paged-kv-cacherpa-与-batchedrpaslides-3344">四、注意力核函数：Paged KV Cache、RPA 与 BatchedRPA（Slides 33–44）</h2>
+<h3 id="slide-33-章节导引不规则分页注意力ragged-page-attention">Slide 33 · 章节导引：不规则分页注意力（Ragged Page Attention）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-33.jpg" alt="Slide 33：Ragged Page Attention 章节封面" loading="lazy" /><figcaption>Slide 33：Ragged Page Attention 章节封面</figcaption></figure>
+<p>本节进入第四部分 <strong>Ragged Page Attention</strong>（不规则分页注意力），从 KV Cache 内存瓶颈与 PagedAttention 原理出发，逐步剖析 TPU 生产级 Pallas 注意力核函数 RPA 与 BatchedRPA 的内部设计。</p>
+<hr>
+<h3 id="slide-34-什么是-kv-cache-及其在-qwen-35-中的显存占用">Slide 34 · 什么是 KV Cache 及其在 Qwen 3.5 中的显存占用</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-34.jpg" alt="Slide 34：KV Cache 原理、两阶段执行图示与 Qwen 3.5 FP8 显存计算" loading="lazy" /><figcaption>Slide 34：KV Cache 原理、两阶段执行图示与 Qwen 3.5 FP8 显存计算</figcaption></figure>
+<ul>
+<li><strong>KV Cache 基础</strong>（KV Cache Foundation）：
+<ul>
+<li>在自回归注意力步骤间复用历史 Key 与 Value 状态；</li>
+<li>消除 $O(N^2)$ 级别的重复计算，实现高速词元生成。</li>
+</ul>
+</li>
+<li><strong>两阶段执行</strong>（Two-Phase Execution）：
+<ul>
+<li><strong>Prefill</strong>：并行处理完整提示词，填充初始 KV Cache；</li>
+<li><strong>Decode</strong>：每步生成一个新词元，将其新计算出的 K/V 向量顺序追加至缓存末尾。</li>
+</ul>
+</li>
+<li><strong>在线服务瓶颈</strong>（Serving Bottleneck）：
+<ul>
+<li>缓存大小随批大小 $B$ 与上下文长度 $L$ 线性扩张，复杂度为 $O(B \times L)$；</li>
+<li>动态内存碎片化直接封顶了服务器的并发度与整体吞吐量。</li>
+</ul>
+</li>
+<li><strong>Qwen 3.5 8K 上下文显存占用（FP8 精度）</strong>：
+<ul>
+<li><strong>15 层 Gated Attention（占总层数 25%）</strong>：单词元占用为
+\[2\ (K + V) \times 15\text{ 层} \times 2\text{ KV 头} \times 256\ (d_{\text{head}}) \times 1\text{ Byte (FP8)} = 15{,}360\text{ bytes/token}\]</li>
+<li><strong>8K 上下文占用（8,192 tokens）</strong>：$8192 \times 15360\text{ bytes} = 120\text{ MiB}$ / 每条用户序列。</li>
+</ul>
+</li>
+<li><strong>右侧图示解析</strong>：上半部展示 <code>Prefill</code> 阶段整个 Prompt 矩阵分别乘以 $W_Q$、$W_K$、$W_V$ 计算注意力并将完整 $K$、$V$ 写入 <code>KV Cache</code>；下半部展示 <code>Decoding</code> 阶段仅输入单个 <code>new token</code>，将其投影出的新 $K$、$V$ 向量分别与 <code>KV Cache</code> 中取出的历史 $K$、$V$ 执行 <code>concat</code> 拼接并循环（<code>loop</code>）生成。</li>
+</ul>
+<hr>
+<h3 id="slide-35-llm-推理内存管理的核心挑战">Slide 35 · LLM 推理内存管理的核心挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-35.jpg" alt="Slide 35：连续预分配缓冲区导致的内部碎片与显存浪费示意图" loading="lazy" /><figcaption>Slide 35：连续预分配缓冲区导致的内部碎片与显存浪费示意图</figcaption></figure>
+<ul>
+<li><strong>KV Cache 基础</strong>：跨生成步缓存 Key/Value 向量，避免二次复杂度重算。</li>
+<li><strong>内存碎片化</strong>（Memory Fragmentation）：按最大长度静态预分配的连续缓冲区会在变长请求间留下大量未被使用的内存空洞（右图所示批次 $B$ 内四条长短不一的序列右侧均为灰色 <code>Unused memory</code>）。</li>
+<li><strong>冗余复制</strong>（Redundant Duplication）：通用的系统提示词与共享前缀在多条并发流之间被反复重复存储。</li>
+<li><strong>并发受限</strong>（Concurrency Limits）：显存过早耗尽限制了最大批大小（Batch Size），导致硬件计算单元处于欠饱和状态。</li>
+<li><strong>吞吐量损失</strong>（Throughput Loss）：高昂的显存额外开销压低了词元生成速率并推高了尾延迟。</li>
+</ul>
+<hr>
+<h3 id="slide-36-pagedattention高效分页-kv-cache-管理机制">Slide 36 · PagedAttention：高效分页 KV Cache 管理机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-36.jpg" alt="Slide 36：PagedAttention 固定尺寸分块、非连续物理页存储与页表映射图解" loading="lazy" /><figcaption>Slide 36：PagedAttention 固定尺寸分块、非连续物理页存储与页表映射图解</figcaption></figure>
+<ul>
+<li><strong>解决 LLM 内存低效的四大机制</strong>：
+<ul>
+<li><strong>固定尺寸分块划分</strong>（Fixed-Size Block Partitioning）：将逻辑连续的 KV Cache 切分为固定大小的小内存块（Page / Block）。</li>
+<li><strong>非连续物理存储</strong>（Non-Contiguous Storage）：跨非连续的物理显存按需动态分配缓存块，彻底消除外部与大幅降低内部碎片。</li>
+<li><strong>按需块检索</strong>（On-Demand Block Retrieval）：在注意力计算过程中仅拉取当前序列所需的离散 KV 块。</li>
+<li><strong>服务收益</strong>（Serving Impact）：最小化闲置显存余量，直接释放更大批处理规模与更高服务吞吐量。</li>
+</ul>
+</li>
+<li><strong>右侧页表映射图解</strong>：
+<ul>
+<li>物理显存池按页编号 <code>0..11</code> 管理（<code>PageTable</code>），四条变长序列通过逻辑索引数组（<code>PageSequence</code>）映射到离散物理页：
+<ul>
+<li><code>Sequence 0: page_indices = [0, 1, 2, 4, 5, 6]</code></li>
+<li><code>Sequence 1: page_indices = [7]</code></li>
+<li><code>Sequence 2: page_indices = [3, 8]</code></li>
+<li><code>Sequence 3: page_indices = [9, 11]</code></li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>论文引用</strong>：<a href="https://arxiv.org/abs/2309.06180">Efficient Memory Management for Large Language Model Serving with PagedAttention（arXiv:2309.06180）</a></li>
+</ul>
+<hr>
+<h3 id="slide-37-kv-cache-管理分工vllm-调度器与-tpurunner">Slide 37 · KV Cache 管理分工：vLLM 调度器与 TPURunner</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-37.jpg" alt="Slide 37：vLLM 中央调度器与 TPURunner/KVCacheManager 职责对照" loading="lazy" /><figcaption>Slide 37：vLLM 中央调度器与 TPURunner/KVCacheManager 职责对照</figcaption></figure>
+<ul>
+<li><strong>左侧：vLLM 中央调度器</strong>（vLLM Central Scheduler，Host 逻辑管理层）
+<ul>
+<li><strong>容量计算</strong>（Capacity）：计算总块池规模 $\text{num\_blocks} = \text{Available TPU HBM} / \text{Bytes per Block}$（其中单块字节数由 <code>tokens × 2 kv heads × head dim</code> 决定）。</li>
+<li><strong>块池追踪</strong>（Pool Tracking）：维护空闲与已用的逻辑块编号（<code>0</code> 到 <code>num_blocks - 1</code>）。</li>
+<li><strong>动态分配</strong>（Dynamic Allocation）：随序列在 Prefill / Decode 阶段增长按需分配新块。</li>
+<li><strong>即时回收</strong>（Instant Reclamation）：一旦序列生成结束符（EOS），立即回收其占用的全部 Block ID。</li>
+<li><strong>前缀缓存</strong>（Prefix Caching）：对每个块内的词元内容计算哈希，映射到已有 Block ID，在共享前缀间直接复用物理页以避免重复分配。</li>
+</ul>
+</li>
+<li><strong>右侧：TPURunner / KVCacheManager</strong>（Device 物理运行时层）
+<ul>
+<li><strong>HBM 预分配</strong>（HBM Pre-Allocation）：启动时一次性分配静态 KV 张量池，形状为 <code>[num_blocks, block_size, n_kv_heads, d_head]</code>。</li>
+<li><strong>块表同步</strong>（<code>block_table</code> Sync）：每步下发二维映射张量 <code>block_table[batch_size, max_blocks] → [block_id_0, ...]</code>。</li>
+<li><strong>静态数组尺寸</strong>（Static Array Sizing）：采用固定形状 <code>[max_num_seqs, max_blocks_per_seq]</code>（例如 <code>[32, 1024]</code>）以规避 XLA 重编译，未激活的槽位统一填充 <code>-1</code>。</li>
+<li><strong>物理偏移解析</strong>（Offset Resolution）：将块号直接换算为 TPU 物理显存地址：$\text{HBM Address} = \text{block\_id} \times \text{block\_stride}$。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-38-不规则分页注意力rpa的核心设计">Slide 38 · 不规则分页注意力（RPA）的核心设计</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-38.jpg" alt="Slide 38：Ragged Page Attention 混合批处理、分块双缓冲与流水线写回架构图" loading="lazy" /><figcaption>Slide 38：Ragged Page Attention 混合批处理、分块双缓冲与流水线写回架构图</figcaption></figure>
+<ul>
+<li><strong>统一混合批处理</strong>（Unified Mixed-Batch Processing）：同一批次内包含异构序列，核函数逐序列顺序处理：
+<ul>
+<li><strong>Decode</strong>：1 个查询词元（<code>bq_sz = 1</code>），关注全部历史 KV 上下文 + 1 个新产生的 KV 词元；</li>
+<li><strong>Prefill / Chunked Prefill</strong>：多个查询词元（<code>bq_sz &gt; 1</code>，例如 <code>128</code>）配合多个新 KV 词元，可有也可无历史 KV 上下文。</li>
+</ul>
+</li>
+<li><strong>分块平铺执行</strong>（Block-Tiled Execution，<code>bq_sz</code>, <code>bkv_sz</code>）：将不规则拼接的输入查询与非连续分页历史 KV 切分为离散计算块（例如 <code>bq_sz ∈ {1, 128}</code>，<code>bkv_sz = 512</code>）。</li>
+<li><strong>全双缓冲与计算访存重叠</strong>（Full Double-Buffering &amp; Compute Overlap）：
+<ul>
+<li><strong>异步预取</strong>（Async Prefetch）：当 TensorCore 在当前块上计算注意力 $B_o = \operatorname{SM}(b_q b_k^{\top}) b_v$ 时，后台同步预取下一组 <code>bq</code> 与 <code>bkv</code> 块；</li>
+<li><strong>流水线写回</strong>（Pipelined Writeback）：在后续计算进行的同时，并发地将上一块注意力输出 <code>bo</code> 写回 HBM，并将新 KV 词元更新写回分页 KV Cache。</li>
+</ul>
+</li>
+<li><strong>右侧 <code>(c) RPA Design</code> 架构图解析</strong>：
+<ul>
+<li>顶部为 <code>Paged KV Cache</code> 物理页网格，经 <code>Fetch bkv from cache</code> 与右侧 <code>Ragged KV</code>（经 <code>Fetch bkv from new kv</code>）汇入 <code>bkv for prefetch</code> / <code>bkv for attention</code> 双缓冲区，同时新 KV 经虚线路径 <code>Update new kv to cache</code> 回写缓存页；</li>
+<li>左侧为紧致打包的 <code>Ragged Q</code>（<code>R1, R1, R2, R3, R3, R3, R4, R4</code>），经 <code>Prefetch next bq</code> 流入 <code>bq for prefetch</code> / <code>bq for attention</code> 双缓冲区；</li>
+<li>中央 <code>Compute on TC</code> 加载 <code>bq</code> 与 <code>bkv</code>（拆分为 <code>bk, bv</code>）计算 <code>Bo = SM(bq @ bk) @ bv</code>，结果存入底部双缓冲 <code>bo for attention result</code> / <code>bo for output to HBM</code>，再写回 <code>Ragged Output</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-39-实例详解rpa-decode-核函数的输入与输出张量布局">Slide 39 · 实例详解：RPA Decode 核函数的输入与输出张量布局</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-39.jpg" alt="Slide 39：RPA Decode 核函数 9 个输入输出张量的形状、精度与硬件内存布局表" loading="lazy" /><figcaption>Slide 39：RPA Decode 核函数 9 个输入输出张量的形状、精度与硬件内存布局表</figcaption></figure>
+<p>本页以 64 条并发 Decode 序列（2 KV 头、32 Q 头、FP8 缓存、页大小 256）为例，完整列出 RPA 核函数的张量接口与 TPU 硬件对齐布局：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">张量名称（Tensor Name）</th>
+<th style="text-align:left">形状 / 维度（Shape / Dimensions）</th>
+<th style="text-align:left">数据类型（Dtype）</th>
+<th style="text-align:left">功能映射与硬件布局（Functional Mapping &amp; Hardware Layout）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Query Tensor</strong></td>
+<td style="text-align:left"><code>[2, 64, 8, 2, 256]</code></td>
+<td style="text-align:left"><code>bf16</code></td>
+<td style="text-align:left">跨 64 条序列的 1 个新词元；外维 <code>2</code> 映射 2 个 KV 头，内维 <code>8 × 2</code> 将每个 KV 头对应的 16 个 Q 头打包进 32-bit 通道。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fresh KV Input</strong></td>
+<td style="text-align:left"><code>[64, 1, 4, 256]</code></td>
+<td style="text-align:left"><code>fp8</code></td>
+<td style="text-align:left">当前步新生成的 K/V 投影；将 4 个元素 <code>(K0, V0, K1, V1)</code> 紧致打包进单个 32-bit 向量内存字。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>KV Cache</strong></td>
+<td style="text-align:left"><code>[114863, 256, 1, 4, 256]</code></td>
+<td style="text-align:left"><code>fp8</code></td>
+<td style="text-align:left">全局 HBM 分页池（共 114,863 页，每页 256 个词元），存储紧致打包的历史上下文。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>KV Lengths</strong></td>
+<td style="text-align:left"><code>[64]</code></td>
+<td style="text-align:left"><code>int32</code></td>
+<td style="text-align:left">运行时序列长度数组，追踪每条请求的上下文增长（如 <code>8,192 → 9,216</code> tokens）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Page Indices</strong></td>
+<td style="text-align:left"><code>[36864]</code></td>
+<td style="text-align:left"><code>int32</code></td>
+<td style="text-align:left">跨全部活跃流展平后的物理 HBM 块指针（<code>64 seqs × 576 max pages</code>）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Cum. Query Len</strong></td>
+<td style="text-align:left"><code>[65]</code></td>
+<td style="text-align:left"><code>int32</code></td>
+<td style="text-align:left">前缀和词元偏移量（<code>[0, 1, 2, ..., 64]</code>），严格界定纯解码模式下的单词元边界（<code>qlen = 1</code>）。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Distribution</strong></td>
+<td style="text-align:left"><code>[3]</code></td>
+<td style="text-align:left"><code>int32</code></td>
+<td style="text-align:left">批次构成标志位，指示当前处于纯 Decode 模式，从而跳过因果掩码计算。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Output Attention</strong></td>
+<td style="text-align:left"><code>[2, 64, 8, 2, 256]</code></td>
+<td style="text-align:left"><code>bf16</code></td>
+<td style="text-align:left">输出的注意力结果；与输入 <code>Query</code> 缓冲区建立内存别名（Alias），原地覆写结果以节省显存。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Updated KV Cache</strong></td>
+<td style="text-align:left"><code>[114863, 256, 1, 4, 256]</code></td>
+<td style="text-align:left"><code>fp8</code></td>
+<td style="text-align:left">原地更新后的全局 HBM 缓存池，将当前步新 K/V 词元写入目标物理页槽位。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-40-rpa-decode-逐步推演请求-r1-的流水线执行">Slide 40 · RPA Decode 逐步推演：请求 $R_1$ 的流水线执行</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-40.jpg" alt="Slide 40：请求 R1（9106 历史词元）在 bkv_sz=4096 下的分块流水线执行示意图" loading="lazy" /><figcaption>Slide 40：请求 R1（9106 历史词元）在 bkv_sz=4096 下的分块流水线执行示意图</figcaption></figure>
+<ul>
+<li><strong>序列配置（$R_1$）</strong>：单个解码词元（<code>bq_sz = 1</code>，32 个 $Q$ 头 / 2 个 $KV$ 头），查询长度为 <strong>9,106 个词元</strong> 的历史上下文（按每页 256 词元计，分散在 36 个非连续物理页中）。</li>
+<li><strong>流水线上下文处理</strong>（<code>bkv_sz = 4096</code>，即每次加载 $4096 / 256 = 16$ 页）：
+<ul>
+<li><strong>Chunk 1 与 Chunk 2（词元 <code>0 … 8192</code>）</strong>：并行预取并计算两个 16 页大块（每块 4,096 词元，形状 <code>[4096, 1, 4, 256]</code>）；</li>
+<li><strong>Chunk 3（词元 <code>8192 … 9106</code> + 新 KV）</strong>：加载剩余的 914 个历史上下文词元，并在最后一个注意力步中并入当前新词元 <code>KV[1, 4, 256]</code>。</li>
+</ul>
+</li>
+<li><strong>重叠尾声</strong>（Overlapped Epilogue）：在下一计算周期进行的同时，并发地将注意力输出 $B_o$ 流式写回 HBM，并将新的 KV 词元插入分页缓存的第 36 个物理页中。</li>
+<li><strong>右侧图解</strong>：聚焦请求 <code>R1 (KV len: 9106)</code>（浅红色块，36 页）与 <code>R2 (KV len: 9104)</code>（深蓝色块，36 页）在物理页网格中的离散排布，以及 <code>Q[2, 1, 8, 2, 256]</code> 扫过 3 个 <code>[4096, 1, 4, 256]</code> 分块并拼接末尾 <code>KV[1, 4, 256]</code> 的完整数据视图。</li>
+</ul>
+<hr>
+<h3 id="slide-41-rpa-嵌套循环执行与异步-dma-调度伪代码">Slide 41 · RPA 嵌套循环执行与异步 DMA 调度伪代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-41.jpg" alt="Slide 41：RPA 三层嵌套循环与双缓冲异步 DMA 调度伪代码" loading="lazy" /><figcaption>Slide 41：RPA 三层嵌套循环与双缓冲异步 DMA 调度伪代码</figcaption></figure>
+<p>本页左侧完整给出 RPA 核函数的三层嵌套循环（外层红框 <code>bq_idx</code>、中层红框 <code>bkv_idx</code>、内层红框 <code>kv_head_idx</code>）及异步 DMA 预取/等待/写回编排逻辑，右侧对应请求 $R_1$ 的分页数据视图：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> bq_idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_bq):
+  <span class="hljs-comment"># Prefetch next bq</span>
+  start_fetch_bq(next_bq_idx=bq_idx + <span class="hljs-number">1</span>)
+
+  <span class="hljs-keyword">for</span> bkv_idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(start_bkv_idx, end_bkv_idx):
+    <span class="hljs-comment"># Prefetch next bkv</span>
+    start_fetch_bkv(next_bkv_idx=bkv_idx + <span class="hljs-number">1</span>)
+
+    <span class="hljs-comment"># Wait for the current bq and bkv blocks</span>
+    <span class="hljs-keyword">if</span> bkv_idx == start_bkv_idx:
+      wait_fetch_bq(current_bq_idx=bq_idx)
+    wait_fetch_bkv(current_bkv_idx=bkv_idx)
+
+    <span class="hljs-comment"># Trigger kv cache update for the bkv blocks containing new kv tokens</span>
+    <span class="hljs-keyword">if</span> is_last_query_block(bq_idx == num_bq - <span class="hljs-number">1</span>) <span class="hljs-keyword">and</span> update_kv_cache:
+      start_update_kv_cache(current_bkv_block)
+
+    <span class="hljs-comment"># KV head loop</span>
+    <span class="hljs-keyword">for</span> kv_head_idx <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(actual_num_kv_heads):
+      bq_tile = load_bq(bq_idx, kv_head_idx)
+      bk_tile, bv_tile = load_bkv(bkv_idx, kv_head_idx)
+      flash_attention(bq_tile, bk_tile, bv_tile)
+
+  <span class="hljs-comment"># End of bkv loop</span>
+  final_output = acc_ref * reciprocal(l_ref)
+  wait_send_bo(previous_output_buffer)
+
+  <span class="hljs-comment"># Store output from acc to bo.</span>
+  strided_store(out_bound_buffer, final_output)
+  start_send_bo(current_output_block)
+</code></pre>
+<ul>
+<li><strong>核心工程要点</strong>：
+<ul>
+<li>在 <code>bkv_idx</code> 循环内部，先发起下一块 <code>bkv_idx + 1</code> 的异步 DMA 预取，再等待当前块就绪，实现 <code>DMA 搬运</code> 与 <code>flash_attention</code> 算子执行的完全重叠；</li>
+<li>当处于最后一个查询块且包含新 KV 词元时，直接在当前循环内异步触发 <code>start_update_kv_cache</code> 回写物理页；</li>
+<li><code>bkv</code> 循环结束后用在线 Softmax 分母倒数 <code>reciprocal(l_ref)</code> 对累加器 <code>acc_ref</code> 执行延迟归一化，等待上一轮输出写回完成（<code>wait_send_bo</code>），随后通过 <code>strided_store</code> 写入输出缓冲区并发起新一轮异步 HBM 写回（<code>start_send_bo</code>）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-42-xprof-追踪rpa-核函数单步-decode-执行剖析">Slide 42 · XProf 追踪：RPA 核函数单步 Decode 执行剖析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-42.jpg" alt="Slide 42：Qwen 3.5 单步 Decode 全流程 XProf 追踪与 15 次 RPA 核函数调用细节" loading="lazy" /><figcaption>Slide 42：Qwen 3.5 单步 Decode 全流程 XProf 追踪与 15 次 RPA 核函数调用细节</figcaption></figure>
+<ul>
+<li><strong>时间线全局视图</strong>：
+<ul>
+<li>上方标尺显示一次完整单步解码耗时 <strong>46.431 ms</strong>；</li>
+<li>在 <code>/device:TPU:0</code> 的 <code>XLA Ops</code> 轨道上，共有 <strong>15 个红色方框</strong> 均匀间隔排布，精准对应 Qwen 3.5 模型中 15 层 Gated Attention（占 60 层的 25%）的 RPA 核函数执行。</li>
+</ul>
+</li>
+<li><strong>单次 RPA 核函数调用详情</strong>（下方详情面板）：
+<ul>
+<li><strong>核函数名</strong>：<code>RPAd-p_16-bq_1_1-bkv_9216_9216.3</code>（对应 <code>tpu_inference/kernels/ragged_paged_attention/v3/kernel.py:1868</code>）。</li>
+<li><strong>单次耗时</strong>（Wall Duration）：<strong>426,286 ns</strong>（约 0.426 ms，15 层总计仅约 6.4 ms）。</li>
+<li><strong>HLO Custom Call 签名</strong>（底部红框）：调用目标为 <code>custom_call_target=&quot;tpu_custom_call&quot;</code>，输出张量包含 <code>bf16[2,64,8,2,256]</code>（输出注意力）与 <code>f8e4m3fn[114863,16,1,4,256]</code>（更新后的 FP8 KV Cache），并通过 <code>output_to_operand_aliasing={{0}: (7, {}), {1}: (9, {})}</code> 实现了输出缓冲区与输入 Query / KV Cache 的零拷贝原地别名绑定。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-43-batchedrpa面向-mxu-饱和的多通道并行注意力">Slide 43 · BatchedRPA：面向 MXU 饱和的多通道并行注意力</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-43.jpg" alt="Slide 43：BatchedRPA 二维静态调度表 RPASchedule 与每步元数据描述符设计" loading="lazy" /><figcaption>Slide 43：BatchedRPA 二维静态调度表 RPASchedule 与每步元数据描述符设计</figcaption></figure>
+<ul>
+<li><strong>最大化 MXU 利用率</strong>（Maximizing MXU Utilization）：用跨批次槽位（例如每步并行处理 <code>Batch 0</code> 至 <code>Batch 7</code> 共 8 个槽位）的多通道并行分块执行，取代传统 RPA 的单序列顺序执行，解决单序列 Decode 时 MXU 算力严重欠饱和的问题。</li>
+<li><strong>预编译调度表 <code>RPASchedule</code></strong>（Ahead-of-Time RPASchedule）：提前将全部瓦片任务（$Q_j K_k^{\top} V_k$）编译为一张二维元数据矩阵（纵轴 <code>Step 0 .. Step n</code>，横轴 <code>Batch 0 .. Batch 7</code>）并常驻加载到 <strong>SMEM</strong>，彻底消除核函数运行时的动态编排开销。</li>
+<li><strong>每步元数据描述符</strong>（Per-Step Metadata Descriptors）：
+<ul>
+<li><strong>序列与瓦片编号</strong>：<code>s_idx</code>（序列索引）、<code>q_idx</code>（查询块索引）、<code>k_idx</code>（键块索引）、<code>is_last_k</code>（标记最后一个键块，以及右图中的 <code>do_writeback</code> 控制缓存写回 HBM）。</li>
+<li><strong>内存与 DMA 指针</strong>：
+<ul>
+<li><code>dma_q[2]</code>：<code>{ q_src: start_index, q_sz_task: token_count }</code>（源偏移与词元数）；</li>
+<li><code>dma_kv_cache[bkv_p_cache, 3]</code>：历史缓存读取表 <code>[src_hbm: page_index, dst_vmem: offset, spec: size_or_valid]</code>；</li>
+<li><code>dma_kv_new[bkv_p_new]</code>：新词元拉取与写回结构 <code>Struct(fetch_hbm, fetch_vmem, wb_hbm, wb_vmem, flags)</code>。</li>
+</ul>
+</li>
+<li><strong>同步屏障字节计数</strong>（Barrier Counts）：预先计算好的每步 DMA 传输总字节数，供硬件同步标志精确等待——<code>total_wait_q_in</code>、<code>total_wait_kv_in</code>、<code>total_wait_kv_out</code>（右图补充）与 <code>total_wait_o_out</code>，配合总步数 <code>actual_steps</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-44-batchedrpa-实例32-个-decode-请求的调度与-xprof-追踪">Slide 44 · BatchedRPA 实例：32 个 Decode 请求的调度与 XProf 追踪</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-44.jpg" alt="Slide 44：32 条 Decode 请求在 BatchedRPA 8 槽位下的 8 步调度与 XProf 追踪图" loading="lazy" /><figcaption>Slide 44：32 条 Decode 请求在 BatchedRPA 8 槽位下的 8 步调度与 XProf 追踪图</figcaption></figure>
+<ul>
+<li><strong>工作负载与调度计算</strong>（Workload &amp; Schedule）：
+<ul>
+<li><strong>32 条 Decode 序列</strong>：每条上下文长度 4,096，<code>bkv_sz = 3,072</code>（每条序列划分为 2 个 KV 块）→ 总计 <strong>64 个分块任务</strong>。</li>
+<li><strong>8 个并行批次槽位</strong>（8 Parallel Batch Slots）：均匀排布为 $64 / 8 = \mathbf{8\text{ 步}}$（8 steps）。
+<ul>
+<li>例如 Step 0 同时并行执行 <code>4 条序列 × 2 块 = 8 个并行任务</code>。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>下方 XProf 追踪解析</strong>（链接标注 <code>xprof</code>）：
+<ul>
+<li>在 <code>/device:TPU:0</code> 的 <code>XLA Ops</code> 中执行 <code>RPAd-anh-p256-b8-q1-k3072.1</code>（来自 <code>experimental/users/alynie/batched_rpa/kernel/kernel.py:574</code>），紧随其后的是为下一层准备调度表的 <code>rpa_metadata_schedule</code>。</li>
+<li>红色方框高亮了 <code>XLA TraceMe</code> 轨道中紧密衔接的 8 个绿色 <code>ep_run...</code>（emit_pipeline 执行步）与起始预取等待，总跨度仅约 <strong>40 微秒</strong>（从约 21,615 us 到 21,652 us），几乎不存在计算气泡。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="五moe-核函数优化sparsecore-gather-reducegmm-v2-与融合解码slides-4556">五、MoE 核函数优化：SparseCore Gather-Reduce、GMM v2 与融合解码（Slides 45–56）</h2>
+<h3 id="slide-45-章节导引moe-算子流水线permute-gmm-unpermute-reduce">Slide 45 · 章节导引：MoE 算子流水线（Permute + GMM + UnPermute + Reduce）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-45.jpg" alt="Slide 45：MoE（Permute + GMM + UnPermute + Reduce）章节封面" loading="lazy" /><figcaption>Slide 45：MoE（Permute + GMM + UnPermute + Reduce）章节封面</figcaption></figure>
+<p>本节进入第五部分 <strong>MoE（Permute + GMM + UnPermute + Reduce）</strong>，深入剖析分布式专家并行中的不规则访存瓶颈以及 SparseCore 与 TensorCore 协同加速的关键核函数。</p>
+<hr>
+<h3 id="slide-46-moe-端到端执行流从-attention-dp-到-moe-eptp">Slide 46 · MoE 端到端执行流：从 Attention DP 到 MoE EP/TP</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-46.jpg" alt="Slide 46：8 核 TPU 上 Attention DP 到 MoE EP/TP 的八阶段张量流转图" loading="lazy" /><figcaption>Slide 46：8 核 TPU 上 Attention DP 到 MoE EP/TP 的八阶段张量流转图</figcaption></figure>
+<p>本页以左右对照形式展示了 8 核集群中单个 MoE 层的完整 8 步数据变换及每步张量形状（$B$ 为全局词元数，$N$ 为设备数，$D$ 为隐藏维，$k$ 为 Top-$k$ 路由数，$H$ 为专家中间维）：</p>
+<ol>
+<li><strong>Local Attention Output</strong> <code>(B/N, D)</code>：各核心本地注意力层的独立输出。</li>
+<li><strong>FP8 All-Gather</strong> <code>(B, D)</code>：量化为 FP8 后跨设备全汇聚，每核获得全部 $B$ 个词元激活值。</li>
+<li><strong>Token Permute / Dispatch</strong> <code>(B × k, D)</code>：按路由目标专家 ID 对词元重排分发（每核生成 FP8 Permute 缓冲区）。</li>
+<li><strong>Grouped GEMM Up</strong> <code>(B × k, H)</code>：分组矩阵乘执行门控与上投影（融合 SwiGLU 激活）。</li>
+<li><strong>Grouped GEMM Down</strong> <code>(B × k, D)</code>：分组矩阵乘执行下投影回到隐藏维度 $D$。</li>
+<li><strong>Token Unpermute</strong> <code>(B × k, D)</code>：将专家输出按原词元顺序逆重排。</li>
+<li><strong>Weighted Expert Reduce</strong> <code>(B, D)</code>：按路由权重对每个词元的 Top-$k$ 专家输出加权规约求和。</li>
+<li><strong>Reduce-Scatter</strong> <code>(B/N, D)</code>：跨设备规约散射，在汇总全局专家贡献的同时恢复 <code>(B/N, D)</code> 的数据并行布局。</li>
+</ol>
+<hr>
+<h3 id="slide-47-分布式-moe-中的不规则汇聚ragged-gather瓶颈">Slide 47 · 分布式 MoE 中的不规则汇聚（Ragged Gather）瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-47.jpg" alt="Slide 47：8 设备 MoE EP 中朴素 JAX Gather 浪费 87.5% HBM 带宽的问题图解" loading="lazy" /><figcaption>Slide 47：8 设备 MoE EP 中朴素 JAX Gather 浪费 87.5% HBM 带宽的问题图解</figcaption></figure>
+<ul>
+<li><strong>工作负载与分片规模</strong>（Workload &amp; Sharding）：
+<ul>
+<li>8 台设备 × 每设备 1,024 个词元 = 全局激活张量 <code>X</code>，形状为 <code>bf16[8192, 4096]</code>；</li>
+<li>Top-$k = 10$ 路由产生 <strong>81,920 个</strong> 总「词元-专家」对；</li>
+<li>在 EP=8 下，每台设备仅托管 512 个专家中的 <strong>64 个</strong>（即总工作量的 $1/8 = \mathbf{12.5\%}$）。</li>
+</ul>
+</li>
+<li><strong>朴素 JAX 实现的性能瓶颈</strong>（The Naive JAX Bottleneck）：
+<ul>
+<li>按专家排序后的路由索引将属于本地专家的词元映射为 <code>raw_indices[81920]</code> 中的一段动态连续切片 <code>[start, end)</code>（右图蓝色 <code>Valid Data</code> 区域）；</li>
+<li>受静态编译形状约束，编译器被迫分配完整大小的 <code>[81920, 4096]</code> 输出缓冲区；</li>
+<li>默认的 JAX 索引汇聚 <code>X[raw_indices]</code> 会无差别地从 HBM 读取全部 81,920 行数据，白白浪费了 <strong>87.5% 的 HBM 带宽</strong>，单次耗时高达 <strong>894 µs</strong>（原文 <code>894 mus</code>）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-48-sparsecore-分块与-plindirect-间接访存分解">Slide 48 · SparseCore 分块与 <code>pl.Indirect</code> 间接访存分解</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-48.jpg" alt="Slide 48：32 个 SparseCore 向量子核的分层分块与 pl.Indirect 2:1 位打包图解" loading="lazy" /><figcaption>Slide 48：32 个 SparseCore 向量子核的分层分块与 pl.Indirect 2:1 位打包图解</figcaption></figure>
+<p>为彻底消除前述 87.5% 的无效 HBM 读取，采用 Pallas SparseCore 核函数仅搬运 <code>[start, end)</code> 区间内的有效词元行：</p>
+<ul>
+<li><strong>硬件拓扑</strong>（Hardware Topology）：
+<ul>
+<li>通过 <code>pl.kernel</code> 在 <strong>2 个 SparseCore × 16 个向量子核 = 32 个向量子核</strong> 上并行执行；</li>
+<li>每个子核拥有 <strong>512 KiB 私有 VMEM</strong> 工作区（片上总计 16 MiB）。</li>
+</ul>
+</li>
+<li><strong>分层工作负载分块</strong>（Hierarchical Workload Tiling）：
+<ul>
+<li>全局 81,920 个索引划分为大小为 <strong>2,048 个索引的宏块</strong>（<code>32 subcores × 64 indices/subcore</code>），动态跳过落在 <code>[start, end)</code> 之外的无效宏块；</li>
+<li><strong><code>pl.Indirect</code> 间接内存解析</strong>：发起并行、非连续的异步 DMA 读取，直接从 HBM 将 16 条离散分布的词元行拉入各子核 VMEM；</li>
+<li><strong>2:1 子字位打包</strong>（2:1 Sub-Word Bit Packing）：在每个列分块步中将 16 条逻辑 <code>bf16</code> 行压缩打包为 8 个物理 32-bit 字（硬件布局 <code>T(8, 128)(2, 1)</code>），以严格维持 TPU 硬件内存对齐。</li>
+</ul>
+</li>
+<li><strong>右下图图解</strong>：左侧 <code>Indices [81920]</code> 拆分为 <code>Block 0, Block 1, ..., Block N</code>，每个 Block 分配给 32 个子核（粉框标注 <code>SC Vector Subcore 0</code> 负责 64 行，红框标注单次 <code>Row chunk (16)</code>）；中间通过 <code>pl.Indirect</code> 从 <code>X bf16[8192, 4096]</code> 离散抽取 16 行（以 8 个 32-bit 物理行对齐，列方向切分为 2 个 <code>Col Chunk (2048)</code>，内层网格为 <code>4 × 2</code>），写入右侧 <code>output[81920, 4096]</code> 的对应偏移位置。</li>
+</ul>
+<hr>
+<h3 id="slide-49-sparsecorescgather-核函数的-xprof-时间线剖析">Slide 49 · SparseCore（SC）Gather 核函数的 XProf 时间线剖析</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-49.jpg" alt="Slide 49：SparseCore Gather 核函数（93.785 us）的外层 4 步与内层 8 步流水线 XProf 追踪" loading="lazy" /><figcaption>Slide 49：SparseCore Gather 核函数（93.785 us）的外层 4 步与内层 8 步流水线 XProf 追踪</figcaption></figure>
+<ul>
+<li><strong>配置与流水线迭代次数</strong>：
+<ul>
+<li>有效切片区间：<code>start, end = 4096, 12288</code>（共 $8192$ 行 = <strong>4 个</strong> 2,048-索引宏块）；</li>
+<li><strong>外层流水线</strong>（Outer pipeline）：<strong>4 次迭代</strong>（图中 <code>TEC 0</code> 轨道上的 4 个红色方框，每次迭代执行一个 2,048 索引块）；</li>
+<li><strong>内层流水线</strong>（Inner Pipeline）：行方向 $64 / 16 = 4$ 步、列方向 $4096 / 2048 = 2$ 步，网格 <code>(4, 2)</code> 共 <strong>8 次迭代</strong>（图中蓝色方框内包含 8 个紧密交错的 DMA 等待与计算微块）；</li>
+<li>界面仅展开展示了 32 个子核中的 5 个（<code>TEC 0</code> 至 <code>TEC 4</code>）。</li>
+</ul>
+</li>
+<li><strong>实测加速收益</strong>（XProf 顶栏红框数据）：
+<ul>
+<li><code>jit(ragged_gather_v2)</code> 总耗时从朴素 JAX 的 894 µs 骤降至 <strong>93.785 µs</strong>，实现近 <strong>9.5 倍</strong> 端到端加速。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-50-attention-dp-moe-ep-完整执行流与-512-并发-xprof-追踪">Slide 50 · Attention DP → MoE EP 完整执行流与 512 并发 XProf 追踪</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-50.jpg" alt="Slide 50：8K/1K Prefill 512 并发下 Attention DP + MoE EP 的 TensorCore/SparseCore 协同追踪" loading="lazy" /><figcaption>Slide 50：8K/1K Prefill 512 并发下 Attention DP + MoE EP 的 TensorCore/SparseCore 协同追踪</figcaption></figure>
+<ul>
+<li><strong>三阶段协同执行流</strong>：
+<ol>
+<li><strong>词元分发（SC Gather）</strong>：词元激活值与路由信息先经 <code>All-Gather</code> 全汇聚；随后由 <strong>SparseCore</strong> 按专家 ID 将路由至本地专家的词元分组打包。</li>
+<li><strong>TensorCore 分组矩阵乘（<code>gmm</code>）</strong>：在 TensorCore MXU 上执行融合的「上投影 + 激活函数（SiLU/SwiGLU）」，紧接下投影。</li>
+<li><strong>本地与全局规约</strong>（Local &amp; Global Reduction）：由 <strong>SparseCore</strong> 在本地累加每个词元来自多个本地专家的输出，最后通过 <code>Reduce-Scatter / All-Reduce</code> 恢复数据并行布局。</li>
+</ol>
+</li>
+<li><strong>右侧 XProf 追踪解析</strong>（标注 <code>Attention DP + MoE EP Mode</code>，场景 <code>8K/1K Prefill (512 Concurrency)</code>）：
+<ul>
+<li>完整 MoE 层跨度约 <strong>2.787 ms</strong>；</li>
+<li>下方 SparseCore 轨道依次标出洋红框 <code>all-gather</code> → 蓝框 <strong>SC Gather Kernel</strong>（<code>sc_ragged_gather_v2</code>）→ 上方 TensorCore 轨道红框 <strong>GMM Kernels</strong>（两次连续的 <code>gmm_v2</code> <code>pallas_call</code>）→ 下方蓝框 <strong>SC Gather Reduce Kernel</strong>（<code>sc_ragged_gather_reduce</code>）→ 洋红框 <code>reduce-scatter</code>，清晰展现了 SparseCore 与 TensorCore 的接力流水线。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-51-分组矩阵乘法gmm与不规则批维计算">Slide 51 · 分组矩阵乘法（GMM）与不规则批维计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-51.jpg" alt="Slide 51：GMM v2 XProf 追踪（365.11 us）与融合门控上投影矩阵乘示意图" loading="lazy" /><figcaption>Slide 51：GMM v2 XProf 追踪（365.11 us）与融合门控上投影矩阵乘示意图</figcaption></figure>
+<ul>
+<li><strong>核心问题</strong>：MoE 动态路由会向每个专家发送数量不等的词元，导致矩阵乘法的批维度 $M$ 呈现不规则分段特征（Ragged Batch Dimension $M$）。</li>
+<li><strong>上方 XProf 追踪解析</strong>：
+<ul>
+<li>单个 MoE 层的两次 GMM 调用总耗时 <strong>365.11 µs</strong>：
+<ul>
+<li>左侧红框：<code>gmm_v2-g_64-m_81920-k_4096-act_silu-n_2048-tm_128-tk_4096-tn_1024</code>（融合 SiLU/SwiGLU 的 Gate+Up 投影）；</li>
+<li>右侧蓝框：<code>gmm_v2-g_64-m_81920-k_1024-act_None-n_4096-tm_128-tk_1024-tn_4096</code>（Down 投影）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>左下角运算示意图解析</strong>：
+<ul>
+<li>依据 <code>group_counts[512]</code> 与 <code>Device start expert id</code> 定位 <code>X[81920, 4096]</code> 中属于当前设备 64 个专家的有效数据区间 <code>[start, end)</code>（按专家着不同颜色）；</li>
+<li>与融合权重矩阵 <code>W_fused = Wgate + Wup</code>（形状 <code>[64, 4096, 2048]</code>）执行分组矩阵乘并内联切分激活，产出 <code>Xgated [81920, 1024]</code>：</li>
+</ul>
+</li>
+</ul>
+<pre><code class="hljs language-python">X_fused = GMM(X[<span class="hljs-number">81920</span>, <span class="hljs-number">4096</span>] @ W_fused[<span class="hljs-number">64</span>, <span class="hljs-number">4096</span>, <span class="hljs-number">2048</span>])
+x_1, x_2 = split(X_fused, axis=-<span class="hljs-number">1</span>)
+X_gated = SiLU(x_1) * x_2  <span class="hljs-comment"># -&gt; [81920, 1024]</span>
+</code></pre>
+<hr>
+<h3 id="slide-52-基于-pltpuemitpipeline-的不规则-moe-分块gmm-v2">Slide 52 · 基于 <code>pltpu.emit_pipeline</code> 的不规则 MoE 分块（GMM v2）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-52.jpg" alt="Slide 52：GMM v2 利用 fill_metadata 与 pl.BoundedSlice 实现零填充三缓冲流水线分块" loading="lazy" /><figcaption>Slide 52：GMM v2 利用 fill_metadata 与 pl.BoundedSlice 实现零填充三缓冲流水线分块</figcaption></figure>
+<ol>
+<li><strong>核函数入口（<code>kernel_main</code>）</strong>：配置 $(N, M, K)$ 三维执行网格，并分配片上 VMEM / SMEM 暂存缓冲区。</li>
+<li><strong>动态元数据构建（<code>fill_metadata</code>）</strong>：将不规则的各专家词元切片（例如右图所示 4 个专家分别含 <code>120, 124, 90, 160</code> 个词元）映射到静态分块（<code>tile_m = 128</code>）上，生成每个分块对应的有效行范围 <code>(m_start, m_end)</code> 以及所属专家 ID。</li>
+<li><strong>流水线循环（<code>emit_pipeline</code>）</strong>：自动化序言预取（Prologue Prefetching）与三缓冲异步 DMA，并借助 <code>pl.BoundedSlice</code> 仅传输有效词元行，彻底免除无效填充（Padding）。</li>
+<li><strong>核心计算（<code>inner_kernel</code>）</strong>：在 VMEM 中执行分块矩阵乘法，并内联融合激活函数（SiLU / SwiGLU），避免中间结果落盘 HBM。</li>
+</ol>
+<ul>
+<li><strong>右侧分块矩阵乘图解</strong>：左矩阵 <code>[512, 4096]</code> 按 <code>tile_m = 128</code>、<code>tile_k = 1024</code> 切块（注意单个 128 行静态块可跨专家边界按需截断），乘以中间 4 个专家权重 <code>[4, 4096, 2048]</code>（<code>tile_k = 1024</code>，<code>Wgate</code> 与 <code>Wup</code> 各按 <code>tile_n = 512</code> 切块），直接融合输出右侧 <code>[512, 1024]</code>（<code>tile_m = 128, tile_n = 512</code>）。</li>
+<li><strong>开源实现链接</strong>：<a href="https://github.com/vllm-project/tpu-inference/blob/main/tpu_inference/kernels/megablox/gmm_v2.py">vllm-project/tpu-inference —— gmm_v2.py</a></li>
+</ul>
+<hr>
+<h3 id="slide-53-sparsecore-不规则汇聚规约核函数ragged-gather-reduce">Slide 53 · SparseCore 不规则汇聚规约核函数（Ragged Gather-Reduce）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-53.jpg" alt="Slide 53：SparseCore Ragged Gather-Reduce 的 16×2 网格、前向紧致早停与两级分块图解" loading="lazy" /><figcaption>Slide 53：SparseCore Ragged Gather-Reduce 的 16×2 网格、前向紧致早停与两级分块图解</figcaption></figure>
+<ul>
+<li><strong>核心目标</strong>（Objective）：将稀疏排布的 GMM 输出 <code>[81920, 4096]</code> 压缩规约为稠密张量 <code>[8192, 4096]</code>，把词元逆重排（Un-shuffling）与加权累加任务卸载给 32 个 SparseCore 子核并行执行。</li>
+<li><strong>二维网格切分</strong>（2D Mesh Grid）：将工作负载切分到 <strong><code>[16, 2]</code></strong> 拓扑网格上（每个子核处理 $5{,}120\text{ 行} \times 2{,}048\text{ 通道}$），防止局部 VMEM 寄存器溢出（Register Spills）。</li>
+<li><strong>前向紧致早停</strong>（Front-Packed Early Exit）：利用本地稳定 <code>argsort</code> 对有效掩码（<code>Valid Mask [81920]</code>）排序，将所有有效行紧凑前置到数组头部，从而将外层循环上界截断为 $\lceil \text{valid} / 64 \rceil$，直接跳过尾部空填充。</li>
+<li><strong>两级分块</strong>（Two-Stage Tiling）：外层以 64 行宏块（Macro-chunks）驱动，内层通过 <code>(4, 16)</code> 网格（每次处理 <code>16 行 SIMD × 128 列条带</code>）执行融合的路由权重缩放与累加写回。</li>
+<li><strong>右侧图示解析</strong>：
+<ul>
+<li>上半部展示由 <code>GMM output [81920, 4096]</code> 结合 <code>Indices [81920]</code> 与 <code>topk_weights [81920]</code>（每 10 个权重对应一个 Token），经 <code>Valid Mask</code> 与 <code>Arg Sort Valid Mask</code> 过滤出有效条目并规约写入 <code>output [8192, 4096]</code>；</li>
+<li>左下表列出 <code>[0,0]</code> 至 <code>[15,1]</code> 共 32 个子核的全局行区间（每步跨 5,120 行，0 到 81,919）与列区间（<code>0..2047</code> 或 <code>2048..4095</code>）；右下示意 <code>Outer Pipeline</code>（每宏块含 4 组 16 行）展开为 <code>Inner Pipeline</code> 的 <code>(4, 16)</code> 网格（列块宽 128）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-54-moe-decode-阶段优化专家权重流式加载expert-weight-streaming">Slide 54 · MoE Decode 阶段优化：专家权重流式加载（Expert Weight Streaming）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-54.jpg" alt="Slide 54：低并发 Decode 场景下消除 Token Permute 与按需流式加载专家权重的优化思路" loading="lazy" /><figcaption>Slide 54：低并发 Decode 场景下消除 Token Permute 与按需流式加载专家权重的优化思路</figcaption></figure>
+<ul>
+<li><strong>低并发场景下的优化契机</strong>（Opportunity at Low Concurrency）：
+<ul>
+<li>以 32 条 Decode 序列为例：$32 \times \text{Top-10 路由} = \mathbf{320\text{ 个}}$ 总 <code>(token, expert)</code> 对；</li>
+<li>在 512 个托管专家中，实际被触发的活跃专家数最多 $\le 320$ 个；此时传统的词元排序与重排（<code>permute / gather</code>）几乎沦为纯粹的额外开销。</li>
+</ul>
+</li>
+<li><strong>精简融合核函数流水线</strong>（Streamlined Kernel Flow）：
+<ul>
+<li><strong>消除词元重排</strong>（Eliminate Token Permute）：将全部激活值直接常驻锁定在片上 VMEM（如 <code>[320, 4096]</code> 对应批次），实现零 Gather / 零排序开销；</li>
+<li><strong>仅流式拉取活跃权重</strong>（Stream Active Weights Only）：仅从 HBM 流式拉取被当前批次触发的专家权重（$W_{13}, W_2$），完全跳过未激活的休眠专家；</li>
+<li><strong>片上 VMEM 融合规约</strong>（On-Chip VMEM Reduction）：在片上本地内存内部直接融合 GEMM 投影与 Softmax 加权规约；</li>
+<li><strong>单次 HBM 写回</strong>（Single HBM Writeback）：仅在全部计算结束后，将最终合并好的序列隐藏状态 <code>[32, 4096]</code> 一次性刷回全局 HBM。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-55-融合-moe-decode-架构ep-模式拓扑">Slide 55 · 融合 MoE Decode 架构：EP 模式拓扑</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-55.jpg" alt="Slide 55：单机 4 芯片 8 核上 TP=8 Attention 与 Fused GMM Up+Down EP=8 的 Decode 拓扑图" loading="lazy" /><figcaption>Slide 55：单机 4 芯片 8 核上 TP=8 Attention 与 Fused GMM Up+Down EP=8 的 Decode 拓扑图</figcaption></figure>
+<p>本页以系统框图呈现低延迟 Decode 模式下的 <strong>Fused MoE Decode（EP Mode）</strong> 部署拓扑（单机 4 芯片、8 个 TPU 核心，<code>TP=8 (Attention) + EP=8 (MoE)</code>）：</p>
+<ul>
+<li>请求经 <code>1/8 Attention (4 q_h, 1 kv_h)</code> 与 <code>Attention - All Reduce</code> 后，进入各核心的 <code>1/8 Experts (64 Experts, 1/8 MoE)</code>；</li>
+<li>与标准多核分步路径（<code>SC Gather → GMM Up → GMM Down → SC Gather-Reduce</code>）不同，此处每个核心在底层直接调用绿框标注的 <strong><code>Fused GMM Up+Down</code></strong> 单一融合核函数——将上投影、SwiGLU、下投影与本地加权规约全部留在片上 VMEM 内部一气呵成，最后仅通过一次 <code>MoE - All Reduce</code> 输出 <code>Single Response</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-56-融合-moe-decode-核函数内部架构三阶段持久化与量化流水线">Slide 56 · 融合 MoE Decode 核函数内部架构（三阶段持久化与量化流水线）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-56.jpg" alt="Slide 56：Fused MoE Decode Kernel 三大核心模块——持久化 VMEM 暂存、异步权重环形 DMA 与五阶段量化执行循环" loading="lazy" /><figcaption>Slide 56：Fused MoE Decode Kernel 三大核心模块——持久化 VMEM 暂存、异步权重环形 DMA 与五阶段量化执行循环</figcaption></figure>
+<p>本页完整剖析 <strong>Fused MoE Decode Kernel Architecture</strong>（持久化暂存与量化执行流）的三大架构支柱：</p>
+<ol>
+<li><strong>持久化 VMEM 暂存</strong>（1. Persistent VMEM Staging）
+<ul>
+<li><strong>常驻 VMEM 批次</strong>（Resident VMEM Batch）：当批大小 $M \le 256$ 时，将全部输入激活 $X$ 持久驻留于片上 VMEM；</li>
+<li><strong>零词元汇聚/逆汇聚</strong>（Zero Token Gather/Ungather）：彻底规避动态路由重排与分支开销；</li>
+<li><strong>动态 FP8 分块量化</strong>（Dynamic FP8 Block Quantization）：沿隐藏维度 $K = 4096$ 切分为 8 个量化块（<code>kb 0</code> 至 <code>kb 7</code>）实施块级动态 FP8 量化。</li>
+</ul>
+</li>
+<li><strong>异步权重环形 DMA</strong>（2. Async Weight Ring DMA）
+<ul>
+<li><strong>多缓冲环形队列</strong>（Multi-Buffering）：采用深度为 3–6 的多槽位环形缓冲区（multi-slot ring depth 3–6）以充分隐藏 HBM 权重访存延迟；</li>
+<li><strong>双缓冲流式搬运</strong>（Double-Buffered Streaming）：持续从 <code>HBM → VMEM</code> 流式预取专家权重；</li>
+<li><strong>异步预取流水</strong>（Asynchronous Prefetch）：在计算当前专家 $j$（<code>Active j</code>）的同时，后台同步传输下一个专家（<code>In-Flight j+1</code>）并排入再下一个专家（<code>Queued j+2</code>）。</li>
+</ul>
+</li>
+<li><strong>五阶段量化执行循环</strong>（3. 5-Stage Quantized Execution Loop）
+<ul>
+<li><strong>全片上融合执行</strong>（Fused Execution）：彻底消除中间结果往返 VMEM/HBM 的搬运开销；</li>
+<li><strong>原地缩放与掩码</strong>（In-Place Scaling &amp; Masking）：无需词元重排即可直接在目标位置完成加权过滤；</li>
+<li><strong>集成跨设备输出</strong>（Integrated Cross-Rank Output）：通过直接远端 DMA（Direct Remote DMA）将集合通信融合进核函数尾部；</li>
+<li><strong>五步流水链</strong>：<code>1. Gate &amp; Up MatMul</code> → <code>2. SwiGLU &amp; Mask</code> → <code>3. Dynamic FP8 Cast</code> → <code>4. Down MatMul &amp; Sum</code> → <code>5. Integrated Collective</code>。</li>
+</ul>
+</li>
+</ol>
+<ul>
+<li><strong>底部核心创新总结</strong>（Architectural Key Innovations）：<strong>零词元重排</strong>（Zero-Token Permutations）· <strong>异步双缓冲</strong>（Asynchronous Double-Buffering）· <strong>块级 FP8 量化</strong>（Blockwise FP8 Quantization）。</li>
+</ul>
+<hr>
+<h2 id="六融合线性注意力核函数fused-conv1d-gdnslides-5760">六、融合线性注意力核函数：Fused Conv1D + GDN（Slides 57–60）</h2>
+<h3 id="slide-57-章节导引融合卷积与门控-deltanetfused-conv-gdn">Slide 57 · 章节导引：融合卷积与门控 DeltaNet（Fused Conv + GDN）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-57.jpg" alt="Slide 57：Fused Conv + GDN 章节封面" loading="lazy" /><figcaption>Slide 57：Fused Conv + GDN 章节封面</figcaption></figure>
+<p>本节进入第六部分 <strong>Fused Conv + GDN</strong>，详解 Qwen 3.5 中占 75% 层数的 Gated DeltaNet 线性注意力与前置一维卷积的片上融合核函数设计。</p>
+<hr>
+<h3 id="slide-58-fused-conv1d-gdn混合序列片上融合执行">Slide 58 · Fused Conv1D-GDN：混合序列片上融合执行</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-58.jpg" alt="Slide 58：Fused Conv1D-GDN 混合批处理数据布局与片上状态流转示意图" loading="lazy" /><figcaption>Slide 58：Fused Conv1D-GDN 混合批处理数据布局与片上状态流转示意图</figcaption></figure>
+<ul>
+<li><strong>VMEM 片上融合</strong>（In-VMEM Fusion）：将一维卷积后的激活结果直接保留在片上 VMEM 中并送入 GDN 计算，彻底消除中间张量往返 HBM 的读写开销。</li>
+<li><strong>混合批处理</strong>（Mixed Batching）：在单次核函数调用内统一服务三类异构序列——带状态的 <strong>Decode</strong>、无历史状态的全新 <strong>Prefill</strong> 以及带历史状态的 <strong>Chunked Prefill</strong>。</li>
+<li><strong>批量解码</strong>（Batched Decode）：将多条单词元 Decode 序列分组打包进并行瓦片（例如每瓦片 4 条序列）以提升硬件利用率。</li>
+<li><strong>逐序列预填充</strong>（Per-Sequence Prefill）：对 Prefill 流每次处理一条序列，切分为 <strong>64 词元分块</strong>，利用闭式并行矩阵运算打满 MXU。</li>
+<li><strong>状态管理</strong>（State Management）：前置拼接 3 词元卷积历史状态并追踪 <code>[64, 128, 128]</code> 循环状态；在分块之间全程将状态保留于 VMEM 中传递，仅在最后一个瓦片计算完成后一次性刷回 HBM。</li>
+<li><strong>右侧示意图解析</strong>：横轴同一批次内依次排布 <code>3 Decode Sequences</code>（如单词元 <code>T1026</code>、<code>T2045</code>、<code>T516</code>）、<code>1 Prefill Sequence</code>（<code>T0 .. T1023</code>）与 <code>1 Chunked Prefill Sequence</code>（<code>T2048 .. T2072</code>）；纵轴自下而上依次标注输入特征（<code>qkv[12288]</code>, <code>a[64]</code>, <code>b[64]</code>）与更新公式 $g_t = -\exp(A_{\log}) \cdot \operatorname{softplus}(a + \text{dt\_bias})$、$S_t = e^{g_t} S_{t-1} + \beta_t K_t^{\top}(V_t - K_t S_{t-1})$、<code>Seq Conv States</code>（历史槽 <code>-3, -2, -1</code>）、<code>Seq GDN States</code>（<code>[64, 128, 128]</code>）以及最终输出 <code>[64, 128]</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-59-fused-conv1d-gdn批量解码batched-decode的向量化执行">Slide 59 · Fused Conv1D-GDN：批量解码（Batched Decode）的向量化执行</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-59.jpg" alt="Slide 59：seq_tile_size=4 批量解码瓦片排布与 4x SIMD 向量化加速图解" loading="lazy" /><figcaption>Slide 59：seq_tile_size=4 批量解码瓦片排布与 4x SIMD 向量化加速图解</figcaption></figure>
+<ul>
+<li><strong>单周期 4 倍算力</strong>（4× Compute per Cycle）：将 4 条 Decode 序列堆叠为 <code>[4, 4, 1, 12288]</code>（4 条序列 × 4 词元窗口 × 1 × 12,288 通道）同时执行深度可分离乘加，将原本 <strong>75% 闲置的向量 ALU</strong> 转化为有效算力。</li>
+<li><strong>均摊权重复用</strong>（Amortized Weight Reuse）：将卷积核权重一次性广播复用至全部 4 条并行序列，最大化寄存器复用并削减显存流量。</li>
+<li><strong>向量化状态滑窗</strong>（Vectorized State Windowing）：在 VMEM 内同时对全部 4 条序列将 3 个历史词元 <code>[-3, -2, -1]</code> 与当前词元 <code>T0</code> 拼接成完整卷积窗口。</li>
+<li><strong>单算子缓存移位</strong>（Single-Op Cache Shift）：仅通过一次切片 <code>lhs[:, 1:4]</code> 配合单次向量写入，即可同步更新全部 4 条序列的 3 词元历史缓存 <code>[4, 3, 1, 12288]</code>。</li>
+<li><strong>零掩码激活</strong>（Zero-Masking Activation）：在完全占满的 SIMD 子通道上直接执行逐元素 SiLU 激活，无需任何谓词掩码判断，输出无缝送入后续 QKV 拆解。</li>
+<li><strong>右侧图示解析</strong>：展示 <code>seq_tile_size = 4, chunk_size = 1</code> 的分块执行结构——<code>pid = 0</code> 处理前 4 条 Decode 序列（<code>T1026, T2045, T516, T1027</code>），<code>pid = 1</code> 处理后 4 条 Decode 序列（<code>T517, T2078, T890, T2096</code>），二者通过异步流水线衔接。</li>
+</ul>
+<hr>
+<h3 id="slide-60-fused-conv1d-gdn-解码核函数架构与-mxuvpu-算力分工">Slide 60 · Fused Conv1D + GDN 解码核函数架构与 MXU/VPU 算力分工</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-60.jpg" alt="Slide 60：Fused Conv1D + GDN 解码核函数异步双缓冲与 MXU/VPU 细粒度算力分工公式" loading="lazy" /><figcaption>Slide 60：Fused Conv1D + GDN 解码核函数异步双缓冲与 MXU/VPU 细粒度算力分工公式</figcaption></figure>
+<ul>
+<li><strong>异步双缓冲</strong>（Async Double-Buffering，<code>emit_pipeline</code>）：将当前瓦片的活跃计算与后台 DMA 重叠执行，提前预取下一个 4 序列瓦片（<code>pid = 1</code>）的卷积与 GDN 状态。</li>
+<li><strong>零 HBM 交接</strong>（Zero-HBM Conv1D Handoff）：卷积后的激活值直接在 VMEM 内部移交给 GDN 阶段，彻底消除中间 HBM 往返读写。</li>
+<li><strong>向量化瓦片预处理</strong>（Vectorized Tile Preprocessing）：在 VPU 上跨全部 4 条序列并发计算 $Q/K$ 的 <code>l2_norm</code> 归一化以及更新门控系数（$\beta_t, g_t$）。</li>
+<li><strong>逐序列循环步</strong>（Sequential Recurrent Steps，<code>seq_tile_size</code>）：进入状态矩阵更新时逐条序列循环，将活跃工作显存严格封顶为单个 <code>[64, 128, 128]</code> 状态矩阵，避免 VMEM 溢出与寄存器溢出。</li>
+<li><strong>MXU 与 VPU 算力分工</strong>（MXU &amp; VPU Compute Partition）：</li>
+</ul>
+<p>\[S_t^{[64,128,128]} = \underbrace{e^{g_t^{[64,1,1]}} \odot S_{t-1}^{[64,128,128]}}_{\text{VPU}} + \underbrace{K_t^{\top\,[64,128,1]} \otimes \left(\beta_t^{[64,1,1]} \odot \left(V_t^{[64,1,128]} - \overbrace{K_t^{[64,1,128]} S_{t-1}^{[64,128,128]}}^{\text{MXU}}\right)\right)}_{\text{VPU}}\]</p>
+<p>\[O_t^{[64,128]} = \underbrace{Q_t^{[64,1,128]} S_t^{[64,128,128]}}_{\text{MXU}}\]</p>
+<ul>
+<li><strong>MXU 负责矩阵-向量乘</strong>：包括状态读取 $K_t S_{t-1}$ 与最终查询输出 $Q_t S_t$；</li>
+<li><strong>VPU 负责逐元素与外积更新</strong>：包括指数衰减 $e^{g_t} \odot S_{t-1}$、误差残差缩放 $\beta_t \odot (V_t - K_t S_{t-1})$ 以及外积累加 $K_t^{\top} \otimes (\cdots)$。</li>
+</ul>
+<hr>
+<h2 id="七agentx-智能体推理负载与-glm-52-案例研究slides-6165">七、AgentX 智能体推理负载与 GLM-5.2 案例研究（Slides 61–65）</h2>
+<h3 id="slide-61-章节导引agentx-推理负载agentx-inference-workloads">Slide 61 · 章节导引：AgentX 推理负载（AgentX Inference Workloads）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-61.jpg" alt="Slide 61：AgentX Inference Workloads 章节封面" loading="lazy" /><figcaption>Slide 61：AgentX Inference Workloads 章节封面</figcaption></figure>
+<p>本节进入全讲最后一部分 <strong>AgentX Inference Workloads</strong>（智能体推理工作负载），结合真实编码智能体会话特征与 744B 参数的 <strong>GLM-5.2</strong> 模型案例，剖析超长上下文前缀缓存与稀疏注意力的系统收益。</p>
+<hr>
+<h3 id="slide-62-agentx-负载特征单智能体与多智能体对比">Slide 62 · AgentX 负载特征：单智能体与多智能体对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-62.jpg" alt="Slide 62：393 个真实编码会话中单智能体与多智能体推理负载特征对比" loading="lazy" /><figcaption>Slide 62：393 个真实编码会话中单智能体与多智能体推理负载特征对比</figcaption></figure>
+<p>基于 <strong>393 个真实世界编码会话</strong>（共 <strong>68K 次请求</strong>）的统计画像：</p>
+<ul>
+<li><strong>单智能体模式</strong>（Single Agent）：
+<ul>
+<li><strong>执行闭环</strong>：<code>Request (Prefill) → Decode → Tool / Pause → Next Turn</code>（无子智能体，<code>0 subagents</code>）。</li>
+<li><strong>长连续线程</strong>（Continuous Thread）：单条不间断会话横跨 <strong>7–225 轮</strong> 交互。</li>
+<li><strong>极高前缀复用率</strong>（Heavy Prefix Reuse）：KV Cache 命中率高达 <strong>~98.7%</strong>，每轮仅新增约 <strong>~1.6K</strong> 个预填充词元。</li>
+<li><strong>短解码输出</strong>（Short Decodes）：每轮仅输出约 <strong>~440–530 tokens</strong>（用于代码编辑、工具调用命令或测试执行）。</li>
+</ul>
+</li>
+<li><strong>多智能体模式</strong>（Multi Agent）：
+<ul>
+<li><strong>执行拓扑</strong>：<code>Lead Forks → 1–10 Subagents Run Parallel Loops → Join &amp; Return Diffs</code>（主智能体派生 → 1–10 个子智能体并行循环 → 汇合并返回代码差异）。</li>
+<li><strong>分支拓扑</strong>（Branching Topology）：主智能体动态派生 1–10 个并发子智能体。</li>
+<li><strong>共享根 KV 前缀</strong>（Shared Root KV Prefix）：HBM 中共享 <strong>90K–180K tokens</strong> 的代码仓库根上下文，带来约 <strong>~75% 的显存节省</strong>。</li>
+<li><strong>短生命周期子智能体</strong>（Ephemeral Subagents）：轻量工作节点仅运行 5–20 轮，返回代码 Diff 后即终止销毁。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-63-案例研究glm-52744b架构与-deepseek-稀疏注意力dsa-indexshare">Slide 63 · 案例研究：GLM-5.2（744B）架构与 DeepSeek 稀疏注意力（DSA + IndexShare）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-63.jpg" alt="Slide 63：GLM-5.2 744B 模型架构图——MLA、DeepSeek 稀疏注意力 DSA 与 IndexShare" loading="lazy" /><figcaption>Slide 63：GLM-5.2 744B 模型架构图——MLA、DeepSeek 稀疏注意力 DSA 与 IndexShare</figcaption></figure>
+<p>本页引用 Sebastian Raschka 整理的 <strong>GLM-5.2（744B）</strong> 完整架构图（参考博客：<a href="https://sebastianraschka.com/blog/2026/glm-5-2-indexshare.html">GLM-5.2 IndexShare 技术解析</a>）：</p>
+<ul>
+<li><strong>模型全局规模与稀疏节省</strong>（Resource Savings）：
+<ul>
+<li>总参数量 <strong>744B</strong>，共 <strong>78 层</strong>（<code>78 ×</code>），词表大小 <strong>155k</strong>，嵌入维度 <strong>6,144</strong>，支持高达 <strong>1M tokens</strong> 上下文长度（结合 RoPE）；</li>
+<li>前 <strong>3 个模块</strong> 使用隐藏维度为 <strong>12,288</strong> 的稠密 FFN 替代 MoE；</li>
+<li>其余 MoE 层包含 <strong>256 个路由专家</strong>（输入专家维度 6,144，中间投影维度 2,048，采用 SwiGLU 结构），每词元仅激活 <strong>8 个路由专家 + 1 个共享专家</strong>，单步推理仅激活 <strong>40B 参数</strong>。</li>
+</ul>
+</li>
+<li><strong>核心注意力模块</strong>：<strong>Multi-head Latent Attention (MLA) + DeepSeek Sparse Attention (DSA) with IndexShare</strong>：
+<ul>
+<li>左侧虚线框图解 <strong>DeepSeek Sparse Attention（DSA）</strong>：在传统下三角因果矩阵的基础上，借助 Top-$k$ 索引器动态筛选历史重要词元——例如生成词元 <code>to</code> 时，仅需关注自身以及被选中的历史词元（如图中 <code>The</code> 与 <code>attends</code>，对应掩码位为 <code>1</code>，其余历史位置为 <code>0</code>），从而将超长上下文（百万词元级）的注意力计算量大幅压缩；配合 <strong>IndexShare</strong> 与 <strong>DCP（Decode Context Parallelism）</strong>，可在智能体超长上下文场景下高效扩展。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-64-glm-5253-智能体推理吞吐量帕累托前沿基准">Slide 64 · GLM-5.2/5.3 智能体推理吞吐量帕累托前沿基准</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-64.jpg" alt="Slide 64：GLM-5.2/5.3 744B 在 8 颗 TPU v7x 芯片上的 Agentic 吞吐与 P90 交互速度帕累托曲线" loading="lazy" /><figcaption>Slide 64：GLM-5.2/5.3 744B 在 8 颗 TPU v7x 芯片上的 Agentic 吞吐与 P90 交互速度帕累托曲线</figcaption></figure>
+<ul>
+<li><strong>基准链接</strong>：<a href="https://inferencex.semianalysis.com/infx/inference/glm-5-3">SemiAnalysis InferenceX —— GLM-5.2/5.3 推理基准</a></li>
+<li><strong>图表解析</strong>（<code>GLM5.2/GLM5.3 744B Agentic Token Throughput per Chip vs. P90 Interactivity</code>）：
+<ul>
+<li>横轴为 P90 用户交互速度 <code>P90 Interactivity (tok/s/user)</code>（0 至 350），纵轴为单芯片词元吞吐量 <code>Token Throughput per Chip (tok/s/chip)</code>（0 至 20k）。</li>
+<li>曲线展示 <strong>TPU7x FP8 (vLLM)</strong>（InferenceX 官方预览结果）在智能体负载上的表现：
+<ul>
+<li>左侧高吞吐工作点（详情浮窗）：并发度 <code>conc 48</code>、FP8 精度、部署于 <strong>8 颗芯片</strong>（采用 <code>TEP16 / DCP16</code> 专家与解码上下文并行 + <code>MTP</code> 多词元预测），实现 <strong>17.7K tok/s/chip</strong> 的惊人吞吐量与 <strong>20.3 P90 tok/s/user</strong> 的交互速度；</li>
+<li><strong>KV Cache 命中率分解</strong>：借助两级前缀缓存（<code>raiden → DRAM</code>），总 KV Cache 命中率高达 <strong>94.7%</strong>（其中片上/芯片侧命中 <strong>92.4%</strong>，宿主机 CPU 侧命中 <strong>2.3%</strong>，逼近 <strong>97.2%</strong> 的理论上限）；</li>
+<li>随着并发降低，右端交互速度可扩展至超过 <strong>300 P90 tok/s/user</strong>，同时单芯片仍保持约 2.7K tok/s/chip 的稳定吞吐。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-65-参考资料references">Slide 65 · 参考资料（References）</h3>
+<figure class="book-figure"><img src="../assets/slides/lec22-tpu-inference1/slide-65.jpg" alt="Slide 65：TorchTPU 与 vLLM-TorchTPU 官方参考资料链接" loading="lazy" /><figcaption>Slide 65：TorchTPU 与 vLLM-TorchTPU 官方参考资料链接</figcaption></figure>
+<ul>
+<li>PyTorch 官方博客：<a href="https://pytorch.org/blog/introducing-torchtpu/">Introducing TorchTPU</a></li>
+<li>vLLM TorchTPU 插件仓库：<a href="https://github.com/vllm-project/vllm-torchtpu">vllm-project/vllm-torchtpu</a></li>
+<li>vLLM TorchTPU 自定义 Pallas 核函数源码目录：<a href="https://github.com/vllm-project/vllm-torchtpu/tree/main/src/vllm_torchtpu/kernels">vllm-torchtpu/tree/main/src/vllm_torchtpu/kernels</a></li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lec21-sglang-serving/"><span class="pager-dir">← 上一节 (L21)</span><span class="pager-title">L21 · SGLang 推理系统</span></a>
+        <a class="pager-card next" href="../lec23-tpu-inference2/"><span class="pager-dir">下一节 (L23) →</span><span class="pager-title">L23 · TPU 推理优化 II</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#课程概览与-qwen-35-推理引子slides-0104">课程概览与 Qwen 3.5 推理引子（Slides 01–04）</a></li><li class="toc-h3"><a href="#slide-01-课程封面tpu-上的高性能-llm-推理">Slide 01 · 课程封面：TPU 上的高性能 LLM 推理</a></li><li class="toc-h3"><a href="#slide-02-课程议程agenda">Slide 02 · 课程议程（Agenda）</a></li><li class="toc-h3"><a href="#slide-03-案例引入在-tpu-上部署-qwen-35397b">Slide 03 · 案例引入：在 TPU 上部署 Qwen 3.5（397B）</a></li><li class="toc-h3"><a href="#slide-04-性能剖析tpu-解码步的-xprof-执行时间线">Slide 04 · 性能剖析：TPU 解码步的 XProf 执行时间线</a></li><li class="toc-h2"><a href="#一tpu-ironwoodv7x硬件架构导论slides-0512">一、TPU Ironwood（v7x）硬件架构导论（Slides 05–12）</a></li><li class="toc-h3"><a href="#slide-05-章节导引tpu-基础导论tpu-premier">Slide 05 · 章节导引：TPU 基础导论（TPU Premier）</a></li><li class="toc-h3"><a href="#slide-06-tpu-ironwoodv7x芯片与集群架构">Slide 06 · TPU Ironwood（v7x）芯片与集群架构</a></li><li class="toc-h3"><a href="#slide-07-tpu-tensorcore-抽象布局">Slide 07 · TPU TensorCore 抽象布局</a></li><li class="toc-h3"><a href="#slide-08-tpu-内存层级结构">Slide 08 · TPU 内存层级结构</a></li><li class="toc-h3"><a href="#slide-09-tpu-v7x-上的-256256-fp32-矩阵乘法指令流水">Slide 09 · TPU v7x 上的 256×256 FP32 矩阵乘法指令流水</a></li><li class="toc-h3"><a href="#slide-10-tensorcore-架构总览tc-summary">Slide 10 · TensorCore 架构总览（TC Summary）</a></li><li class="toc-h3"><a href="#slide-11-sparsecore-架构总览sparse-core-summary">Slide 11 · SparseCore 架构总览（Sparse Core Summary）</a></li><li class="toc-h3"><a href="#slide-12-tpu-芯片计算架构全景图tensorcore-sparsecore-子系统">Slide 12 · TPU 芯片计算架构全景图（TensorCore + SparseCore 子系统）</a></li><li class="toc-h2"><a href="#二tpu-推理软件栈vllmtorchtpu-与-openxlaslides-1316">二、TPU 推理软件栈：vLLM、TorchTPU 与 OpenXLA（Slides 13–16）</a></li><li class="toc-h3"><a href="#slide-13-章节导引llm-推理系统llm-inference">Slide 13 · 章节导引：LLM 推理系统（LLM Inference）</a></li><li class="toc-h3"><a href="#slide-14-tpu-软件与编译栈stablehlo-mosaic-openxla">Slide 14 · TPU 软件与编译栈（StableHLO / Mosaic / OpenXLA）</a></li><li class="toc-h3"><a href="#slide-15-pytorch-算子分发与-torchtpu-privateuse1-机制">Slide 15 · PyTorch 算子分发与 TorchTPU PrivateUse1 机制</a></li><li class="toc-h3"><a href="#slide-16-vllm-torchtpu-端到端五层架构栈">Slide 16 · vLLM TorchTPU 端到端五层架构栈</a></li><li class="toc-h2"><a href="#三案例研究8-核-tpu-上的-qwen-35397b-moe分片与调度slides-1732">三、案例研究：8 核 TPU 上的 Qwen 3.5（397B MoE）分片与调度（Slides 17–32）</a></li><li class="toc-h3"><a href="#slide-17-8-个-tpu-核心上的-qwen-35397b-moevllm-推理蓝图">Slide 17 · 8 个 TPU 核心上的 Qwen 3.5（397B MoE）vLLM 推理蓝图</a></li><li class="toc-h3"><a href="#slide-18-混合层架构31-的-gated-deltanet-与-gated-attention-交替设计">Slide 18 · 混合层架构：3:1 的 Gated DeltaNet 与 Gated Attention 交替设计</a></li><li class="toc-h3"><a href="#slide-19-gated-attention-分片策略对比tp8-与-attention-dp8">Slide 19 · Gated Attention 分片策略对比：TP=8 与 Attention DP=8</a></li><li class="toc-h3"><a href="#slide-20-混合专家模型moe的核心动机">Slide 20 · 混合专家模型（MoE）的核心动机</a></li><li class="toc-h3"><a href="#slide-21-moe-核心组件详解qwen-35-规格">Slide 21 · MoE 核心组件详解（Qwen 3.5 规格）</a></li><li class="toc-h3"><a href="#slide-22-moe-架构基础与通用工作流">Slide 22 · MoE 架构基础与通用工作流</a></li><li class="toc-h3"><a href="#slide-23-moe-路由拓扑与跨设备集合通信">Slide 23 · MoE 路由拓扑与跨设备集合通信</a></li><li class="toc-h3"><a href="#slide-24-8-核-tpu-上的-moe-分片策略对比tp-模式与-ep-模式">Slide 24 · 8 核 TPU 上的 MoE 分片策略对比：TP 模式与 EP 模式</a></li><li class="toc-h3"><a href="#slide-25-组合分片方案一attention-tp8-moe-ep8">Slide 25 · 组合分片方案一：Attention TP=8 + MoE EP=8</a></li><li class="toc-h3"><a href="#slide-26-组合分片方案二attention-dp8-moe-ep8">Slide 26 · 组合分片方案二：Attention DP=8 + MoE EP=8</a></li><li class="toc-h3"><a href="#slide-27-qwen-35-的-gated-deltanetgdn架构详解">Slide 27 · Qwen 3.5 的 Gated DeltaNet（GDN）架构详解</a></li><li class="toc-h3"><a href="#slide-28-gdn-执行机制prefill-与-decode-阶段对比">Slide 28 · GDN 执行机制：Prefill 与 Decode 阶段对比</a></li><li class="toc-h3"><a href="#slide-29-gated-deltanet-分片策略对比tp8-与-attention-dp8">Slide 29 · Gated DeltaNet 分片策略对比：TP=8 与 Attention DP=8</a></li><li class="toc-h3"><a href="#slide-30-连续批处理continuous-batching与混合模式打包">Slide 30 · 连续批处理（Continuous Batching）与混合模式打包</a></li><li class="toc-h3"><a href="#slide-31-吞吐量与并发扩展基准测试方法">Slide 31 · 吞吐量与并发扩展基准测试方法</a></li><li class="toc-h3"><a href="#slide-32-帕累托前沿qwen-35-397b-的吞吐量与交互速度对比">Slide 32 · 帕累托前沿：Qwen 3.5 397B 的吞吐量与交互速度对比</a></li><li class="toc-h2"><a href="#四注意力核函数paged-kv-cacherpa-与-batchedrpaslides-3344">四、注意力核函数：Paged KV Cache、RPA 与 BatchedRPA（Slides 33–44）</a></li><li class="toc-h3"><a href="#slide-33-章节导引不规则分页注意力ragged-page-attention">Slide 33 · 章节导引：不规则分页注意力（Ragged Page Attention）</a></li><li class="toc-h3"><a href="#slide-34-什么是-kv-cache-及其在-qwen-35-中的显存占用">Slide 34 · 什么是 KV Cache 及其在 Qwen 3.5 中的显存占用</a></li><li class="toc-h3"><a href="#slide-35-llm-推理内存管理的核心挑战">Slide 35 · LLM 推理内存管理的核心挑战</a></li><li class="toc-h3"><a href="#slide-36-pagedattention高效分页-kv-cache-管理机制">Slide 36 · PagedAttention：高效分页 KV Cache 管理机制</a></li><li class="toc-h3"><a href="#slide-37-kv-cache-管理分工vllm-调度器与-tpurunner">Slide 37 · KV Cache 管理分工：vLLM 调度器与 TPURunner</a></li><li class="toc-h3"><a href="#slide-38-不规则分页注意力rpa的核心设计">Slide 38 · 不规则分页注意力（RPA）的核心设计</a></li><li class="toc-h3"><a href="#slide-39-实例详解rpa-decode-核函数的输入与输出张量布局">Slide 39 · 实例详解：RPA Decode 核函数的输入与输出张量布局</a></li><li class="toc-h3"><a href="#slide-40-rpa-decode-逐步推演请求-r1-的流水线执行">Slide 40 · RPA Decode 逐步推演：请求 $R_1$ 的流水线执行</a></li><li class="toc-h3"><a href="#slide-41-rpa-嵌套循环执行与异步-dma-调度伪代码">Slide 41 · RPA 嵌套循环执行与异步 DMA 调度伪代码</a></li><li class="toc-h3"><a href="#slide-42-xprof-追踪rpa-核函数单步-decode-执行剖析">Slide 42 · XProf 追踪：RPA 核函数单步 Decode 执行剖析</a></li><li class="toc-h3"><a href="#slide-43-batchedrpa面向-mxu-饱和的多通道并行注意力">Slide 43 · BatchedRPA：面向 MXU 饱和的多通道并行注意力</a></li><li class="toc-h3"><a href="#slide-44-batchedrpa-实例32-个-decode-请求的调度与-xprof-追踪">Slide 44 · BatchedRPA 实例：32 个 Decode 请求的调度与 XProf 追踪</a></li><li class="toc-h2"><a href="#五moe-核函数优化sparsecore-gather-reducegmm-v2-与融合解码slides-4556">五、MoE 核函数优化：SparseCore Gather-Reduce、GMM v2 与融合解码（Slides 45–56）</a></li><li class="toc-h3"><a href="#slide-45-章节导引moe-算子流水线permute-gmm-unpermute-reduce">Slide 45 · 章节导引：MoE 算子流水线（Permute + GMM + UnPermute + Reduce）</a></li><li class="toc-h3"><a href="#slide-46-moe-端到端执行流从-attention-dp-到-moe-eptp">Slide 46 · MoE 端到端执行流：从 Attention DP 到 MoE EP/TP</a></li><li class="toc-h3"><a href="#slide-47-分布式-moe-中的不规则汇聚ragged-gather瓶颈">Slide 47 · 分布式 MoE 中的不规则汇聚（Ragged Gather）瓶颈</a></li><li class="toc-h3"><a href="#slide-48-sparsecore-分块与-plindirect-间接访存分解">Slide 48 · SparseCore 分块与 pl.Indirect 间接访存分解</a></li><li class="toc-h3"><a href="#slide-49-sparsecorescgather-核函数的-xprof-时间线剖析">Slide 49 · SparseCore（SC）Gather 核函数的 XProf 时间线剖析</a></li><li class="toc-h3"><a href="#slide-50-attention-dp-moe-ep-完整执行流与-512-并发-xprof-追踪">Slide 50 · Attention DP → MoE EP 完整执行流与 512 并发 XProf 追踪</a></li><li class="toc-h3"><a href="#slide-51-分组矩阵乘法gmm与不规则批维计算">Slide 51 · 分组矩阵乘法（GMM）与不规则批维计算</a></li><li class="toc-h3"><a href="#slide-52-基于-pltpuemitpipeline-的不规则-moe-分块gmm-v2">Slide 52 · 基于 pltpu.emit_pipeline 的不规则 MoE 分块（GMM v2）</a></li><li class="toc-h3"><a href="#slide-53-sparsecore-不规则汇聚规约核函数ragged-gather-reduce">Slide 53 · SparseCore 不规则汇聚规约核函数（Ragged Gather-Reduce）</a></li><li class="toc-h3"><a href="#slide-54-moe-decode-阶段优化专家权重流式加载expert-weight-streaming">Slide 54 · MoE Decode 阶段优化：专家权重流式加载（Expert Weight Streaming）</a></li><li class="toc-h3"><a href="#slide-55-融合-moe-decode-架构ep-模式拓扑">Slide 55 · 融合 MoE Decode 架构：EP 模式拓扑</a></li><li class="toc-h3"><a href="#slide-56-融合-moe-decode-核函数内部架构三阶段持久化与量化流水线">Slide 56 · 融合 MoE Decode 核函数内部架构（三阶段持久化与量化流水线）</a></li><li class="toc-h2"><a href="#六融合线性注意力核函数fused-conv1d-gdnslides-5760">六、融合线性注意力核函数：Fused Conv1D + GDN（Slides 57–60）</a></li><li class="toc-h3"><a href="#slide-57-章节导引融合卷积与门控-deltanetfused-conv-gdn">Slide 57 · 章节导引：融合卷积与门控 DeltaNet（Fused Conv + GDN）</a></li><li class="toc-h3"><a href="#slide-58-fused-conv1d-gdn混合序列片上融合执行">Slide 58 · Fused Conv1D-GDN：混合序列片上融合执行</a></li><li class="toc-h3"><a href="#slide-59-fused-conv1d-gdn批量解码batched-decode的向量化执行">Slide 59 · Fused Conv1D-GDN：批量解码（Batched Decode）的向量化执行</a></li><li class="toc-h3"><a href="#slide-60-fused-conv1d-gdn-解码核函数架构与-mxuvpu-算力分工">Slide 60 · Fused Conv1D + GDN 解码核函数架构与 MXU/VPU 算力分工</a></li><li class="toc-h2"><a href="#七agentx-智能体推理负载与-glm-52-案例研究slides-6165">七、AgentX 智能体推理负载与 GLM-5.2 案例研究（Slides 61–65）</a></li><li class="toc-h3"><a href="#slide-61-章节导引agentx-推理负载agentx-inference-workloads">Slide 61 · 章节导引：AgentX 推理负载（AgentX Inference Workloads）</a></li><li class="toc-h3"><a href="#slide-62-agentx-负载特征单智能体与多智能体对比">Slide 62 · AgentX 负载特征：单智能体与多智能体对比</a></li><li class="toc-h3"><a href="#slide-63-案例研究glm-52744b架构与-deepseek-稀疏注意力dsa-indexshare">Slide 63 · 案例研究：GLM-5.2（744B）架构与 DeepSeek 稀疏注意力（DSA + IndexShare）</a></li><li class="toc-h3"><a href="#slide-64-glm-5253-智能体推理吞吐量帕累托前沿基准">Slide 64 · GLM-5.2/5.3 智能体推理吞吐量帕累托前沿基准</a></li><li class="toc-h3"><a href="#slide-65-参考资料references">Slide 65 · 参考资料（References）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>
